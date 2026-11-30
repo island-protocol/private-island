@@ -451,6 +451,9 @@ enum Kept {
 }
 
 enum TunnelKeychain {
+    private static let appIdentifier = (Bundle.main.bundleIdentifier ?? "org.purplenoodlesoop.island.tunnel.system")
+        .replacingOccurrences(of: ".tunnel.system", with: "", options: [.anchored, .backwards])
+
     static func config() -> String? {
         guard case .found(let text?) = read("config") else {
             return nil
@@ -513,7 +516,7 @@ enum TunnelKeychain {
     private static func shared(_ account: String) -> Kept {
         guard let task = SecTaskCreateFromSelf(nil),
               let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String],
-              let group = groups.first(where: { $0.hasSuffix(".org.purplenoodlesoop.island.shared") })
+              let group = groups.first(where: { $0.hasSuffix(".\(appIdentifier).shared") })
         else {
             return .unreadable
         }

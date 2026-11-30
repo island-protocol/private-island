@@ -144,7 +144,7 @@ in
               member.succeed("echo '{\"call\":\"keyPair\"}' | runuser -u dana -- /opt/island/island-linux tunneld call | grep -q '\"reply\":\"keyPair\"'")
               member.fail("echo '{\"call\":\"keyPair\"}' | runuser -u erin -- /usr/local/bin/island tunneld call")
               member.succeed("${untouched "island-tunnel"}")
-              member.succeed("runuser -u dana -- /opt/island/island-linux desktop && grep -qx 'Exec=\"/opt/island/island-linux\"' /home/dana/.local/share/applications/org.purplenoodlesoop.island.desktop")
+              member.succeed("runuser -u dana -- /opt/island/island-linux desktop && grep -qx 'Exec=\"/opt/island/island-linux\"' /home/dana/.local/share/applications/${config.flake.packages.linux-app.appId}.desktop")
 
           with subtest("the services stop on SIGTERM within seconds and start again"):
               hub.succeed("timeout 8 systemctl stop island-agent")

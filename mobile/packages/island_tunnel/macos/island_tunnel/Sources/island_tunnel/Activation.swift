@@ -77,9 +77,9 @@ final class Activation: NSObject, OSSystemExtensionRequestDelegate {
             finish(.ready)
         case .willCompleteAfterReboot:
             IslandLog.record(.tunnel, "the network extension becomes active after a restart", error: true)
-            finish(.failed("macOS finishes adding island's network extension when this Mac restarts.", "OSSystemExtensionRequest.Result.willCompleteAfterReboot"))
+            finish(.failed("macOS finishes adding \(IslandTunnelPlugin.appName)'s network extension when this Mac restarts.", "OSSystemExtensionRequest.Result.willCompleteAfterReboot"))
         @unknown default:
-            finish(.failed("macOS gave an answer island does not know.", "OSSystemExtensionRequest.Result \(result.rawValue)"))
+            finish(.failed("macOS gave an answer \(IslandTunnelPlugin.appName) does not know.", "OSSystemExtensionRequest.Result \(result.rawValue)"))
         }
     }
 
@@ -100,21 +100,21 @@ final class Activation: NSObject, OSSystemExtensionRequestDelegate {
 
     static func plain(_ error: NSError) -> String {
         guard error.domain == OSSystemExtensionErrorDomain, let code = OSSystemExtensionError.Code(rawValue: error.code) else {
-            return "macOS could not add island's network extension."
+            return "macOS could not add \(IslandTunnelPlugin.appName)'s network extension."
         }
         switch code {
         case .unsupportedParentBundleLocation:
-            return "island must be in the Applications folder to add its network extension. Move it there and open it again."
+            return "\(IslandTunnelPlugin.appName) must be in the Applications folder to add its network extension. Move it there and open it again."
         case .requestCanceled, .requestSuperseded:
             return "The request to add the network extension was cancelled. Try again."
         case .authorizationRequired:
             return "macOS needs your approval for the network extension in System Settings."
         case .forbiddenBySystemPolicy:
-            return "This Mac's settings or its management profile do not allow island's network extension."
+            return "This Mac's settings or its management profile do not allow \(IslandTunnelPlugin.appName)'s network extension."
         case .missingEntitlement, .codeSignatureInvalid, .validationFailed, .extensionNotFound, .extensionMissingIdentifier, .duplicateExtensionIdentifer, .unknownExtensionCategory:
-            return "This copy of island is not signed to add its network extension on this Mac. Install a fresh copy."
+            return "This copy of \(IslandTunnelPlugin.appName) is not signed to add its network extension on this Mac. Install a fresh copy."
         default:
-            return "macOS could not add island's network extension."
+            return "macOS could not add \(IslandTunnelPlugin.appName)'s network extension."
         }
     }
 }

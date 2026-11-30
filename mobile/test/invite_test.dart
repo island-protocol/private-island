@@ -3,6 +3,7 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:fixnum/fixnum.dart";
 import "package:flutter_caffeine/flutter_caffeine.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:island/app/name.dart";
 import "package:island/app/theme.dart";
 import "package:island/follow/follower.dart";
 import "package:island/gen/island/v1/island.pb.dart";
@@ -90,7 +91,7 @@ void main() {
     expect(find.byType(ChoiceChip), findsNothing);
     expect(
       find.text(
-        "Install island on the new device, open it and scan this code.",
+        "Install $appName on the new device, open it and scan this code.",
       ),
       findsOneWidget,
     );

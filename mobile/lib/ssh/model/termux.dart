@@ -2,6 +2,7 @@ import "dart:convert";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
+import "package:island/app/name.dart";
 
 part "termux.freezed.dart";
 
@@ -15,7 +16,7 @@ enum TermuxMissing {
   String get line => switch (this) {
     termux => "Install Termux from F-Droid to SSH from this phone",
     permission =>
-      "Allow island to run commands in Termux, in Android's app settings",
+      "Allow $appName to run commands in Termux, in Android's app settings",
     externalApps => "In Termux, set allow-external-apps = true in ~/.termux/termux.properties",
     openssh => "In Termux, run pkg install openssh",
     answer => "Termux did not answer",
