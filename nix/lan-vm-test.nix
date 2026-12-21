@@ -466,7 +466,7 @@ let
         edge.succeed(f"journalctl -u island-coordinator | grep -q 'History from {gamma_address}$'")
         gamma.succeed("iptables -D OUTPUT -d 10.20.0.1 -p tcp --dport 740 -j REJECT --reject-with tcp-reset")
         gamma.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
-        hub.succeed(f"(cat /root/recovery/phrase; echo yes) | island roster --trust ${trustFile} --phrase rename --public-key '{gamma_key}' --name delta")
+        hub.succeed(f"(echo yes; cat /root/recovery/phrase) | island roster --trust ${trustFile} --phrase rename --public-key '{gamma_key}' --name delta")
         hub.wait_until_succeeds(f"journalctl -u island-agent | grep -q 'roster version {latest + 2} accepted'", timeout=60)
   '';
 

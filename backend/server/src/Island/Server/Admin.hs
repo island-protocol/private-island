@@ -10,7 +10,7 @@ module Island.Server.Admin
   ) where
 
 import Control.Exception (throwIO)
-import Control.Monad (unless, void)
+import Control.Monad (unless, void, when)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Base64 qualified as Base64
@@ -31,10 +31,10 @@ import Island.Server.Roster (fromWireLock, wireLockKey)
 import Lens.Family2 ((&), (.~), (^.))
 import Peculiar.Rpc qualified as Rpc
 import Proto.Island.V1.Island qualified as Wire
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
 import System.Entropy (getEntropy)
 import System.FilePath ((</>))
-import System.Posix.Files (ownerModes, ownerReadMode, ownerWriteMode, setFileMode, unionFileModes)
+import System.Posix.Files (groupModes, otherModes, ownerModes, ownerReadMode, ownerWriteMode, setFileCreationMask, setFileMode, unionFileModes)
 
 admin :: FilePath -> (IslandClient -> IO a) -> IO a
 admin socket call = Rpc.connect Rpc.defaultDialing (Rpc.Unix socket) \connection ->
@@ -59,8 +59,13 @@ locks socket = admin socket \remote -> do
 
 lockKeygen :: FilePath -> T.Text -> Bool -> IO ()
 lockKeygen directory name recovery = do
-  createDirectoryIfMissing True directory
-  setFileMode directory ownerModes
+  existing <- doesDirectoryExist directory
+  taken <- doesFileExist (directory </> "ed25519.pub")
+  when taken (throwIO (userError (directory <> " already holds a lock key")))
+  void (setFileCreationMask (groupModes `unionFileModes` otherModes))
+  unless existing do
+    createDirectoryIfMissing True directory
+    setFileMode directory ownerModes
   let write file bytes = do
         ByteString.writeFile (directory </> file) bytes
         setFileMode (directory </> file) (ownerReadMode `unionFileModes` ownerWriteMode)

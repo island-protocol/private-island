@@ -98,7 +98,9 @@ The recovery phrase:
   --recovery --out <dir> --name <name>` draws a phrase, writes its words to
   `<dir>/phrase` (readable by its owner alone) and only the public halves
   beside it, never a private key, so `island roster trust-lock --key <dir>
-  --recovery`, signed by two lock keys, trusts it.
+  --recovery`, signed by two lock keys, trusts it; the words then leave the
+  machine. It refuses a directory that already holds a lock key, and leaves
+  the mode of a directory it did not make.
 - Using it: wherever a change waits for a second trusted device, the app
   takes the 24 words instead, checks they make the roster's recovery key,
   and countersigns. `island roster --phrase` reads the words from standard

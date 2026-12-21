@@ -187,7 +187,9 @@ The private keys live in `/etc/island/coordinator.key` and
 `--lock-key <directory>` (made by `island lock-keygen`) to turn on lockdown,
 so that only devices a signed roster admits become members. `island
 lock-keygen --recovery` makes a recovery phrase instead, for an island with
-no app to set one up.
+no app to set one up: trust its directory with `island roster trust-lock
+--key <directory> --recovery`, never with `--lock-key`, then keep the words
+from its `phrase` file somewhere safe and delete the file.
 
 To add a Linux machine as a member, open an invitation on the edge or copy
 one from an app, and join with it:
