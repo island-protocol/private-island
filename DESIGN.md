@@ -766,13 +766,15 @@ apps not allowed, or OpenSSH not installed.
   hub's port, verifies the chain from the edge's history and is approved.
 - **The NixOS VM test of two NATs** (`island-nat-direct-vm`): the LAN above
   plus a member behind a second NAT router, both routers dropping what
-  nobody asked for, as home routers do. The hub sees each member at its own
-  router's address, and the two link directly on those public endpoints,
-  since both ends send handshakes to the other's, which opens each router
-  for the other's answer. A router that took the first unasked handshake
-  for itself instead would give the member's own handshake another port. Once the second router maps every destination to
-  a port of its own, the endpoint the hub saw leads nowhere for the other
-  member, and the two keep going through home.
+  nobody asked for, as home routers do. The hub sees that member and a LAN
+  member each at its own router's address, and the two link directly on
+  those public endpoints: both send handshakes to the other's, so each
+  router lets the other's handshake in. A router that delivers an unasked
+  handshake to itself instead keeps it in its connection table, and then
+  sends the member's own handshake to that peer from another port. Once the
+  second router maps every destination to a port of its own, the endpoint
+  the hub saw leads nowhere for the other member, and the two fall back
+  through home.
 - **Dart, the chain:** a fresh device whose pins predate a change to the
   lock keys refuses the roster that admits it when heard alone, and is
   approved once it hears the chain from its pins.

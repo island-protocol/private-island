@@ -512,12 +512,15 @@ let
         alpha.succeed(f"ping -c3 -W2 {delta_address}")
 
     with subtest("behind a NAT that maps each destination to its own port, members fall back through home"):
+        since = alpha.succeed("date +%s").strip()
         far.succeed("iptables -t nat -I POSTROUTING -o eth1 -j MASQUERADE --random-fully && ${pkgs.conntrack-tools}/bin/conntrack -F")
         through_home(alpha, delta_key, delta_address)
         through_home(delta, alpha_key, alpha_address)
+        alpha.wait_until_succeeds(f"journalctl -u island-follow --since @{since} | grep -qF 'trying {delta_key} at 203.0.113.10:'", timeout=120)
         alpha.wait_until_succeeds(f"ping -c1 -W2 {delta_address}", timeout=60)
         delta.sleep(60)
         alpha.fail(f"wg show island allowed-ips | grep -F '{delta_key}' | grep -q '{delta_address}/32'")
+        delta.fail(f"wg show island allowed-ips | grep -F '{alpha_key}' | grep -q '{alpha_address}/32'")
         alpha.succeed(f"ping -c3 -W2 {delta_address}")
   '';
 
