@@ -449,7 +449,8 @@ let
 
   chain = ''
     with subtest("a device whose pins predate a change to the lock keys is approved through the edge alone"):
-        hub.succeed("island lock-keygen --out /root/recovery --name recovery")
+        hub.succeed("island lock-keygen --recovery --out /root/recovery --name recovery")
+        hub.succeed("[ \"$(stat -c %a /root/recovery/phrase)\" = 600 ] && [ ! -e /root/recovery/ed25519.key ] && [ ! -e /root/recovery/ml-dsa.key ]")
         hub.succeed("echo yes | island roster --trust ${trustFile} --lock /root/lock --lock /root/second trust-lock --key /root/recovery --recovery")
         latest = int(hub.succeed("journalctl -u island-agent | grep -o 'roster version [0-9]* accepted' | tail -1 | grep -o '[0-9][0-9]*'").strip())
         edge.wait_until_succeeds(f"journalctl -u island-coordinator | grep -q 'roster version {latest} admits'", timeout=60)
@@ -465,6 +466,8 @@ let
         edge.succeed(f"journalctl -u island-coordinator | grep -q 'History from {gamma_address}$'")
         gamma.succeed("iptables -D OUTPUT -d 10.20.0.1 -p tcp --dport 740 -j REJECT --reject-with tcp-reset")
         gamma.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
+        hub.succeed(f"(cat /root/recovery/phrase; echo yes) | island roster --trust ${trustFile} --phrase rename --public-key '{gamma_key}' --name delta")
+        hub.wait_until_succeeds(f"journalctl -u island-agent | grep -q 'roster version {latest + 2} accepted'", timeout=60)
   '';
 
   machineLeaves = ''

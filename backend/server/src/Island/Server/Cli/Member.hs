@@ -22,7 +22,7 @@ data Command
   | Take Serving
   | Signing Offline
   | Changing NetworkChange
-  | LockKeygen FilePath T.Text
+  | LockKeygen FilePath T.Text Bool
   | Helper Tunneld
   | Certified Ssh
 
@@ -37,7 +37,7 @@ commands =
         <> command "machine" (info (Take <$> machine) (progDesc "Take part in direct links as a machine the host configures: pair with members that ask, report this machine's local addresses to the hub, and keep every neighbour reachable through the hub"))
         <> command "roster" (info (Signing <$> signing) (progDesc "Read the roster from the hub, verified from the pinned lock keys, and sign a change to it offline"))
         <> command "network" (info (Changing <$> changing) (progDesc "Read the roster from the hub, verified from the pinned lock keys, and propose or approve a new network descriptor, which takes effect once two trusted lock keys or the recovery key sign it"))
-        <> command "lock-keygen" (info (LockKeygen <$> strOption (long "out") <*> strOption (long "name")) (progDesc "Make a lock key in a directory and print its fingerprint"))
+        <> command "lock-keygen" (info (LockKeygen <$> strOption (long "out") <*> strOption (long "name") <*> switch (long "recovery" <> help "Make a recovery key instead: its 24 words go to the file phrase, and no private key is written")) (progDesc "Make a lock key in a directory and print its fingerprint"))
         <> command "tunneld" (info (Helper <$> tunneldParser) (progDesc "The desktop app's root helper: its tunnel, keys and lock key"))
         <> command "ssh" (info (Certified <$> sshParser) (progDesc "SSH by island identity: certificates from the hub's authority, and the principals files sshd reads"))
     )
@@ -106,6 +106,6 @@ run = \case
   Take serving -> serveMachine stderrJournal serving
   Signing request -> offline request
   Changing request -> networkChange request
-  LockKeygen directory name -> lockKeygen directory name
+  LockKeygen directory name recovery -> lockKeygen directory name recovery
   Helper daemon -> runTunneldCommand daemon
   Certified ssh -> runSsh ssh

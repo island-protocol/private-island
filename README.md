@@ -185,7 +185,9 @@ sudo ./island-agent install \
 The private keys live in `/etc/island/coordinator.key` and
 `/etc/island/agent.key`, and are made on first run when missing. Add
 `--lock-key <directory>` (made by `island lock-keygen`) to turn on lockdown,
-so that only devices a signed roster admits become members.
+so that only devices a signed roster admits become members. `island
+lock-keygen --recovery` makes a recovery phrase instead, for an island with
+no app to set one up.
 
 To add a Linux machine as a member, open an invitation on the edge or copy
 one from an app, and join with it:
