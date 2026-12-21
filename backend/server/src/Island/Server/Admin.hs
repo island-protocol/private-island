@@ -60,7 +60,7 @@ locks socket = admin socket \remote -> do
 lockKeygen :: FilePath -> T.Text -> Bool -> IO ()
 lockKeygen directory name recovery = do
   existing <- doesDirectoryExist directory
-  taken <- doesFileExist (directory </> "ed25519.pub")
+  taken <- or <$> traverse (doesFileExist . (directory </>)) ["ed25519.pub", "phrase"]
   when taken (throwIO (userError (directory <> " already holds a lock key")))
   void (setFileCreationMask (groupModes `unionFileModes` otherModes))
   unless existing do
