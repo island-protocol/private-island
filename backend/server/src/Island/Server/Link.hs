@@ -115,8 +115,8 @@ rotateOnce context@Rotating{..} current = do
   now <- clock.now
   case confirmation of
     Confirmed -> do
+      -- The file keeps the key the link moved to: a hub that boots on its base key falls back to it, as the edge still holds it.
       install journal wg link next
-      forgetPending link
       atomically (writeTVar guard Guard{switched = now, fallbacks = []})
     Refused -> forgetPending link >> journal.write "the edge refused the rotation"
     Unanswered -> do
