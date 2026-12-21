@@ -228,6 +228,39 @@ let
     beta = lanMember "192.168.7.22";
   };
 
+  farRouter = {
+    imports = [
+      common
+      (wan [
+        1
+        3
+      ])
+      (placed "eth1" "203.0.113.10" null)
+    ];
+    networking.interfaces.eth2 = {
+      ipv4.addresses = lib.mkForce [
+        {
+          address = "192.168.8.1";
+          prefixLength = 24;
+        }
+      ];
+      ipv6.addresses = lib.mkForce [ ];
+    };
+    networking.nat = {
+      enable = true;
+      externalInterface = "eth1";
+      internalInterfaces = [ "eth2" ];
+    };
+  };
+
+  farMember = {
+    imports = [
+      common
+      (wan [ 3 ])
+      (placed "eth1" "192.168.8.30" "192.168.8.1")
+    ];
+  };
+
   setup = ''
     import json
     import shlex
@@ -467,6 +500,26 @@ let
         gamma.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
   '';
 
+  natLinked = ''
+    with subtest("two members behind two NAT routers link directly through the public endpoints the hub saw"):
+        far.wait_until_succeeds("iptables -t nat -S | grep -q MASQUERADE", timeout=120)
+        delta_key, delta_address = enrol(delta, "delta")
+        delta.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
+        hub.wait_until_succeeds(f"wg show island endpoints | grep -F '{delta_key}' | grep -q '203.0.113.10:'", timeout=60)
+        direct(alpha, delta_key, delta_address, "203.0.113.10")
+        direct(delta, alpha_key, alpha_address, "203.0.113.9")
+        alpha.succeed(f"ping -c3 -W2 {delta_address}")
+
+    with subtest("behind a NAT that maps each destination to its own port, members fall back through home"):
+        far.succeed("iptables -t nat -I POSTROUTING -o eth1 -j MASQUERADE --random-fully && ${pkgs.conntrack-tools}/bin/conntrack -F")
+        through_home(alpha, delta_key, delta_address)
+        through_home(delta, alpha_key, alpha_address)
+        alpha.wait_until_succeeds(f"ping -c1 -W2 {delta_address}", timeout=60)
+        delta.sleep(60)
+        alpha.fail(f"wg show island allowed-ips | grep -F '{delta_key}' | grep -q '{delta_address}/32'")
+        alpha.succeed(f"ping -c3 -W2 {delta_address}")
+  '';
+
   machineLeaves = ''
     with subtest("a machine that stops taking part leaves its neighbours, and home still reaches it"):
         server.succeed("systemctl stop island-machine")
@@ -492,6 +545,19 @@ in
         fallback
         startedAgain
         chain
+      ];
+    };
+
+    island-nat-direct-vm = pkgs.testers.runNixOSTest {
+      name = "island-nat-direct";
+      nodes = nodes // {
+        far = farRouter;
+        delta = farMember;
+      };
+      testScript = lib.concatStringsSep "\n" [
+        setup
+        enrolled
+        natLinked
       ];
     };
 
