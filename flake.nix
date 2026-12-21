@@ -1,5 +1,5 @@
 {
-  description = "A private WireGuard network with a coordinator of our own";
+  description = "private island: an implementation of the island protocol, a private WireGuard network with a coordinator of our own";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -10,6 +10,11 @@
     ai-haskell-linter = {
       url = "github:purplenoodlesoop/ai_haskell_linter";
       inputs.nixpkgs.follows = "nixpkgs";
+    };
+    protocol = {
+      url = "github:island-protocol/island";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.core-flake.follows = "core-flake";
     };
     peculiar-rpc = {
       url = "github:peculiar-systems/peculiar-rpc/privileged-source-port";
@@ -25,6 +30,7 @@
       nixpkgs,
       ai-haskell-linter,
       core-flake,
+      protocol,
       peculiar-rpc,
       ...
     }:
@@ -33,6 +39,7 @@
         inherit
           ai-haskell-linter
           nixpkgs
+          protocol
           peculiar-rpc
           self
           ;
@@ -41,6 +48,7 @@
       perSystem.imports = [
         core-flake.nixosModules.tasks
         ./nix/proto.nix
+        ./nix/vectors.nix
         ./nix/haskell.nix
         ./nix/bundle.nix
         ./nix/bundle-darwin.nix

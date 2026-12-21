@@ -1,5 +1,6 @@
 {
   pkgs,
+  protocol,
   self,
   ...
 }:
@@ -392,7 +393,7 @@ in
           key = hmac.new(prk, b"island/v1 calls\x01", hashlib.sha256).digest()
           path = f"/island.v1.Island/{method}"
           tag = hmac.new(key, b"island/v1 call\x00" + path.encode() + b"\x00" + unix.encode(), hashlib.sha256).hexdigest()
-          return machine.execute(f"${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -H 'island-call: {unix}.{tag}' -import-path ${../proto} -proto island/v1/island.proto -d {shlex.quote(json.dumps(body))} 10.20.0.3:7400 island.v1.Island/{method}")
+          return machine.execute(f"${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -H 'island-call: {unix}.{tag}' -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d {shlex.quote(json.dumps(body))} 10.20.0.3:7400 island.v1.Island/{method}")
 
       def slots(machine):
           status, out = call(machine, "Members", {})
@@ -420,9 +421,9 @@ in
 
       def directory(machine):
           return machine.succeed(
-              "${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${../proto} -proto island/v1/island.proto -d '{}' 10.20.0.1:740 island.v1.Hub/Directory"
+              "${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d '{}' 10.20.0.1:740 island.v1.Hub/Directory"
               " | jq -r .directory.directory | base64 -d"
-              " | ${pkgs.protobuf}/bin/protoc -I ${../proto} --decode island.v1.Directory island/v1/island.proto"
+              " | ${pkgs.protobuf}/bin/protoc -I ${protocol.lib.proto} --decode island.v1.Directory island/v1/island.proto"
           )
 
       def services(machine):
@@ -450,7 +451,7 @@ in
 
       def watched(machine, seconds):
           _, out = machine.execute(
-              f"${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time {seconds} -import-path ${../proto} -proto island/v1/island.proto -d '{{}}' 10.20.0.1:740 island.v1.Hub/WatchDirectory"
+              f"${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time {seconds} -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d '{{}}' 10.20.0.1:740 island.v1.Hub/WatchDirectory"
           )
           return [json.loads(message) for message in re.findall(r'^\{.*?^\}', out, re.M | re.S)]
 
@@ -460,10 +461,10 @@ in
           assert len(watched(member, 24)) >= 2
 
       with subtest("only callers holding their link's key are served, whatever their island address"):
-          hub.fail("runuser -u nobody -- ${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -import-path ${../proto} -proto island/v1/island.proto -d '{}' 10.20.0.3:7401 island.v1.Island/Members")
-          hub.fail("${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -H 'island-call: 1.00' -import-path ${../proto} -proto island/v1/island.proto -d '{}' 10.20.0.3:7401 island.v1.Island/Members")
-          member.fail("${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -import-path ${../proto} -proto island/v1/island.proto -d '{}' 10.20.0.3:7400 island.v1.Island/Members")
-          member.fail("${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -import-path ${../proto} -proto island/v1/island.proto -d '{\"roster\": {\"roster\": \"CAE=\"}}' 10.20.0.1:740 island.v1.Hub/Deliver")
+          hub.fail("runuser -u nobody -- ${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d '{}' 10.20.0.3:7401 island.v1.Island/Members")
+          hub.fail("${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -H 'island-call: 1.00' -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d '{}' 10.20.0.3:7401 island.v1.Island/Members")
+          member.fail("${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d '{}' 10.20.0.3:7400 island.v1.Island/Members")
+          member.fail("${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 5 -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d '{\"roster\": {\"roster\": \"CAE=\"}}' 10.20.0.1:740 island.v1.Hub/Deliver")
           hub.succeed("journalctl -u island-agent | grep -q 'a roster was refused: UnknownSigner'")
           edge.succeed("journalctl -u island-coordinator | grep -q 'enrolled'")
 

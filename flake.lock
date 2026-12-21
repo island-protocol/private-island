@@ -143,12 +143,36 @@
         "type": "github"
       }
     },
+    "protocol": {
+      "inputs": {
+        "core-flake": [
+          "core-flake"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797813436,
+        "narHash": "sha256-tl0UdUoPh5hMkL7fcKPY7ESBPoEJdeJsI5Jjlff7Dno=",
+        "owner": "island-protocol",
+        "repo": "island",
+        "rev": "66dea21ef73e2b93c77f29a3f57e7119fd5f53d9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "island-protocol",
+        "repo": "island",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "ai-haskell-linter": "ai-haskell-linter",
         "core-flake": "core-flake_2",
         "nixpkgs": "nixpkgs",
-        "peculiar-rpc": "peculiar-rpc"
+        "peculiar-rpc": "peculiar-rpc",
+        "protocol": "protocol"
       }
     },
     "systems": {

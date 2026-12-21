@@ -1,6 +1,7 @@
 {
   lib,
   pkgs,
+  protocol,
   self,
   ...
 }:
@@ -305,13 +306,13 @@ in
 
       with subtest("a stranger to the hub gets no certificate"):
           edge.fail(
-              "${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${../proto} -proto island/v1/island.proto"
+              "${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${protocol.lib.proto} -proto island/v1/island.proto"
               " -d '{\"publicKey\": \"" + bare + "\", \"kind\": \"CERTIFICATE_KIND_USER\"}' 10.20.0.1:740 island.v1.Hub/Certify"
           )
 
       def certify(key, kind, to="10.20.0.1:740"):
           body = json.dumps({"publicKey": key, "kind": kind})
-          return "${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${../proto} -proto island/v1/island.proto -d " + shlex.quote(body) + " " + to + " island.v1.Hub/Certify"
+          return "${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d " + shlex.quote(body) + " " + to + " island.v1.Hub/Certify"
 
       with subtest("only root on a machine speaks for the machine; a member's device is the member"):
           host = builder.succeed("cat /etc/ssh/ssh_host_ed25519_key.pub").strip()

@@ -3,14 +3,20 @@
 Thanks for taking an interest in island.
 
 - **Bugs and ideas:** open an issue. For anything that touches the security
-  model, read "Against the edge" in [SPEC.md](SPEC.md) first; a change that
+  model, read "Against the edge" in the protocol's
+  [SPEC.md](https://github.com/island-protocol/island/blob/main/SPEC.md) first; a change that
   weakens one of those guarantees is a defect, whatever it adds.
 - **Security problems:** please do not open a public issue. Use GitHub's
   private vulnerability reporting on this repository instead.
 - **Pull requests:** keep them small and focused, and make sure
   `nix flake check` passes. Run `nix run .#fmt` before committing.
-- **Design changes:** update SPEC.md in the same pull request, so the
-  specification and the code never disagree.
+- **Design changes:** update DESIGN.md in the same pull request, so the
+  design and the code never disagree.
+- **Protocol changes** (the wire format, what a party does or trusts, a test
+  vector) go to [island](https://github.com/island-protocol/island) first.
+  Work on both at once with the protocol checked out beside this repository:
+  `nix build --override-input protocol ../island .#island`. Once the protocol
+  change is merged, `nix flake update protocol` takes it here.
 - **No private data:** never commit real addresses, keys, hostnames or a
   filled-in `mobile/assets/deployment.json`. Tests and examples use private or
   documentation address ranges and invented names.

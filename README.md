@@ -1,6 +1,6 @@
 <p align="center"><img src="mobile/linux/island.png" width="128" alt="The island icon: a pixel palm on an island over green waves"></p>
 
-<h1 align="center">island</h1>
+<h1 align="center">private island</h1>
 
 <p align="center">A small, private WireGuard network that you run entirely yourself.</p>
 
@@ -59,7 +59,10 @@ replaced every two minutes, so traffic recorded today cannot be decrypted
 later with a quantum computer. Rosters and the directory are signed with both
 Ed25519 and ML-DSA-65.
 
-The full design is in [SPEC.md](SPEC.md).
+private island implements the [island protocol](https://github.com/island-protocol/island):
+its [SPEC.md](https://github.com/island-protocol/island/blob/main/SPEC.md) says
+what every party does and may trust, and [DESIGN.md](DESIGN.md) says how this
+implementation does it.
 
 ## Security model
 
@@ -102,7 +105,7 @@ Add the flake and import its module:
 
 ```nix
 {
-  inputs.island.url = "github:purplenoodlesoop/island";
+  inputs.island.url = "github:island-protocol/private-island";
 
   outputs = { nixpkgs, island, ... }: {
     nixosConfigurations.edge = nixpkgs.lib.nixosSystem {
@@ -339,7 +342,6 @@ CI fetches the patched-Go `libwg-go` behind the APK from the island-vpn cache, w
 
 | Path | What it is |
 | --- | --- |
-| `proto/` | The gRPC contract |
 | `backend/` | Haskell: the coordinator, the hub agent and the `island` CLI |
 | `mobile/` | Flutter: the app for Android, macOS and Linux |
 | `nix/` | Builds, checks and tasks, one file per concern |

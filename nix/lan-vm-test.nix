@@ -1,6 +1,7 @@
 {
   lib,
   pkgs,
+  protocol,
   self,
   ...
 }:
@@ -392,7 +393,7 @@ let
 
     def deliver_from_edge(signed):
         body = shlex.quote(json.dumps({"roster": signed}))
-        return edge.execute(f"echo {body} | ${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${../proto} -proto island/v1/island.proto -d @ 10.20.0.1:740 island.v1.Hub/Deliver")[0]
+        return edge.execute(f"echo {body} | ${pkgs.grpcurl}/bin/grpcurl -plaintext -max-time 10 -import-path ${protocol.lib.proto} -proto island/v1/island.proto -d @ 10.20.0.1:740 island.v1.Hub/Deliver")[0]
 
     with subtest("a machine added to the descriptor waits for two lock keys, and the edge cannot push it through"):
         alpha.fail("wg show island peers | grep -qF '${machineKey}'")

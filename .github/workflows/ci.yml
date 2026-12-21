@@ -5,24 +5,20 @@ on:
     branches: [main, "ticket-*", "proof-*"]
     paths:
       - backend/**
-      - proto/**
       - nix/**
       - nixos/**
       - flake.nix
       - flake.lock
-      - buf.yaml
       - .hlint-local.yaml
       - mobile/**
       - .github/workflows/ci.yml
   pull_request:
     paths:
       - backend/**
-      - proto/**
       - nix/**
       - nixos/**
       - flake.nix
       - flake.lock
-      - buf.yaml
       - .hlint-local.yaml
       - mobile/**
       - .github/workflows/ci.yml
@@ -50,8 +46,8 @@ jobs:
             target: .#checks.x86_64-linux.fmt-check
           - name: lint
             target: .#checks.x86_64-linux.lint-check
-          - name: proto
-            target: .#checks.x86_64-linux.proto-check
+          - name: vectors
+            target: .#checks.x86_64-linux.vectors-check
           - name: vm island
             target: .#checks.x86_64-linux.island-vm
           - name: vm lan direct

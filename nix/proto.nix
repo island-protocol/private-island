@@ -1,17 +1,12 @@
 {
   config,
-  lib,
+  protocol,
   pkgs,
   ...
 }:
 let
   hp = pkgs.haskellPackages;
-  inherit (lib.fileset) toSource unions;
-
-  protoSource = toSource {
-    root = ../proto;
-    fileset = ../proto;
-  };
+  protoSource = protocol.lib.proto;
 
   protoFiles = "island/v1/island.proto";
 
@@ -45,26 +40,9 @@ let
         protoc --dart_out=grpc:"$out" -I ${protoSource} ${protoFiles}
       '';
 
-  bufSource = toSource {
-    root = ../.;
-    fileset = unions [
-      ../buf.yaml
-      ../proto
-    ];
-  };
 in
 {
   flake.packages = { inherit proto-hs proto-dart; };
-
-  flake.output.checks.proto-check =
-    pkgs.runCommandLocal "proto-check" { nativeBuildInputs = [ pkgs.buf ]; }
-      ''
-        cd ${bufSource}
-        export HOME="$TMPDIR"
-        buf lint
-        buf format --diff --exit-code
-        touch $out
-      '';
 
   tasks.codegen = {
     description = "Materialise the generated protobuf code into the tree for editors";
