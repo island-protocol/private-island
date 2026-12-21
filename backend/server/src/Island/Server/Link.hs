@@ -33,7 +33,6 @@ import Island.Server.Wg (Wg (..), describeWgError)
 import Lens.Family2 ((&), (.~), (^.))
 import Peculiar.Rpc qualified as Rpc
 import Proto.Island.V1.Island qualified as Wire
-import System.Directory (removeFile)
 import System.Timeout (timeout)
 
 data Link = Link
@@ -81,8 +80,8 @@ confirmFor = 60
 keepRotating :: Clock -> Journal -> Wg -> Sampler -> Link -> IO ()
 keepRotating clock journal wg sampler link = do
   started <- clock.now
-  left <- maybe (pure Nothing) (fmap (either (const Nothing) (Just . T.strip)) . try @IOException . TIO.readFile) link.pending
-  guard <- newTVarIO Guard{switched = started, fallbacks = foldMap pure left}
+  left <- maybe (pure []) (fmap (either (const []) (filter (not . T.null) . fmap T.strip . T.lines)) . try @IOException . TIO.readFile) link.pending
+  guard <- newTVarIO Guard{switched = started, fallbacks = left}
   turn <- newMVar ()
   listener <- listen sampler
   let context = Rotating{clock, journal, wg, sampler, link, guard, turn}
@@ -110,15 +109,15 @@ rotateOnce context@Rotating{..} current = do
   secret <- decapsulate private (response ^. #kemCiphertext) >>= either (throwIO . userError . show) pure
   next <- either (throwIO . userError . show) pure (rotated link.base secret)
   started <- clock.now
-  for_ link.pending (`TIO.writeFile` next)
+  keep link [next, current]
   confirmation <- confirm context (defMessage & #rotation .~ response ^. #rotation) (started + confirmFor)
   now <- clock.now
   case confirmation of
     Confirmed -> do
-      -- The file keeps the key the link moved to: a hub that boots on its base key falls back to it, as the edge still holds it.
       install journal wg link next
+      keep link [next]
       atomically (writeTVar guard Guard{switched = now, fallbacks = []})
-    Refused -> forgetPending link >> journal.write "the edge refused the rotation"
+    Refused -> keep link [current] >> journal.write "the edge refused the rotation"
     Unanswered -> do
       install journal wg link next
       atomically (writeTVar guard Guard{switched = now, fallbacks = [current]})
@@ -148,8 +147,9 @@ confirm Rotating{clock, journal, sampler, link} request deadline = do
     Just (rpcFailure :: Rpc.RpcError) -> rpcFailure.status.code `notElem` [Rpc.Unavailable, Rpc.DeadlineExceeded, Rpc.Unknown, Rpc.Cancelled]
     Nothing -> False
 
-forgetPending :: Link -> IO ()
-forgetPending link = for_ link.pending (void . try @IOException . removeFile)
+-- The keys the edge may hold, on disk: a hub that boots on its base key falls back to them.
+keep :: Link -> [T.Text] -> IO ()
+keep link keys = for_ link.pending \file -> TIO.writeFile file (T.unlines keys)
 
 withRemote :: Link -> T.Text -> (IslandClient -> IO a) -> IO a
 withRemote link = calling Remote{host = link.coordinator, port = link.port, base = link.base, edgeward = link.edgeward} `flip` briefly

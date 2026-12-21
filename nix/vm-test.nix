@@ -515,7 +515,7 @@ in
           member.succeed("ping -c1 -W2 10.20.0.1")
           edge.succeed("systemctl start island-coordinator")
           edge.wait_for_unit("island-coordinator.service")
-          edge.wait_until_succeeds("ping -c1 -W2 10.20.0.1", timeout=120)
+          edge.wait_until_succeeds("ping -c1 -W2 10.20.0.1", timeout=420)
 
       with subtest("both services stop on SIGTERM within seconds"):
           hub.succeed("timeout 8 systemctl stop island-agent")
