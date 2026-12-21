@@ -251,6 +251,7 @@ let
       externalInterface = "eth1";
       internalInterfaces = [ "eth2" ];
     };
+    networking.firewall.enable = lib.mkForce true;
   };
 
   farMember = {
@@ -551,6 +552,10 @@ in
     island-nat-direct-vm = pkgs.testers.runNixOSTest {
       name = "island-nat-direct";
       nodes = nodes // {
+        router = {
+          imports = [ nodes.router ];
+          networking.firewall.enable = lib.mkForce true;
+        };
         far = farRouter;
         delta = farMember;
       };
