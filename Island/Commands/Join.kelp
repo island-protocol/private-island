@@ -1,0 +1,258 @@
+/// `island join`: enrols this machine at the edge with an invitation, and tells what its tunnel
+/// needs.
+///
+/// With an invitation as text, the machine first fetches the network that the text names, from
+/// whoever answers: its digest shows whether it is the right one. Then it tells the edge its name
+/// and its keys, sealed to the edge's own key. From then on it waits for a signed roster to make it a
+/// member.
+
+import Island.Code (Token)
+import Island.Destination (Destination)
+import Island.EdgeLink
+import Island.Invitations (Attempt)
+import Island.InviteLink (InviteLink)
+import Island.Name (Name)
+import Island.Network (Edge, Network)
+import Island.Pin
+import Island.Roster (NetworkDigest)
+import Island.Sealed (Purpose)
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Ip (Ip, Prefix)
+import Lib.Key (Key)
+import Lib.MlKem (Encapsulated, OneTimeKey, PublicKey)
+import Lib.Protobuf (Message, ProtobufError)
+import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Status, Target, Unary)
+import Lib.Sealing
+import Lib.X25519
+import Std.Bytes (Bytes)
+import Std.File
+import Std.Int
+import Std.Json
+import Std.Time
+import Std.UInt16
+
+type Joining(Way way, Name name, X25519.PublicKey publicKey)
+
+/// How the machine knows the edge.
+type Way =
+  /// From an invitation as text. The network that it names is written to the file.
+  | Invited(InviteLink link, Option<String> networkFile)
+  /// From the file that an earlier join wrote.
+  | Known(String networkFile, Attempt attempt)
+  /// From its address and key alone, without TLS.
+  | Told(Destination edge, PublicKey kem, Attempt attempt)
+
+/// What the machine's tunnel needs.
+type Membership(
+  Ip address,
+  Int prefix,
+  String dns,
+  Peer hub,
+  Peer edge,
+  /// Where the edge serves members, on its island address.
+  String coordinator
+)
+
+/// Home has no endpoint yet, since only home says where it is.
+type Peer(
+  X25519.PublicKey publicKey,
+  Key presharedKey,
+  Option<Destination> endpoint,
+  Array<Prefix> allowedIps
+)
+
+/// The calls that anybody may make to the edge.
+effect Enrolment {
+  Result<RpcError, Wire.NetworkResponse> network(
+    Destination edge,
+    Security security,
+    Wire.NetworkRequest request
+  ),
+  Result<RpcError, Wire.EnrolResponse> enrol(
+    Destination edge,
+    Security security,
+    Wire.EnrolRequest request
+  )
+}
+
+Membership join[Enrolment, Go, Fail<Trouble>](Joining joining) {
+  match joining.way {
+    Told(edge, kem, attempt) -> _enrol(joining, edge, Plaintext, kem, attempt),
+    Known(networkFile, attempt) -> {
+      bytes = Trouble.orTrouble(try(() -> File.readBytes(networkFile)), File.errorMessage)
+      _enrolIn(joining, _networkIn(bytes), attempt)
+    },
+    Invited(link, networkFile) -> {
+      bytes = _fetch(link)
+      membership = _enrolIn(joining, _networkIn(bytes), ByCode(link.code))
+      match networkFile {
+        Some(path) -> Trouble.orTrouble(try(() -> File.writeBytes(path, bytes)), File.errorMessage),
+        None -> ()
+      }
+      membership
+    }
+  }
+}
+
+/// As one JSON object, for a script to read. It holds the keys of the links.
+Secret<String> format(Membership membership) {
+  secret(Json.encode(_Written(
+    address = membership.address,
+    prefix = membership.prefix,
+    dns = membership.dns,
+    hub = _written(membership.hub),
+    edge = _written(membership.edge),
+    coordinator = membership.coordinator
+  )))
+}
+
+/// Handles `Enrolment` with real calls.
+a run[Go, Async, r](a fn[Enrolment, r]() action) {
+  match action() {
+    Enrolment.network(edge, security, request) ->
+      try(() -> _call(edge, security, Wire.enrolmentNetwork, request)),
+    Enrolment.enrol(edge, security, request) ->
+      try(() -> _call(edge, security, Wire.enrolmentEnrol, request))
+  }
+}
+
+// The bytes of the network that the invitation names. Whether the edge uses TLS is in them, so it is
+// tried first, and who answers does not matter.
+Bytes _fetch[Enrolment, Fail<Trouble>](InviteLink link) {
+  InviteLink(code, edge, network) = link
+  Token(token) = Code.tokenOf(code)
+  NetworkDigest(digest) = network
+  request = Wire.NetworkRequest(token, digest)
+  answer = match Enrolment.network(edge, AnyCertificate, request) {
+    Err(RpcError(status = Unavailable, ...)) -> Enrolment.network(edge, Plaintext, request),
+    else answered -> answered
+  }
+  bytes = Trouble.orTrouble(answer, Rpc.errorMessage).network
+  if Network.digestOf(bytes) != network {
+    Trouble.trouble("the network the edge serves is not the one the invitation names")
+  }
+  bytes
+}
+
+Network _networkIn[Fail<Trouble>](Bytes bytes) {
+  Trouble.orTrouble(try(() -> Network.decode(bytes)), Network.errorMessage)
+}
+
+Membership _enrolIn[Enrolment, Go, Fail<Trouble>](
+  Joining joining,
+  Network network,
+  Attempt attempt
+) {
+  Edge(enrolment, certificate, kem, ...) = network.edge
+  security = if Bytes.isEmpty(certificate) { Plaintext } else { Pinned(certificate) }
+  key = orFail(MlKem.parse(kem), Trouble(words = "the network names no ML-KEM key for its edge"))
+  _enrol(joining, enrolment, security, key, attempt)
+}
+
+Membership _enrol[Enrolment, Go, Fail<Trouble>](
+  Joining joining,
+  Destination edge,
+  Security security,
+  PublicKey kem,
+  Attempt attempt
+) {
+  (own, ownPublic) = MlKem.oneTime()
+  Encapsulated(secret = shared, ciphertext) = MlKem.encapsulate(kem)
+  secrets = Protobuf.encode(Wire.EnrolSecrets(
+    invitation = Some(match attempt {
+      ByCode(code) -> Wire.Code(code = Code.format(code)),
+      ByPin(pin) -> Wire.Pin(pin = Pin.format(pin))
+    }),
+    name = Name.format(joining.name),
+    publicKey = X25519.format(joining.publicKey),
+    kemPublicKey = MlKem.toBytes(ownPublic)
+  ))
+  request = Wire.EnrolRequest(
+    edgeKemCiphertext = ciphertext,
+    sealed = Sealed.seal([shared], EnrolRequest, Sealing.random(), secrets)
+  )
+  reply = Trouble.orTrouble(Enrolment.enrol(edge, security, request), Rpc.errorMessage)
+  orFail(_membership(own, shared, reply), Trouble(words = "the edge's reply does not read"))
+}
+
+// Home's key is a random one until this machine and home have paired.
+Option<Membership> _membership[Go](OneTimeKey own, Key shared, Wire.EnrolResponse reply) {
+  opened = Monad.flatMap(Sealed.open([shared], EnrolReply, reply.sealed), _decoded)
+  Monad.flatMap(opened, (Wire.Membership wire) -> {
+    secret = MlKem.open(own, wire.kemCiphertext)
+    match (
+      Ip.parse(wire.address),
+      Monad.flatMap(wire.hub, (hub) -> _peer(hub, Key.random())),
+      Monad.flatMap(wire.edge, (edge) ->
+        Monad.flatMap(secret, (agreed) -> _peer(edge, EdgeLink.baseOf(agreed)))
+      )
+    ) {
+      (Some(address), Some(hub), Some(edge)) -> Some(Membership(
+        address,
+        prefix = Int.fromUInt32(wire.prefix),
+        dns = wire.dns,
+        hub,
+        edge,
+        coordinator = wire.coordinator
+      )),
+      else -> None
+    }
+  })
+}
+
+Option<Wire.Membership> _decoded(Bytes bytes) {
+  match try(() -> Protobuf.decode(bytes)) {
+    Ok(membership) -> Some(membership),
+    Err(ProtobufMalformed(...)) | Err(ProtobufTooDeep) -> None
+  }
+}
+
+Option<Peer> _peer(Wire.Endpoint wire, Key presharedKey) {
+  allowed = Traversable.traverse(wire.allowedIps, Ip.parsePrefix)
+  match (X25519.parse(wire.publicKey), UInt16.fromInt(Int.fromUInt32(wire.port)), allowed) {
+    (Some(publicKey), Some(port), Some(allowedIps)) -> {
+      endpoint = if wire.host == "" { None } else { Some(Destination(host = wire.host, port)) }
+      Some(Peer(publicKey, presharedKey, endpoint, allowedIps))
+    },
+    else -> None
+  }
+}
+
+type _Written(
+  Ip address,
+  Int prefix,
+  String dns,
+  _WrittenPeer hub,
+  _WrittenPeer edge,
+  String coordinator
+)
+
+type _WrittenPeer(
+  X25519.PublicKey publicKey,
+  String presharedKey,
+  String endpoint,
+  Array<Prefix> allowedIps
+)
+
+// Scripts know a missing endpoint by `:0`.
+_WrittenPeer _written(Peer peer) {
+  _WrittenPeer(
+    publicKey = peer.publicKey,
+    presharedKey = expose(Key.format(peer.presharedKey)),
+    endpoint = getOr(Functor.map(peer.endpoint, Destination.format), ":0"),
+    allowedIps = peer.allowedIps
+  )
+}
+
+a _call[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
+  Destination edge,
+  Security security,
+  Unary<q, a> method,
+  q request
+) {
+  target = Target(address = Host(host = edge.host, port = edge.port), security, source = AnyPort)
+  options =
+    Options(deadline = Some(Time.seconds(15)), headers = Empty.empty(), message = 1024 * 1024)
+  Rpc.connect(target, (connection) -> Rpc.call(connection, method, request, options))
+}

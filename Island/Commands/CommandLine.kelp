@@ -1,0 +1,146 @@
+/// What `island` can be asked for, and how it is written on the command line.
+
+import Island.Code
+import Island.Commands.Join (Joining, Way)
+import Island.Destination (Destination)
+import Island.Invitations (Attempt)
+import Island.InviteLink
+import Island.Name
+import Island.Pin
+import Lib.Base64
+import Lib.Flags (Argument, Command, FromFlag, Misuse)
+import Lib.MlKem
+import Lib.X25519 (PublicKey)
+
+type Request =
+  | Join(Joining)
+  /// Makes a lock key in a folder.
+  | LockKeygen(String folder, String name, Bool isRecovery)
+
+Command<Request> island = Flags.group(
+  "island",
+  "Join the island, follow its hub, sign its roster, and serve the desktop app.",
+  [_join, _lockKeygen]
+)
+
+/// A public key as an option.
+type KeyOption(PublicKey)
+
+instance FromFlag<KeyOption> {
+  reading() { Flags.one("KEY", (text) -> Functor.map(X25519.parse(text), KeyOption)) }
+}
+
+type _Join(
+  Option<Argument<String>> invitation,
+  Option<String> invite,
+  Option<String> host,
+  Option<UInt16> port,
+  Option<String> edgeKem,
+  Option<Secret<String>> code,
+  Option<Secret<String>> pin,
+  String name,
+  KeyOption publicKey,
+  Option<String> network
+)
+
+Command<Request> _join = Flags.command(
+  "join",
+  "Enrol this machine and print its membership as JSON.",
+  [
+    Flags.about(
+      "invitation",
+      "The `INVITATION` as text, as an app or `island-coordinator invite` shows it"
+    ),
+    Flags.about("invite", "The same as the argument"),
+    Flags.about("host", "The edge's `HOST`, to join without a network file"),
+    Flags.about("port", "The port where that edge enrols"),
+    Flags.about("edge-kem", "That edge's ML-KEM `KEY`, in base64"),
+    Flags.about("code", "The `CODE` of an invitation"),
+    Flags.about("pin", "The four `DIGITS` of an invitation"),
+    Flags.about("name", "What this machine is to be called"),
+    Flags.about("public-key", "Its WireGuard key"),
+    Flags.about(
+      "network",
+      "The network `FILE`: written after a join with an invitation, read for a code or a pin"
+    )
+  ],
+  (_Join join) -> {
+    name = orFail(
+      Name.parse(join.name),
+      Misuse(
+        reason = "--name takes at most 64 printable ASCII characters, with a letter or a digit"
+      )
+    )
+    KeyOption(publicKey) = join.publicKey
+    Join(Joining(way = _wayOf(join), name, publicKey))
+  }
+)
+
+type _LockKeygen(String out, String name, Bool recovery)
+
+Command<Request> _lockKeygen = Flags.command(
+  "lock-keygen",
+  "Make a lock key in a folder and print its fingerprint.",
+  [
+    Flags.about("out", "The `FOLDER`"),
+    Flags.about("name", "What the key is called"),
+    Flags.about(
+      "recovery",
+      "Make a recovery key instead: its 24 words go to the file phrase, and no private key is written"
+    )
+  ],
+  (_LockKeygen(out, name, recovery)) -> LockKeygen(folder = out, name, isRecovery = recovery)
+)
+
+Way _wayOf[Fail<Misuse>](_Join join) {
+  _Join(invitation, invite, host, port, edgeKem, code, pin, network, ...) = join
+  argument = Functor.map(invitation, (given) -> {
+    Argument(text) = given
+    text
+  })
+  link = if invite == None { argument } else { invite }
+  match (link, host, port, edgeKem) {
+    (Some(text), None, None, None) if !_isGiven(code) && !_isGiven(pin) ->
+      match InviteLink.parse(text) {
+        Some(read) -> Invited(link = read, networkFile = network),
+        None -> fail(Misuse(reason = "this is no invitation"))
+      },
+    (None, Some(name), Some(number), Some(kem)) -> {
+      key = Monad.flatMap(Base64.decode(kem), MlKem.parse)
+      Told(
+        edge = Destination(host = name, port = number),
+        kem = orFail(key, Misuse(reason = "--edge-kem takes an ML-KEM-768 key in base64")),
+        attempt = _attemptOf(code, pin)
+      )
+    },
+    (None, None, None, None) -> Known(
+      networkFile = orFail(
+        network,
+        Misuse(
+          reason = "an invitation is needed, or a code with --network or with --host, --port and --edge-kem"
+        )
+      ),
+      attempt = _attemptOf(code, pin)
+    ),
+    (Some(_), _, _, _) ->
+      fail(Misuse(reason = "an invitation says where the edge is and has its own code")),
+    else -> fail(Misuse(reason = "--host, --port and --edge-kem go together"))
+  }
+}
+
+Attempt _attemptOf[Fail<Misuse>](Option<Secret<String>> code, Option<Secret<String>> pin) {
+  match (code, pin) {
+    (Some(given), None) ->
+      ByCode(orFail(Code.parse(expose(given)), Misuse(reason = "the code is empty"))),
+    (None, Some(given)) ->
+      ByPin(orFail(Pin.parse(expose(given)), Misuse(reason = "a pin is four digits"))),
+    else -> fail(Misuse(reason = "either --code or --pin is needed"))
+  }
+}
+
+Bool _isGiven(Option<a> value) {
+  match value {
+    Some(_) -> True,
+    None -> False
+  }
+}

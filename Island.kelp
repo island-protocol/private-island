@@ -1,0 +1,27 @@
+/// `island`: what a member, a machine and an administrator of the island run.
+
+import Island.Commands.CommandLine (Request)
+import Island.Commands.Join
+import Island.Commands.LockFolder
+import Island.LockKey
+import Island.Trouble (Trouble)
+import Lib.Flags
+import Std.Process
+
+main[Go, Async]() {
+  request = Flags.run(CommandLine.island)
+  Trouble.runProgram(() -> match request {
+    CommandLine.Join(joining) -> {
+      membership = Join.run(() -> Join.join(joining))
+      Process.print(expose(Join.format(membership)))
+    },
+    CommandLine.LockKeygen(folder, name, isRecovery) -> {
+      key = if isRecovery {
+        LockFolder.makeRecovery(folder, name)
+      } else {
+        LockFolder.make(folder, name)
+      }
+      Process.print(LockKey.formatFingerprint(LockKey.fingerprintOf(key)))
+    }
+  })
+}

@@ -1,0 +1,88 @@
+/// The command line of `island`, as scripts write it.
+
+import Island.Commands.CommandLine (Request)
+import Island.Commands.Join (Joining, Way)
+import Island.InviteLink
+import Island.TestKeys
+import Lib.Base64
+import Lib.Flags (Stopped)
+import Lib.MlKem
+import Lib.X25519
+import Std.Array
+import Std.String
+
+anInvitationIsAnArgumentOrAnOption[Test]() {
+  Foldable.forEach([[invitation], ["--invite", invitation]], (written) ->
+    match asked(["join"] ++ written ++ own ++ ["--network", "/n"]) {
+      Ok(Join(Joining(way = Invited(link, networkFile), name, publicKey))) -> {
+        Test.assertEqual(invitation, InviteLink.format(link))
+        Test.assertEqual(
+          (Some("/n"), TestKeys.name("laptop"), TestKeys.publicKey(10)),
+          (networkFile, name, publicKey)
+        )
+      },
+      else -> Test.assert(False)
+    }
+  )
+}
+
+anEdgeCanBeNamedByHand[Test, Go]() {
+  (_, kem) = MlKem.oneTime()
+  options = ["--host", "edge", "--port", "7443", "--edge-kem", Base64.encode(MlKem.toBytes(kem))]
+  match asked(["join"] ++ options ++ ["--code", "c"] ++ own) {
+    Ok(Join(Joining(way = Told(edge, kem = read, ...), ...))) -> {
+      Test.assertEqual("edge:7443", "${edge}")
+      Test.assert(read == kem)
+    },
+    else -> Test.assert(False)
+  }
+  Test.assertEqual(
+    "--host, --port and --edge-kem go together",
+    refused(["join", "--host", "edge", "--code", "c"] ++ own)
+  )
+}
+
+anUnclearJoinIsRefused[Test]() {
+  Test.assertEqual("this is no invitation", refused(["join", "island:x"] ++ own))
+  Test.assertEqual(
+    "either --code or --pin is needed",
+    refused(["join", "--network", "/n", "--code", "c", "--pin", "1234"] ++ own)
+  )
+  Test.assertEqual(
+    "a pin is four digits",
+    refused(["join", "--network", "/n", "--pin", "12345"] ++ own)
+  )
+  Test.assertEqual(
+    "an invitation says where the edge is and has its own code",
+    refused(["join", invitation, "--code", "c"] ++ own)
+  )
+  Test.assertEqual("--public-key is needed", refused(["join", invitation, "--name", "x"]))
+}
+
+helpNamesTheCommands[Test]() {
+  match asked(["--help"]) {
+    Err(HelpAsked(text)) -> Test.assert(String.contains(text, "\n  join ")),
+    else -> Test.assert(False)
+  }
+}
+
+String invitation =
+  "island:enrol?code=c&edge=edge.example%3A7443&network=" ++
+  Base64.encodeUrl(X25519.toBytes(TestKeys.publicKey(7)))
+
+Array<String> own = ["--name", "laptop", "--public-key", X25519.format(TestKeys.publicKey(10))]
+
+Result<Stopped, Request> asked(Array<String> arguments) {
+  try(() -> Flags.parse(CommandLine.island, arguments))
+}
+
+// What is wrong, without the command before it and the usage after it.
+String refused(Array<String> arguments) {
+  match asked(arguments) {
+    Err(Misused(text)) -> {
+      first = getOr(Array.get(String.lines(text), 0), "")
+      getOr(Functor.map(String.splitOnce(first, ": "), ((_, problem)) -> problem), first)
+    },
+    else -> "nothing"
+  }
+}
