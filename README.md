@@ -15,19 +15,24 @@ private island.
 | The rules of the protocol: rosters, invitations, links, pairs, sealing, recovery, SSH access | written, with tests on the protocol's vectors |
 | Comparison with the Haskell core on random inputs | written, in `Differential/` |
 | The filter for packets from and to the edge | its rules are written; nothing puts them in place yet |
-| The servers for home and the edge, the desktop helper, the command line | designed, not written |
+| The coordinator on the edge | runs in a test, over real sockets and a real database but without a kernel's WireGuard; not finished, see below |
+| The server for home, the desktop helper, the command line | designed, not written |
 | The Go code inside the apps | designed, not written |
 
 - [`DESIGN.md`](DESIGN.md): how the code is written, the shape of the programs, and what is still open.
 - [`FINDINGS.md`](FINDINGS.md): what Kelp made hard, for the language to learn from.
 - `Island/`: the modules, each with its tests beside it.
 
+Missing in the coordinator: making its enrolment certificate and its own tunnel, the
+check at the start that the network descriptor names the edge's own keys, the
+machine tests of private island, and every command but `run`, `invite` and `revoke`.
+
 ## Building
 
     nix develop          # Kelp, Go and the protocol's vectors
-    kelp test            # every test, in a few seconds
+    kelp test Island     # every test
     kelp fmt .
-    nix flake check      # what CI runs
+    nix flake check      # what CI runs, on Linux; the programs need its network interfaces
     nix run .#messages   # Island/Wire.kelp again, when the protocol's messages change
     nix run .#deps       # go.mod, go.sum and vendor.hash, after an import that needs a Go module
 

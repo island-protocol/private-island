@@ -17,6 +17,7 @@
       inherit (kelp.inputs) nixpkgs;
       project = kelp.lib.project {
         src = ./.;
+        main.island-coordinator = "Coordinator";
         testFiles."vectors.json" = protocol.lib.vectors;
       };
       messages =

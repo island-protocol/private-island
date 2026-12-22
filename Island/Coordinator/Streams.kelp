@@ -1,0 +1,132 @@
+/// The streams that the edge keeps open: each caller is sent what concerns it at once, again
+/// whenever that changes, and otherwise often enough that a quiet stream means a lost one.
+
+import Island.Coordinator.Edge (Action, Audience, Edge, Plan, Stream, Ticket)
+import Island.Coordinator.Relay
+import Island.Coordinator.Rosters
+import Island.Limited
+import Island.Name
+import Island.Wire
+import Lib.Ip
+import Lib.Protobuf
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Int
+import Std.Map
+import Std.SortedMap
+import Std.Time (Duration, Instant)
+
+/// How long a stream may be without a word.
+Duration heartbeat = Time.seconds(25)
+
+/// Opens a stream, in place of the one that the audience had.
+open[State<Edge>, Plan](Audience audience, Ticket ticket, Instant now) {
+  match Map.get(State.get().streams, audience) {
+    Some(old) -> Plan.add(EndStream(old.ticket)),
+    None -> ()
+  }
+  _set(audience, Stream(ticket, shown = None, at = now, isTaken = True))
+}
+
+/// Forgets a stream whose caller went away.
+close[State<Edge>](Ticket ticket) {
+  State.update((edge) ->
+    Edge(...edge, streams = Map.filter(edge.streams, (_, stream) -> stream.ticket != ticket))
+  )
+}
+
+/// Notes that the caller has the last message.
+taken[State<Edge>](Ticket ticket) {
+  State.update((edge) -> Edge(
+    ...edge,
+    streams = Functor.map(edge.streams, (stream) ->
+      if stream.ticket == ticket { Stream(...stream, isTaken = True) } else { stream }
+    )
+  ))
+}
+
+/// Sends every caller what it has not been shown yet, or what it was last shown when that is long
+/// ago.
+show[State<Edge>, Plan](Instant now) {
+  edge = State.get()
+  Foldable.forEach(Map.toArray(edge.streams), ((audience, stream)) -> {
+    current = _messageFor(edge, audience)
+    isDue = Time.add(stream.at, heartbeat) <= now
+    match current {
+      Some(message) if stream.isTaken && (isDue || stream.shown != current) -> {
+        Plan.add(Send(ticket = stream.ticket, message))
+        _set(audience, Stream(...stream, shown = current, at = now, isTaken = False))
+      },
+      else -> ()
+    }
+  })
+}
+
+// `None` while there is nothing to tell.
+Option<Bytes> _messageFor(Edge edge, Audience audience) {
+  match audience {
+    ToHome -> Some(Protobuf.encode(_peers(edge))),
+    AboutHome(_) -> Functor.map(_home(edge), Protobuf.encode),
+    AboutNeighbours(publicKey) -> Some(Protobuf.encode(_neighbours(edge, publicKey)))
+  }
+}
+
+Option<Wire.WatchHubResponse> _home(Edge edge) {
+  Functor.map(edge.home, ((endpoint, since)) -> Wire.WatchHubResponse(
+    host = Ip.format(endpoint.ip),
+    port = Num.fromInt(Int.fromUInt16(endpoint.port)),
+    observedUnix = Time.toUnix(since)
+  ))
+}
+
+Wire.WatchPeersResponse _peers(Edge edge) {
+  Wire.WatchPeersResponse(
+    peers = Functor.map(Edge.members(edge), (member) -> Wire.Peer(
+      publicKey = X25519.format(member.publicKey),
+      address = Ip.format(member.address),
+      presharedKey = "",
+      name = Name.formatLabel(Name.labelOf(member.name))
+    )),
+    roster = Rosters.inForce(edge),
+    offers = Relay.offersFor(edge, edge.settings.hubKey),
+    earliest = match SortedMap.first(edge.rosters) {
+      Some((version, _)) -> version,
+      None -> 0
+    },
+    hub = _home(edge)
+  )
+}
+
+// A device that waits is told of nobody, and a limited one of no neighbour.
+Wire.WatchMembersResponse _neighbours(Edge edge, PublicKey reader) {
+  if Edge.isMember(edge, reader) {
+    others = Array.filter(Edge.members(edge), (member) -> member.publicKey != reader)
+    visible =
+      Limited.visibleTo(reader, Edge.limitedKeys(edge), edge.settings.hubKey, others, (member) ->
+        member.publicKey
+      )
+    Wire.WatchMembersResponse(
+      neighbours = Functor.map(visible, (member) -> {
+        seen = Map.get(edge.sightings, member.publicKey)
+        Wire.Neighbour(
+          name = Name.formatLabel(Name.labelOf(member.name)),
+          address = Ip.format(member.address),
+          publicKey = X25519.format(member.publicKey),
+          host = getOr(Functor.map(seen, (endpoint) -> Ip.format(endpoint.ip)), ""),
+          port =
+            getOr(Functor.map(seen, (endpoint) -> Num.fromInt(Int.fromUInt16(endpoint.port))), 0)
+        )
+      }),
+      roster = Rosters.inForce(edge),
+      offers = Relay.offersFor(edge, reader),
+      directory = edge.directory
+    )
+  } else {
+    Wire.WatchMembersResponse(neighbours = [], roster = None, offers = [], directory = None)
+  }
+}
+
+_set[State<Edge>](Audience audience, Stream stream) {
+  State.update((edge) -> Edge(...edge, streams = Map.insert(edge.streams, audience, stream)))
+}

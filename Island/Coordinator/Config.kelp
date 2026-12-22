@@ -1,0 +1,172 @@
+/// The coordinator's configuration file, as the NixOS module and `install` write it.
+
+import Island.Approval (Trust)
+import Island.Coordinator.Edge (Settings)
+import Island.LockKey (LockKey)
+import Island.Pool (Pool)
+import Island.Roster (Policy, RosterDigest)
+import Island.Wire
+import Lib.Base64
+import Lib.Hex
+import Lib.Ip (Endpoint, Ip)
+import Lib.Rpc (Listen)
+import Lib.X25519 (PublicKey)
+import Std.Bytes
+import Std.Json (Json, JsonError)
+import Std.Map (Map)
+import Std.Set
+
+type Config(
+  /// Without home's link key, which is a file of its own.
+  Settings settings,
+  /// The edge's WireGuard interface.
+  String interface,
+  /// Where the coordinator serves devices, home's agent, its own command line, and joining devices.
+  Listen devices,
+  Listen home,
+  Listen ownSocket,
+  Listen enrolment,
+  String database,
+  /// The folder with the key that enrolment is sealed to.
+  String kemFolder,
+  Option<String> hubKeyFile,
+  /// The operator's network descriptor.
+  Option<String> network
+)
+
+type ConfigError =
+  | NotJson(JsonError)
+  /// The field does not hold what it should.
+  | Malformed(String field)
+  /// The interface is to be made by the coordinator itself.
+  | TunnelUnsupported
+
+type _Config(
+  String interface,
+  _Machine hub,
+  _Machine edge,
+  String edgeHost,
+  UInt16 edgePort,
+  Array<_Machine> machines,
+  Int prefix,
+  (String first, String last) pool,
+  String dns,
+  UInt16 listen,
+  _Enrolment enrolment,
+  String database,
+  Option<String> hubKeyFile,
+  UInt16 agentListen,
+  String adminSocket,
+  Array<_LockKey> lockKeys,
+  String enrolmentKem,
+  Option<UInt64> minRosterVersion,
+  Option<String> rosterDigest,
+  Option<Json> tunnel,
+  Option<String> network,
+  Option<Map<String, String>> limited
+)
+
+type _Machine(String address, String publicKey)
+
+type _Enrolment(String host, UInt16 port, Option<String> certificate, Option<String> key)
+
+type _LockKey(String name, String ed25519, String mlDsa, Option<Bool> recovery)
+
+Config parse[Fail<ConfigError>](String text) {
+  _Config config = mapError(() -> Json.decode(text), NotJson)
+  if config.tunnel != None { fail(TunnelUnsupported) }
+  tls = match (config.enrolment.certificate, config.enrolment.key) {
+    (Some(certificate), Some(key)) -> Some((certificate, key)),
+    else -> None
+  }
+  edgeAddress = _ip(config.edge.address, "edge.address")
+  Config(
+    settings = _settings(config),
+    interface = config.interface,
+    devices = _listen(tls, edgeAddress, config.listen),
+    home = _listen(None, edgeAddress, config.agentListen),
+    ownSocket = UnixSocket(path = config.adminSocket, mode = 0o600),
+    enrolment = _listen(tls, _ip(config.enrolment.host, "enrolment.host"), config.enrolment.port),
+    database = config.database,
+    kemFolder = config.enrolmentKem,
+    hubKeyFile = config.hubKeyFile,
+    network = config.network
+  )
+}
+
+String errorMessage(ConfigError error) {
+  match error {
+    NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
+    Malformed(field) -> "the configuration's ${field} is malformed",
+    TunnelUnsupported -> "the coordinator cannot make its own tunnel yet; leave out tunnel"
+  }
+}
+
+Settings _settings[Fail<ConfigError>](_Config config) {
+  hubKey = _key(config.hub.publicKey, "hub.publicKey")
+  hubAddress = _ip(config.hub.address, "hub.address")
+  edgeKey = _key(config.edge.publicKey, "edge.publicKey")
+  edgeAddress = _ip(config.edge.address, "edge.address")
+  machines = Functor.map(config.machines, (machine) ->
+    (_key(machine.publicKey, "machines"), _ip(machine.address, "machines"))
+  )
+  fixed = [(hubKey, hubAddress), (edgeKey, edgeAddress)] ++ machines
+  policy = Policy(
+    pool =
+      Pool(first = _ip(config.pool.first, "pool.first"), last = _ip(config.pool.last, "pool.last")),
+    reservedKeys = Set.fromArray(Functor.map(fixed, ((key, _)) -> key)),
+    reservedAddresses = Set.fromArray(Functor.map(fixed, ((_, address)) -> address)),
+    floor = getOr(config.minRosterVersion, 0)
+  )
+  Settings(
+    hubKey,
+    hubAddress,
+    hubBase = None,
+    edgeKey,
+    edgeAddress,
+    host = config.edgeHost,
+    wireGuardPort = config.edgePort,
+    port = config.listen,
+    prefix = config.prefix,
+    dns = config.dns,
+    trust = Trust(
+      policy,
+      genesis = Functor.map(config.lockKeys, _lockKey),
+      pinned = match config.rosterDigest {
+        Some(text) -> match Hex.decode(text) {
+          Some(digest) if Bytes.length(digest) == 32 -> Some(RosterDigest(digest)),
+          else -> fail(Malformed(field = "rosterDigest"))
+        },
+        None -> None
+      }
+    ),
+    limited =
+      Functor.map(getOr(config.limited, Empty.empty()), (address) -> _ip(address, "limited"))
+  )
+}
+
+LockKey _lockKey[Fail<ConfigError>](_LockKey key) {
+  halves = match (Base64.decode(key.ed25519), Base64.decode(key.mlDsa)) {
+    (Some(ed25519), Some(mlDsa)) -> LockKey.fromWire(
+      Wire.LockKey(ed25519, mlDsa, name = key.name, recovery = getOr(key.recovery, False))
+    ),
+    else -> None
+  }
+  orFail(halves, Malformed(field = "lockKeys"))
+}
+
+Listen _listen(Option<(String, String)> tls, Ip ip, UInt16 port) {
+  match tls {
+    Some((certificateFile, keyFile)) ->
+      Tls(endpoint = Endpoint(ip, port), certificateFile, keyFile),
+    None -> Plain(Endpoint(ip, port))
+  }
+}
+
+Ip _ip[Fail<ConfigError>](String text, String field) {
+  orFail(Ip.parse(text), Malformed(field))
+}
+
+PublicKey _key[Fail<ConfigError>](String text, String field) {
+  orFail(X25519.parse(text), Malformed(field))
+}

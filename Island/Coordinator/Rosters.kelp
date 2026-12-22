@@ -1,0 +1,216 @@
+/// The signed rosters that the edge keeps and relays, and what follows from them for the devices it
+/// knows. It checks each as every device does, and can neither make nor change one.
+
+import Island.Approval (Refusal, SignedRoster)
+import Island.Coordinator.Call (Identity)
+import Island.Coordinator.Descriptors
+import Island.Coordinator.Edge (Action, Change, Deployment, Edge, Enrolled, LockKeyOwner, Plan)
+import Island.Coordinator.Joining
+import Island.LockKey (Role)
+import Island.Name
+import Island.Roster (Member, Roster)
+import Island.RosterMessage (MessageError)
+import Island.Wire
+import Lib.Ip
+import Lib.Rpc (RpcError, Status)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Map
+import Std.SortedMap
+import Std.Time
+
+/// How many rosters one call for the history gives.
+Int historyLength = 64
+
+/// Puts a roster in force that enough trusted keys signed.
+Wire.SignResponse sign[State<Edge>, Plan, Fail<RpcError>](Wire.SignRequest request) {
+  signed = _signedIn(request.roster)
+  edge = State.get()
+  approved = match try(() -> Approval.approve(edge.settings.trust, edge.approved, signed)) {
+    Ok(approved) -> approved,
+    Err(NeedsSecondSignature) -> {
+      State.update((before) -> Edge(...before, proposal = Some(signed)))
+      Plan.add(Say("a change to the lock keys or the network waits for a second trusted device"))
+      Edge.refuse(
+        FailedPrecondition,
+        "this change to the lock keys or the network needs a second trusted device to countersign"
+      )
+    },
+    Err(refusal) -> Edge.refuse(FailedPrecondition, "the roster was refused: ${refusal}")
+  }
+  Roster(version, members, ...) = approved.signed.roster
+  if !Foldable.all(members, (member) -> _isEnrolled(edge, member)) {
+    Edge.refuse(
+      FailedPrecondition,
+      "the roster admits a device that is not enrolled at that address"
+    )
+  }
+  State.update((before) -> Edge(
+    ...before,
+    approved = Some(approved),
+    rosters = SortedMap.insert(before.rosters, version, approved.signed),
+    proposal = None
+  ))
+  match approved.signed.carried {
+    Some(network) -> Descriptors.approve(network),
+    None -> ()
+  }
+  Plan.add(Save(KeepRoster(approved.signed)))
+  removed = Array.filter(Map.keys(edge.enrolled), (key) ->
+    Edge.isApproved(edge, key) && !Edge.isApproved(State.get(), key)
+  )
+  Foldable.forEach(removed, Edge.forget)
+  Plan.add(Say("roster version ${version} admits ${Array.length(members)} members"))
+  Wire.SignResponse
+}
+
+/// The rosters after a version, oldest first, for a device to verify its way forward.
+Wire.IslandHistoryResponse history(Edge edge, Identity caller, Wire.IslandHistoryRequest request) {
+  later = Array.filter(SortedMap.toArray(edge.rosters), ((version, _)) -> version > request.after)
+  shown = if _isWaiting(edge, caller) { [] } else { Array.slice(later, 0, historyLength) }
+  Wire.IslandHistoryResponse(
+    rosters = Functor.map(shown, ((_, signed)) -> RosterMessage.toWire(signed))
+  )
+}
+
+/// Keeps a roster that is older than every one held here, from home's own history.
+Wire.KeepResponse keep[State<Edge>, Plan, Fail<RpcError>](Wire.KeepRequest request) {
+  signed = _signedIn(request.roster)
+  version = signed.roster.version
+  match SortedMap.first(State.get().rosters) {
+    Some((earliest, _)) if version < earliest -> {
+      State.update((edge) ->
+        Edge(...edge, rosters = SortedMap.insert(edge.rosters, version, signed))
+      )
+      Plan.add(Save(KeepRoster(signed)))
+    },
+    else -> Edge.refuse(FailedPrecondition, "the edge holds this roster or none older")
+  }
+  Wire.KeepResponse
+}
+
+/// Who is on the island and what waits for approval. A device that waits itself sees only its own
+/// entry.
+Wire.MembersResponse list[State<Edge>, Plan, Deployment](Identity caller) {
+  edge = State.get()
+  entry = (Enrolled device) -> Wire.Member(
+    name = Name.format(device.name),
+    publicKey = X25519.format(device.publicKey),
+    address = Ip.format(device.address),
+    joinedUnix = Time.toUnix(device.joined),
+    approved = Edge.isMember(edge, device.publicKey)
+  )
+  match caller {
+    Joined(device) if !Edge.isMember(edge, device.publicKey) -> Wire.MembersResponse(
+      members = [entry(device)],
+      roster = None,
+      offeredLockKeys = [],
+      proposal = None,
+      offeredNetworks = [],
+      limitedSlots = []
+    ),
+    else -> Wire.MembersResponse(
+      members = Functor.map(Map.values(edge.enrolled), entry),
+      roster = inForce(edge),
+      offeredLockKeys = Functor.map(Map.values(edge.lockKeyOffers), LockKey.toWire),
+      proposal = Functor.map(edge.proposal, RosterMessage.toWire),
+      offeredNetworks = Descriptors.offers(),
+      limitedSlots = if _isLimited(edge, caller) {
+        []
+      } else {
+        Functor.map(Joining.freeSlots(edge), ((name, address)) ->
+          Wire.LimitedSlot(name, address = Ip.format(address))
+        )
+      }
+    )
+  }
+}
+
+/// The roster in force, as it travels.
+Option<Wire.SignedRoster> inForce(Edge edge) {
+  Functor.map(edge.approved, (approved) -> RosterMessage.toWire(approved.signed))
+}
+
+/// Drops a device that no roster has.
+Wire.DismissResponse dismiss[State<Edge>, Plan, Fail<RpcError>](Wire.DismissRequest request) {
+  edge = State.get()
+  match _enrolledIn(edge, request.publicKey) {
+    Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
+    else -> Edge.refuse(FailedPrecondition, "only a device waiting for approval can be dismissed")
+  }
+  Wire.DismissResponse
+}
+
+/// The same for the edge's own command line.
+Wire.RevokeResponse revoke[State<Edge>, Plan, Fail<RpcError>](Wire.RevokeRequest request) {
+  edge = State.get()
+  match _enrolledIn(edge, request.publicKey) {
+    Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
+    Some(_) -> Edge.refuse(FailedPrecondition, "under lockdown a member leaves by a signed roster"),
+    None -> Edge.refuse(NotFound, "no enrolled device has this key")
+  }
+  Wire.RevokeResponse
+}
+
+/// Keeps a lock key for the trusted devices to see: one for each device, and one recovery key.
+Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Plan, Fail<RpcError>](
+  Identity caller,
+  Wire.OfferLockKeyRequest request
+) {
+  key = match Monad.flatMap(request.key, LockKey.fromWire) {
+    Some(key) if Name.parse(key.name) != None -> key,
+    else -> Edge.refuse(InvalidArgument, "not a lock key")
+  }
+  owner = match caller {
+    Joined(device) if key.role != Recovery -> OfDevice(device.publicKey),
+    else -> OfRecovery
+  }
+  offers = State.get().lockKeyOffers
+  if !Map.contains(offers, owner) && Map.length(offers) >= _mostLockKeys {
+    Edge.refuse(ResourceExhausted, "too many lock keys are waiting to be trusted")
+  }
+  State.update((edge) -> Edge(...edge, lockKeyOffers = Map.insert(offers, owner, key)))
+  Plan.add(Save(KeepLockKey(owner, key)))
+  Plan.add(Say("lock key offered by ${key.name}"))
+  Wire.OfferLockKeyResponse
+}
+
+SignedRoster _signedIn[Fail<RpcError>](Option<Wire.SignedRoster> message) {
+  signed = orFail(message, RpcError(status = InvalidArgument, message = "no roster"))
+  mapError(
+    () -> RosterMessage.fromWire(signed),
+    (error) -> RpcError(status = FailedPrecondition, message = "the roster was refused: ${error}")
+  )
+}
+
+Bool _isEnrolled(Edge edge, Member member) {
+  match Map.get(edge.enrolled, member.publicKey) {
+    Some(device) -> device.address == member.address,
+    None -> False
+  }
+}
+
+Bool _isWaiting(Edge edge, Identity caller) {
+  match caller {
+    Joined(device) -> !Edge.isMember(edge, device.publicKey),
+    TheEdge | Home -> False
+  }
+}
+
+Bool _isLimited(Edge edge, Identity caller) {
+  match caller {
+    Joined(device) -> Edge.isLimited(edge, device.address),
+    TheEdge | Home -> False
+  }
+}
+
+Option<Enrolled> _enrolledIn(Edge edge, String publicKey) {
+  Monad.flatMap(X25519.parse(publicKey), (key) -> Map.get(edge.enrolled, key))
+}
+
+_remove[State<Edge>, Plan](Enrolled device) {
+  Edge.forget(device.publicKey)
+  Plan.add(Say("removed ${device.publicKey}"))
+}
+
+Int _mostLockKeys = 8

@@ -1,0 +1,240 @@
+/// What the edge knows, and what it does about it.
+///
+/// The edge is the one machine of the island with a public address. It relays between members and
+/// home, and decides nothing: members come from signed rosters, and everything here can be lost or
+/// withheld without anybody being let in.
+
+import Island.Approval (Approved, SignedRoster, Trust)
+import Island.Invitations (Invitations)
+import Island.LockKey (LockKey)
+import Island.Name (Name)
+import Island.Network (Network)
+import Island.Roster (NetworkDigest)
+import Island.Wire
+import Lib.Ip (Endpoint, Ip)
+import Lib.Key (Key)
+import Lib.Rpc (RpcError, Status)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Map (Map)
+import Std.Set (Set)
+import Std.SortedMap (SortedMap)
+import Std.Time (Instant)
+
+type Edge(
+  Settings settings,
+  /// Every device that joined, approved or waiting.
+  Map<PublicKey, Enrolled> enrolled,
+  /// The roster in force, and all that led to it or are older.
+  Option<Approved> approved,
+  SortedMap<UInt64, SignedRoster> rosters,
+  /// A roster that one more trusted device has to sign.
+  Option<SignedRoster> proposal,
+  /// Lock keys that wait to be trusted, by who offered them: one for each.
+  Map<LockKeyOwner, LockKey> lockKeyOffers,
+  Descriptors descriptors,
+  Invitations invitations,
+  /// How often each address tried to join lately, and since when.
+  Map<Ip, (Int, Instant)> attempts,
+  Map<PublicKey, Rotation> rotations,
+  Map<UInt64, PairOffer> pairOffers,
+  /// Where home was last seen, and since when it is there.
+  Option<(Endpoint, Instant)> home,
+  /// Where the devices were last seen.
+  Map<PublicKey, Endpoint> sightings,
+  /// What home last published for its members. The edge cannot make one.
+  Option<Wire.SignedDirectory> directory,
+  Map<Audience, Stream> streams
+)
+
+/// What the operator configures.
+type Settings(
+  /// Home's key and address, and the key that its link started from.
+  PublicKey hubKey,
+  Ip hubAddress,
+  Option<Key> hubBase,
+  PublicKey edgeKey,
+  Ip edgeAddress,
+  /// Where devices reach the edge's WireGuard, in public.
+  String host,
+  UInt16 wireGuardPort,
+  /// Where the edge serves devices, on its island address.
+  UInt16 port,
+  /// The bits that the island's addresses share.
+  Int prefix,
+  /// The resolver for devices.
+  String dns,
+  /// With no lock key in it, every device that joins is a member.
+  Trust trust,
+  /// Members that reach only home, by their names.
+  Map<String, Ip> limited
+)
+
+/// A device that joined. Its link to the edge runs on `key`, worked out from `base`.
+type Enrolled(
+  Name name,
+  PublicKey publicKey,
+  Ip address,
+  Key key,
+  Key base,
+  Instant joined,
+  /// When the last rejoin taken from it was issued.
+  Option<Instant> rejoined
+)
+
+type LockKeyOwner = OfDevice(PublicKey) | OfRecovery
+
+/// The network descriptors that were ever in force, the island's first among them, and those that
+/// members offer.
+type Descriptors(Map<NetworkDigest, Bytes> known, Option<NetworkDigest> first, Array<Bytes> offered)
+
+/// The next key of a link: agreed and not yet confirmed, or in use.
+type Rotation = Agreed(UInt64 number, Key key, Instant expires) | Confirmed(UInt64 number)
+
+/// A pair offer that waits for its answer, which goes to the call that brought it.
+type PairOffer(PublicKey to, Wire.PairOffer offer, Ticket ticket, Instant made)
+
+/// Who follows a stream, and there is one for each: a new one takes the place of an old one, whose
+/// caller is gone.
+type Audience = ToHome | AboutHome(Option<Ip>) | AboutNeighbours(PublicKey)
+
+/// `shown` is the last message, sent at `at`. The next waits until the caller has taken that, so a
+/// slow one gets the latest state and not every one in between.
+type Stream(Ticket ticket, Option<Bytes> shown, Instant at, Bool isTaken)
+
+/// Stands for a call that is still open.
+type Ticket(Int)
+
+/// What the edge does about an event, in order.
+type Action =
+  | Save(Change)
+  /// Adds the device to the edge's WireGuard, or gives it its key of now.
+  | SetPeer(Enrolled)
+  /// Gives home's peer this key, and changes nothing else of it.
+  | SetHubKey(PublicKey publicKey, Key key)
+  | RemovePeer(PublicKey)
+  | Reply(Ticket ticket, Result<RpcError, Bytes> message)
+  /// One more message of a stream.
+  | Send(Ticket ticket, Bytes message)
+  | EndStream(Ticket)
+  | Say(String)
+
+/// What has to outlive the program.
+type Change =
+  | KeepDevice(Enrolled)
+  | Forget(PublicKey)
+  | Rekey(PublicKey publicKey, Key key)
+  | Rejoined(PublicKey publicKey, Instant issued)
+  | KeepRoster(SignedRoster)
+  | KeepLockKey(LockKeyOwner owner, LockKey key)
+  | KeepDescriptor(NetworkDigest digest, Bytes bytes, Bool isFirst)
+
+/// Collects what is to be done.
+effect Plan {
+  add(Action action)
+}
+
+/// The descriptor that the operator configures, which may change while the edge runs.
+effect Deployment {
+  Option<Network> configured()
+}
+
+/// The edge of an island where nobody has joined.
+Edge empty(Settings settings) {
+  Edge(
+    settings,
+    enrolled = Empty.empty(),
+    approved = None,
+    rosters = Empty.empty(),
+    proposal = None,
+    lockKeyOffers = Empty.empty(),
+    descriptors = Descriptors(known = Empty.empty(), first = None, offered = []),
+    invitations = Empty.empty(),
+    attempts = Empty.empty(),
+    rotations = Empty.empty(),
+    pairOffers = Empty.empty(),
+    home = None,
+    sightings = Empty.empty(),
+    directory = None,
+    streams = Empty.empty()
+  )
+}
+
+/// Whether only a signed roster makes members.
+Bool isLockdown(Edge edge) {
+  !Array.isEmpty(edge.settings.trust.genesis)
+}
+
+Bool isMember(Edge edge, PublicKey publicKey) {
+  if isLockdown(edge) {
+    isApproved(edge, publicKey)
+  } else {
+    Map.contains(edge.enrolled, publicKey)
+  }
+}
+
+/// Whether the roster in force has the device.
+Bool isApproved(Edge edge, PublicKey publicKey) {
+  match edge.approved {
+    Some(approved) ->
+      Foldable.any(approved.signed.roster.members, (member) -> member.publicKey == publicKey),
+    None -> False
+  }
+}
+
+/// The devices that are members, in the order they joined.
+Array<Enrolled> members(Edge edge) {
+  Array.filter(Map.values(edge.enrolled), (device) -> isMember(edge, device.publicKey))
+}
+
+Bool isLimited(Edge edge, Ip address) {
+  Array.contains(Map.values(edge.settings.limited), address)
+}
+
+/// The devices that reach only home.
+Set<PublicKey> limitedKeys(Edge edge) {
+  limited = Map.filter(edge.enrolled, (_, device) -> isLimited(edge, device.address))
+  Set.fromArray(Map.keys(limited))
+}
+
+/// The addresses that no other device can have.
+Set<Ip> takenAddresses(Edge edge) {
+  edge.settings.trust.policy.reservedAddresses ++
+    Set.fromArray(Functor.map(Map.values(edge.enrolled), (device) -> device.address))
+}
+
+/// Whether the key is that of a machine which the edge's configuration has, not a device's.
+Bool isFixed(Edge edge, PublicKey publicKey) {
+  Set.contains(edge.settings.trust.policy.reservedKeys, publicKey)
+}
+
+/// Adds the device, or replaces what is known of it.
+put[State<Edge>](Enrolled device) {
+  State.update((edge) ->
+    Edge(...edge, enrolled = Map.insert(edge.enrolled, device.publicKey, device))
+  )
+}
+
+/// Takes a device out, for good.
+forget[State<Edge>, Plan](PublicKey publicKey) {
+  audience = AboutNeighbours(publicKey)
+  match Map.get(State.get().streams, audience) {
+    Some(stream) -> Plan.add(EndStream(stream.ticket)),
+    None -> ()
+  }
+  State.update((edge) -> Edge(
+    ...edge,
+    enrolled = Map.remove(edge.enrolled, publicKey),
+    rotations = Map.remove(edge.rotations, publicKey),
+    sightings = Map.remove(edge.sightings, publicKey),
+    streams = Map.remove(edge.streams, audience)
+  ))
+  Plan.add(Save(Forget(publicKey)))
+  Plan.add(RemovePeer(publicKey))
+}
+
+/// Why the edge does not do what it is asked, in words for whoever reads the device's log.
+a refuse[Fail<RpcError>](Status status, String message) {
+  fail(RpcError(status, message))
+}

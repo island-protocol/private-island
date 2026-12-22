@@ -1,0 +1,212 @@
+/// The whole of the coordinator as one function: from what it knows and what just happened to what
+/// it knows next and what it does.
+
+import Island.Approval (Approved, SignedRoster)
+import Island.Coordinator.Call (Arrival, Caller, Identity, Question)
+import Island.Coordinator.Descriptors
+import Island.Coordinator.Edge (Action, Audience, Deployment, Edge, Enrolled, Plan, Ticket)
+import Island.Coordinator.Joining
+import Island.Coordinator.LinkKeys
+import Island.Coordinator.Relay
+import Island.Coordinator.Rosters
+import Island.Coordinator.Streams
+import Island.Links (Reading)
+import Island.Wire
+import Lib.Ip (Ip, Prefix)
+import Lib.Key (Key)
+import Lib.Protobuf (Message)
+import Lib.Rpc (RpcError, Status)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Map (Map)
+import Std.Random (Random)
+import Std.Time (Instant)
+
+type Event =
+  /// A call on the edge's island address or its own socket. `method` is its path, which the
+  /// caller's proof covers.
+  | Asked(Ticket ticket, Caller caller, String method, Question question)
+  /// A call on the edge's public address.
+  | Arrived(Ticket ticket, Ip source, Arrival arrival)
+  /// The caller of a stream has the last message sent to it.
+  | Taken(Ticket)
+  /// The caller is gone, or its stream is.
+  | Left(Ticket)
+  /// The peers of the edge's WireGuard, read once a second. This is also how time passes here:
+  /// everything that waits for a moment is looked at then.
+  | Looked(Array<Peer>)
+
+/// A peer of the edge's WireGuard as it is.
+type Peer(Reading reading, Array<Prefix> allowed, Option<Key> key)
+
+/// What follows from an event.
+(Array<Action>, Edge) step[Deployment, Random](Edge edge, Instant now, Event event) {
+  _planned(edge, () -> {
+    match event {
+      Asked(ticket, caller, method, question) -> _ask(ticket, caller, method, question, now),
+      Arrived(ticket, source, arrival) -> _arrive(ticket, source, arrival, now),
+      Taken(ticket) -> Streams.taken(ticket),
+      Left(ticket) -> {
+        Relay.withdraw(ticket)
+        Streams.close(ticket)
+      },
+      Looked(peers) -> _look(peers, now)
+    }
+    Streams.show(now)
+  })
+}
+
+/// What to do when the program starts, before any event.
+(Array<Action>, Edge) begin[Deployment](Edge edge) {
+  _planned(edge, () -> Descriptors.announce())
+}
+
+_ask[State<Edge>, Plan, Deployment, Random](
+  Ticket ticket,
+  Caller caller,
+  String method,
+  Question question,
+  Instant now
+) {
+  edge = State.get()
+  allowed = Call.callersOf(question)
+  identity = Call.identify(edge, caller, method, now)
+  source = match caller {
+    OwnSocket -> "the edge itself",
+    Address(address, ...) -> "${address}"
+  }
+  Plan.add(Say("${method} from ${source}"))
+  match identity {
+    Some(who) if Array.contains(allowed, Call.standingOf(edge, who)) ->
+      _answer(ticket, who, caller, question, now),
+    else -> _refuse(
+      ticket,
+      RpcError(status = PermissionDenied, message = "this call is for approved island members")
+    )
+  }
+}
+
+_answer[State<Edge>, Plan, Deployment, Random](
+  Ticket ticket,
+  Identity who,
+  Caller caller,
+  Question question,
+  Instant now
+) {
+  edge = State.get()
+  match question {
+    WatchHub -> {
+      source = match caller {
+        Address(address, ...) -> Some(address),
+        OwnSocket -> None
+      }
+      Streams.open(AboutHome(source), ticket, now)
+    },
+    WatchPeers -> Streams.open(ToHome, ticket, now),
+    WatchMembers -> match who {
+      Joined(device) -> Streams.open(AboutNeighbours(device.publicKey), ticket, now),
+      TheEdge | Home -> ()
+    },
+    Pair(request) -> match try(() -> Relay.offer(ticket, who, request, now)) {
+      Ok(()) -> (),
+      Err(refusal) -> _refuse(ticket, refusal)
+    },
+    Invite(request, code) -> _tell(ticket, () -> Joining.invite(who, request, code, now)),
+    Members -> _tell(ticket, () -> Rosters.list(who)),
+    Revoke(request) -> _tell(ticket, () -> Rosters.revoke(request)),
+    Dismiss(request) -> _tell(ticket, () -> Rosters.dismiss(request)),
+    Rotate(agreed) -> _tell(ticket, () -> LinkKeys.rotate(who, agreed, now)),
+    Confirm(request) -> _tell(ticket, () -> LinkKeys.confirm(who, request, now)),
+    Sign(request) -> _tell(ticket, () -> Rosters.sign(request)),
+    OfferLockKey(request) -> _tell(ticket, () -> Rosters.offerLockKey(who, request)),
+    Answer(request) -> _tell(ticket, () -> Relay.answer(who, request)),
+    OfferNetwork(request) -> _tell(ticket, () -> Descriptors.offer(request)),
+    Publish(request) -> _tell(ticket, () -> {
+      State.update((before) -> Edge(...before, directory = request.directory))
+      Wire.PublishResponse
+    }),
+    History(request) -> _tell(ticket, () -> Rosters.history(edge, who, request)),
+    Keep(request) -> _tell(ticket, () -> Rosters.keep(request))
+  }
+}
+
+_arrive[State<Edge>, Plan, Deployment](Ticket ticket, Ip source, Arrival arrival, Instant now) {
+  match arrival {
+    Network(request) -> _replyWith(ticket, () -> Joining.network(source, request, now)),
+    Enrol(opened) -> _replyWith(ticket, () -> Joining.enrol(source, opened, now)),
+    Rejoin(request) -> _replyWith(ticket, () -> LinkKeys.rejoin(request, now))
+  }
+}
+
+// What a call changed before it was refused stays: an attempt counts, and a proposal waits.
+_replyWith[Plan, Message<a>, r](Ticket ticket, a fn[Plan, Fail<RpcError>, r]() answer) {
+  Plan.add(Reply(ticket, message = Functor.map(try(answer), Protobuf.encode)))
+}
+
+// The same for whoever is on the island: a refusal is worth a line in the log.
+_tell[Plan, Message<a>, r](Ticket ticket, a fn[Plan, Fail<RpcError>, r]() answer) {
+  match try(answer) {
+    Ok(message) -> Plan.add(Reply(ticket, message = Ok(Protobuf.encode(message)))),
+    Err(refusal) -> _refuse(ticket, refusal)
+  }
+}
+
+_refuse[Plan](Ticket ticket, RpcError refusal) {
+  Plan.add(Say("refused, ${Rpc.errorMessage(refusal)}"))
+  Plan.add(Reply(ticket, message = Err(refusal)))
+}
+
+_look[State<Edge>, Plan](Array<Peer> peers, Instant now) {
+  _locate(peers, now)
+  _putRight(peers)
+  handshakes = Array.filterMap(peers, (peer) ->
+    Functor.map(peer.reading.handshake, (at) -> (peer.reading.peer, at))
+  )
+  LinkKeys.heal(Map.fromArray(handshakes), now)
+  Relay.expire(now)
+}
+
+// Notes where home and the devices are. WireGuard has authenticated every one of them.
+_locate[State<Edge>, Plan](Array<Peer> peers, Instant now) {
+  edge = State.get()
+  places = Map.fromArray(Array.filterMap(peers, (peer) ->
+    Functor.map(peer.reading.endpoint, (endpoint) -> (peer.reading.peer, endpoint))
+  ))
+  before = Functor.map(edge.home, ((endpoint, _)) -> endpoint)
+  home = match Map.get(places, edge.settings.hubKey) {
+    Some(endpoint) if before != Some(endpoint) -> {
+      Plan.add(Say("the hub moved"))
+      Some((endpoint, now))
+    },
+    else -> edge.home
+  }
+  sightings = Map.filter(places, (publicKey, _) -> !Edge.isFixed(edge, publicKey))
+  State.update((current) -> Edge(...current, home, sightings))
+}
+
+// The coordinator alone changes the devices' peers, so a difference means that something was lost.
+_putRight[State<Edge>, Plan](Array<Peer> peers) {
+  edge = State.get()
+  present = Map.fromArray(Functor.map(peers, (peer) -> (peer.reading.peer, peer)))
+  isRight = (Enrolled device) -> match Map.get(present, device.publicKey) {
+    Some(peer) -> peer.key == Some(device.key) && peer.allowed == [Ip.alone(device.address)],
+    None -> False
+  }
+  wrong = Array.filter(Map.values(edge.enrolled), (device) -> !isRight(device))
+  strange = Array.filter(Map.keys(present), (publicKey) ->
+    !Edge.isFixed(edge, publicKey) && !Map.contains(edge.enrolled, publicKey)
+  )
+  Foldable.forEach(wrong, (device) -> Plan.add(SetPeer(device)))
+  Foldable.forEach(strange, (publicKey) -> Plan.add(RemovePeer(publicKey)))
+  if !Array.isEmpty(wrong) || !Array.isEmpty(strange) {
+    Plan.add(Say("the edge's peers were out of step with its store and are put right"))
+  }
+}
+
+(Array<Action>, Edge) _planned[r](Edge edge, fn[State<Edge>, Plan, r]() action) {
+  (((), actions), after) = runState(edge, () -> runState([], () -> match action() {
+    Plan.add(added) -> State.update((all) -> all ++ [added])
+  }))
+  (actions, after)
+}
