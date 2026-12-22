@@ -163,13 +163,13 @@ of the coordinator, without what a library takes over.
 | Keys and crypto, with its C | 520 | 118 | 130 | OpenSSL bindings; Go has the algorithms |
 | Kernel: netlink, WireGuard, filter | 1,020 | 51 | 120 | the wire encoding of netlink and nftables |
 | Coordinator | 1,335 | 1,478 | 1,480 | shared variables, generation counters |
-| Agent and log drain | 1,039 | 1,755 | 1,830 | the same, and the lock around WireGuard |
+| Agent and log drain | 1,039 | 1,917 | 1,920 | the same, and the lock around WireGuard |
 | Member and machine | 994 | 1,692 | 1,690 | |
 | What home and a member share | in the two above | 408 | 410 | |
 | SSH | 439 | 494 | 490 | the certificate parser |
 | Desktop helper | 1,090 | 163 | 1,210 | JSON written by hand, for as many lines elsewhere |
 | Configuration, commands, install | 1,027 | 1,990 | 1,990 | |
-| **Backend** | **8,829** | **9,366** | **10,720** | |
+| **Backend** | **8,829** | **9,528** | **10,810** | |
 | Go inside the apps | 369 | 0 | 200 | one packet reader for the filter and the resolver |
 
 The wrappers in Kelp's own `lib/` are not counted: every Kelp program shares them.
@@ -328,6 +328,8 @@ Each is a recommendation, open to a ruling.
   and with a roster on disk that does not read, since it would accept an older one.
 - Home puts back within a second what somebody else changed on a member's peer or on
   the key of the link to the edge.
+- An SSH serial never comes back: the newest certificate stays in the ledger when it has
+  expired. The Haskell starts again at 1 when all have.
 - A device has at most four open streams of the directory; a fifth ends the first.
 - Home counts a stream from the edge as lost after 75 s without a word. The Haskell
   waits for as long as the connection stands.
@@ -358,10 +360,6 @@ Each is a recommendation, open to a ruling.
 - The units of `install` get no core dumps and no swap. `--recovery-key` is still
   taken there and has no effect; the Haskell checks its form and uses it no further.
 - `island roster show` needs no lock key.
-
-## Missing in home
-
-- `Certify` and `Revoked`, whose rules are in `Island/Ssh`.
 
 ## Missing in the member and the machine
 
