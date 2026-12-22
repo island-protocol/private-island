@@ -1,0 +1,63 @@
+/// What OpenSSH on a machine reads of the island: which authority to believe about which hosts, and
+/// which key and certificate a local user shows them.
+
+import Lib.Ssh (PublicKey)
+import Std.Array
+import Std.Char
+import Std.String
+
+/// A local user, whose name is also the name of a folder and a word of `ssh_config`.
+opaque type LocalUser(String name)
+
+/// `None` unless the name is one that `useradd` takes: at most 32 lower-case letters, digits, `_` and
+/// `-`, beginning with a letter or `_`.
+Option<LocalUser> parseUser(String text) {
+  characters = String.toArray(text)
+  isLower = (Char character) -> character >= 'a' && character <= 'z'
+  beginsWell = match characters {
+    [first, ...] -> isLower(first) || first == '_',
+    [] -> False
+  }
+  isWhole = Foldable.all(characters, (character) ->
+    isLower(character) || Char.isDigit(character) || character == '_' || character == '-'
+  )
+  if beginsWell && isWhole && Array.length(characters) <= 32 {
+    Some(LocalUser(name = text))
+  } else {
+    None
+  }
+}
+
+String nameOf(LocalUser user) {
+  user.name
+}
+
+/// The user's private key. Its public half and its certificate are beside it.
+String keyOf(String state, LocalUser user) {
+  "${state}/users/${user.name}/id_ed25519"
+}
+
+/// `known_hosts`: the authority speaks for these hosts and for no others.
+String knownHosts(Array<String> hosts, PublicKey authority) {
+  "@cert-authority ${String.join(hosts, ",")} ${authority}\n"
+}
+
+/// `ssh_config`, which holds for the island's hosts alone. Empty when there are none.
+String clientConfig(String state, Array<String> hosts, Array<LocalUser> users) {
+  matched = String.join(hosts, ",")
+  general = [
+    "Match host ${matched}",
+    "  GlobalKnownHostsFile /etc/ssh/ssh_known_hosts ${state}/known_hosts",
+    "  RevokedHostKeys ${state}/revoked.krl"
+  ]
+  own = Monad.flatMap(users, (user) -> [
+    "Match localuser ${user.name} host ${matched}",
+    "  IdentityFile ${keyOf(state, user)}",
+    "  CertificateFile ${keyOf(state, user)}-cert.pub"
+  ])
+  if Array.isEmpty(hosts) {
+    ""
+  } else {
+    String.join(Functor.map(general ++ own ++ ["Match all"], (line) -> "${line}\n"), "")
+  }
+}

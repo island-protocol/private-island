@@ -14,6 +14,7 @@ import Lib.Ssh (Kind)
 import Lib.Unix
 import Std.Array
 import Std.File (FileError)
+import Std.Process
 import Std.String
 import Std.Time (Clock, Instant)
 
@@ -151,9 +152,25 @@ Array<Holder> holders = SshIdentity.holders(
 within[Test, Go, Async](
   fn[Test, Go, Async, Commands, Fail<FileError>, Fail<KeygenError>](String) action
 ) {
-  match try(() -> try(() -> Command.run(() -> File.temporary(action)))) {
+  match try(() -> try(() -> withKeygen(() -> File.temporary(action)))) {
     Ok(Ok(())) -> (),
     Ok(Err(error)) -> unreachable(File.errorMessage(error)),
     Err(error) -> unreachable(Keygen.errorMessage(error))
+  }
+}
+
+/// Runs programs for real. Under Nix a test finds `ssh-keygen` among its files.
+a withKeygen[Go, Async, r](a fn[Commands, r]() action) {
+  own = Functor.map(Process.variable("KELP_TEST_FILES"), (folder) -> "${folder}/ssh-keygen")
+  isThere = match own {
+    Some(path) -> try(() -> File.info(path) != None) == Ok(True),
+    None -> False
+  }
+  program = match own {
+    Some(path) if isThere -> path,
+    else -> "ssh-keygen"
+  }
+  match action() {
+    Commands.run(command) -> Command.run(() -> Commands.run(Command(...command, program)))
   }
 }

@@ -27,6 +27,14 @@ String format[Fail<AccessError>](Array<Access> accesses) {
   String.join(Functor.map(accesses, (access) -> "${_line(access)}\n"), "")
 }
 
+String errorMessage(AccessError error) {
+  match error {
+    UnsafePrincipal(text) -> "\"${text}\" is not the name of a principal",
+    UnsafeCommand(text) -> "sshd would not read this command as it is written: ${text}",
+    UnsafePattern(text) -> "\"${text}\" is not a pattern of addresses"
+  }
+}
+
 String _line[Fail<AccessError>](Access access) {
   patterns = getOr(access.from, [])
   if !_isPlain(access.principal, "._@-") { fail(UnsafePrincipal(text = access.principal)) }
