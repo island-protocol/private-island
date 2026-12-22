@@ -14,20 +14,20 @@ private island.
 |---|---|
 | The rules of the protocol: rosters, invitations, links, pairs, sealing, recovery, SSH access | written, with tests on the protocol's vectors |
 | Comparison with the Haskell core on random inputs | written, in `Differential/` |
-| The filter for packets from and to the edge | its rules are written; nothing puts them in place yet |
-| The coordinator on the edge | runs in a test, over real sockets and a real database but without a kernel's WireGuard; not finished |
+| The filter for packets from and to the edge | written; the desktop helper puts it in place |
+| The coordinator on the edge | written, with its commands; private island's machine tests pass with it |
 | The desktop helper, `island tunneld` | written; private island's machine test passes with it |
 | The command line: joining, rosters, networks, recovery, the operator's commands, `install` | written; private island's machine tests pass with it |
 | SSH by identity, a machine's side | written; private island's SSH test passes with it |
-| The server for home | designed, not written |
+| Home's agent, the member and the machine | written; private island's machine tests pass with them |
 | The Go code inside the apps | designed, not written |
 
 - [`DESIGN.md`](DESIGN.md): how the code is written, the shape of the programs, and what is still open.
 - [`FINDINGS.md`](FINDINGS.md): what Kelp made hard, for the language to learn from.
 - `Island/`: the modules, each with its tests beside it.
 
-What the coordinator still lacks is listed in `DESIGN.md`, "Missing in the
-coordinator".
+What still differs or is missing is listed in `DESIGN.md`, "Differences in behaviour"
+and "Missing in the member and the machine".
 
 ## Building
 
