@@ -130,6 +130,15 @@ sleep. `Task` has no `cancel`, so each call races with a channel of its own that
 closed to end it, and a map of those channels has to be kept (`Island.Member.Away`).
 Wished for: `Task.cancel(task)`.
 
+**An array of functions takes only functions of one type.** A function that performs
+less fits wherever one that performs more is expected, but an array of them does not:
+`[network, (send) -> work(send)]` and `[calls] ++ others` are refused, until each is
+wrapped in `(send) -> network(send)`. Arrays never change, so it would be safe.
+
+**An import that nothing uses stays unnoticed.** After one change of types 23 of them
+were left, found by a script that removed each and checked again. Wished for: a
+warning, and `kelp fmt` or a fix that removes them.
+
 ## Compiler bugs
 
 **A constant takes the value of its namesake.** Under Nix, where each module is
