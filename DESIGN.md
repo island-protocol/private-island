@@ -103,46 +103,42 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 ## Modules and size
 
 Lines of code without imports, comments, blanks, tests and generated code. The
-Haskell is counted; "Kelp" is an estimate, to be replaced by real numbers.
+Haskell is counted. "Written" is counted too, and "Kelp" is what a part comes to:
+its real size where it is written, and otherwise the Haskell's times 1.11, the ratio
+of the coordinator, without what a library takes over.
 
-| Part | Haskell | Kelp | What goes, and why |
-|---|---|---|---|
-| Rules: addresses, invitations, rosters, network | 803 | 950 | nothing; named types and shorter lines make it longer |
-| Routes, sampler, news | 385 | 430 | the same |
-| Phrases and words | 177 | 25 | a library has BIP39 and its words |
-| Keys and crypto, with its C | 520 | 100 | OpenSSL bindings; Go has the algorithms |
-| Kernel: netlink, WireGuard, filter | 1,020 | 120 | the wire encoding of netlink and nftables |
-| Coordinator | 1,335 | **1,694** | shared variables, generation counters; see below |
-| Agent and log drain | 1,039 | 700 | the same, and the lock around WireGuard |
-| Member and machine | 994 | 600 | two sets of loops become one core; retry code |
-| SSH | 439 | 380 | the certificate parser |
-| Desktop helper | 1,090 | 650 | JSON written by hand, now derived |
-| Configuration, commands, install | 1,027 | 750 | flags repeated as records |
-| **Backend** | **8,829** | **6,399** | |
-| Go inside the apps | 369 | 200 | one packet reader for the filter and the resolver |
-| New wrappers in Kelp's own `lib/` | | 1,050 | for every Kelp program |
+| Part | Haskell | Written | Kelp | What goes |
+|---|---|---|---|---|
+| Rules: addresses, invitations, rosters, network | 803 | 918 | 930 | nothing |
+| Routes, sampler, news | 385 | 293 | 430 | nothing |
+| Phrases and words | 177 | 6 | 10 | a library has BIP39 and its words |
+| Keys and crypto, with its C | 520 | 118 | 130 | OpenSSL bindings; Go has the algorithms |
+| Kernel: netlink, WireGuard, filter | 1,020 | 51 | 120 | the wire encoding of netlink and nftables |
+| Coordinator | 1,335 | 1,478 | 1,480 | shared variables, generation counters |
+| Agent and log drain | 1,039 | 37 | 1,150 | the same, and the lock around WireGuard |
+| Member and machine | 994 | 0 | 1,100 | |
+| SSH | 439 | 92 | 420 | the certificate parser |
+| Desktop helper | 1,090 | 163 | 1,210 | JSON written by hand, for as many lines elsewhere |
+| Configuration, commands, install | 1,027 | 263 | 1,140 | |
+| **Backend** | **8,829** | **3,419** | **8,120** | |
+| Go inside the apps | 369 | 0 | 200 | one packet reader for the filter and the resolver |
 
-**Counted so far:** the pure core is 1,610 lines, against about 1,660 for the
-Haskell it replaces, 139 of those the word list; the packet filter's rules are 51
-more. So pure rules do not shrink, as expected; the saving has to come from what
-surrounds them, which is not written yet. The message types are generated.
+The wrappers in Kelp's own `lib/` are not counted: every Kelp program shares them.
 
-**The coordinator is not smaller**, and the first estimate, 750, was wrong. It has
-1,694 lines, configuration and commands `run`, `invite` and `revoke` included,
-against 1,335 for the same work in Haskell without those, counted by module this
-time and not estimated. By characters it is 7 % less. The difference:
+**So the backend comes to about 8 % fewer lines, not to 40 % fewer** as the first
+estimate had it, and what goes is what libraries do. The coordinator, the first
+server, has 1,478 lines against 1,335 for the same work in Haskell; by characters,
+with its configuration, it was 7 % less. The difference:
 
-- 370 of the lines, more than a fifth, hold nothing but closing brackets, against 38
-  in the Haskell. The formatter ends a line at 100 characters and gives each argument
+- More than a fifth of the lines hold nothing but closing brackets, against 38 lines
+  of the Haskell. The formatter ends a line at 100 characters and gives each argument
   its own when they do not fit; 143 lines of the Haskell are longer, up to 250.
 - Here an address, a key, a name and a time are types of their own. The Haskell
   passes them as text, and checks them where somebody thought of it. Reading and
-  writing them at the edges of the program is code.
+  writing them at the edges of the program is code. `FINDINGS.md` has the count.
 
-What designing it again saved is the change written three times, once for the state,
-once for the disk and once for WireGuard, and the call named four times. The other
-estimates come from the same guess as the first, so the servers will likely be about
-as long as the Haskell ones too.
+Designing the coordinator a second time took out a tenth: a change had been written
+three times, for the state, the disk and WireGuard, and a call named four times.
 
 ## Libraries
 

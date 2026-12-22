@@ -35,18 +35,49 @@ filterMap", which does not compile either. Wished for: "import Std.Array first".
 line too long, and a line break inside the parentheses is a syntax error, "unclosed
 (". The module had to be written before each name instead.
 
-**Closing brackets take a fifth of the lines.** Of the coordinator's 1,694 lines, 370
-are only `)`, `}` or `),`. Each comes from a call whose arguments do not fit in 100
+**Closing brackets take a fifth of the lines.** Of the coordinator's first 1,694 lines, 370
+were only `)`, `}` or `),`. Each comes from a call whose arguments do not fit in 100
 characters, which then has a line for each argument and one for the bracket. Code
 that builds messages is mostly that. Worth trying: filling lines with arguments, or
 ending the last argument's line with the brackets.
 
 **A type that is a text has to say so to every library.** `Ip` has `parse` and
-`format`. JSON, a database column and a command-line option each want an instance of
-their own class, and a program cannot write one for a type and a class that are both
-the library's. JSON has it now for addresses and public keys; `Lib.Sqlite` has not,
-so `Store.kelp` has a second record of texts and two functions between the records.
-Wished for: one class, `Textual<a>`, with `parse` and `format`, that all of them use.
+`format`. JSON, a message's field, a database column and a command-line option each
+want an instance of their own class, and a program cannot write one for a type and a
+class that are both the library's. JSON has it now for addresses and public keys;
+`Lib.Sqlite` and `Lib.Protobuf` have not. A proposal, not built:
+
+- One class in `Std`, `Textual<a>`, with `Option<a> parse(String)` and
+  `String format(a)`. JSON, columns and options take a type that has it.
+- A field of a message gets its type in a file beside the `.proto`, which stays as it
+  is, one line for each: `island.v1.Peer.address = Lib.Ip.Ip`. `protoc-gen-kelp` then
+  writes `Ip address as "2"`. For `bytes` the type has `Binary<a>`, with `fromBytes`
+  and `toBytes`; numbers of 32 bits may be `UInt16`, and `int64` an `Instant`.
+- A field that does not read makes `decode` fail with the field's name. A server
+  answers `InvalidArgument`, unless the method says how it refuses: joining the island
+  has to refuse everything alike, so the method needs that choice.
+- An empty text is what a missing field gives, so a field is either required or an
+  `Option`, and the file has to say which.
+
+What it would save here, judged by reading every conversion (126 lines have
+one in the core and the coordinator):
+
+| Where | Lines gone |
+|---|---|
+| Messages in the coordinator, 1,741 lines with its configuration | 40 |
+| Its database, with columns | 33 |
+| Rosters and the network descriptor in the core | 54 |
+
+That is 4 % of the coordinator. Most conversions stand in a line that stays:
+`address = Ip.format(device.address)` becomes `address = device.address`. For the
+other servers I expect the same share, about 200 lines in all. The better reason is
+that no server could forget to check a field.
+
+**Other patterns, counted in the coordinator.** `State.update((edge) -> Edge(...edge,
+field = change(edge.field)))` stands in 20 places and takes 47 lines. A field that can
+be named, `State.change(Edge.streams, (streams) -> ...)`, would leave about 20. No
+other pattern of the code came to more than ten lines; the brackets above are the only
+large one.
 
 **Two kinds of failure in one action.** `try(() -> ...)` takes the first `Fail` of
 the action's row, and which that is does not show in the code. With `Fail<A>` and
