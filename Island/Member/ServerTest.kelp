@@ -5,6 +5,7 @@ import Island.EdgeCall (EdgeAccess)
 import Island.Member.Away (Access)
 import Island.Member.Node (OwnKeys)
 import Island.Member.Server
+import Island.Member.Step (News)
 import Island.Member.TestIsland
 import Island.PairMessage
 import Island.TestKeys
@@ -62,15 +63,15 @@ Peer dialled[Go, Async](Endpoint local, Target public) {
     )),
     enrolment = Some(public)
   )
-  networks = (fn[Async](Array<Ip.Ip>) send) -> {
-    send([TestKeys.found(Ip.parse("192.168.7.21"))])
+  networks = (fn[Async](News) send) -> {
+    send(NetworkChanged([TestKeys.found(Ip.parse("192.168.7.21"))]))
     Task.sleep(Time.hours(1))
   }
   (peer, _) = runState(device.peers, () -> Task.race(
     () -> {
-      outcome = try(() ->
-        pretending(() -> Server.run(TestIsland.member(10), device, access, "island", [], networks))
-      )
+      outcome = try(() -> pretending(() ->
+        Server.run(TestIsland.member(10), device, access, "island", [], [networks])
+      ))
       unreachable("the member stopped: ${outcome == Ok(None)}")
     },
     () -> newPeer(400)

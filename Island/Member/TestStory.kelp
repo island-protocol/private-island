@@ -98,6 +98,12 @@ passes[State<Story>, Go](Int from, Int to) {
   Foldable.forEach(Array.range(from, to), looks)
 }
 
+/// The system says that it is awake again.
+awakes[State<Story>, Go](Int second) {
+  _ = happens(second, Happened(Awoke))
+  ()
+}
+
 /// It is on a network with these addresses now.
 comesOnto[State<Story>, Go](Int second, Array<String> addresses) {
   held = Functor.map(addresses, (text) -> TestKeys.found(Ip.parse(text)))

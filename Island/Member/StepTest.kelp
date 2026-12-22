@@ -13,6 +13,7 @@ import Lib.MlKem
 import Lib.Rpc (RpcError, Status)
 import Lib.WireGuard
 import Std.Array
+import Std.Bytes (Bytes)
 import Std.Time
 
 // ---------------------------------------------------------------------------
@@ -68,6 +69,43 @@ aWakeStartsBothLinksOverAtOnce[Test, Go]() {
     Test.assert(TestStory.keyWith(TestIsland.edge) == Some(TestKeys.sharedKey(10)))
     Test.assert(TestStory.isBusy(HomeKey) && TestStory.isBusy(Directory))
   })
+}
+
+aWakeThatTheSystemTellsOfTooStartsTheLinksOnceMore[Test, Go]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.looks(670)
+    first = TestStory.errand(HomeKey)
+    TestStory.awakes(671)
+    Test.assertEqual([670, 671], TestStory.restartsOf(TestIsland.home, 670))
+    Test.assertEqual([671], TestStory.restartsOf(TestIsland.edge, 670))
+    // The offer that home may have answered already goes on.
+    Test.assertEqual(offered(first), offered(TestStory.errand(HomeKey)))
+  })
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.awakes(670)
+    TestStory.shakes(670, TestIsland.home)
+    TestStory.looks(671)
+    // Here the system was first, and the look has nothing to add.
+    Test.assertEqual([670], TestStory.restartsOf(TestIsland.home, 670))
+  })
+}
+
+aShortSleepIsToldByTheSystemAlone[Test, Go]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 20)
+    TestStory.awakes(23)
+    Test.assertEqual([23], TestStory.restartsOf(TestIsland.home, 20))
+    Test.assert(TestStory.isBusy(Rejoining) && TestStory.isBusy(HomeKey))
+  })
+}
+
+Option<Bytes> offered(Option<Errand> errand) {
+  match errand {
+    Some(PairWithHome(offer, ...)) -> Some(offer.proof),
+    else -> None
+  }
 }
 
 aKeyFromJustBeforeASleepIsRolledBackFirst[Test, Go]() {

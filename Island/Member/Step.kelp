@@ -33,6 +33,8 @@ type News =
   /// The addresses that the device holds outside the island: at the start, and after every change of
   /// its networks.
   | NetworkChanged(Array<Ip>)
+  /// The system says that the device is awake again after a sleep.
+  | Awoke
   /// The errand with this number has something to say.
   | Reported(Int number, Report report)
 
@@ -45,8 +47,12 @@ type NodeMethod = Method<Option<Member>, Standing, Deciding>
 type Standing = AsMember | AsStranger
 
 /// A look that comes this much later than the one before says that the device slept in between, and
-/// so does one that comes earlier, with the clock set back.
+/// so does one that comes earlier, with the clock set back. The system may say it too, or not be
+/// there to ask.
 Duration nap = Time.seconds(10)
+
+/// Two signs of a wake this close together are one.
+Duration sameWake = Time.seconds(5)
 
 /// What a machine serves on its island address.
 Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
@@ -66,6 +72,7 @@ Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
         State.update((before) -> Node(...before, addresses = Some(addresses)))
         _startOver(now)
       },
+      Happened(Awoke) -> _awake(now),
       Happened(Reported(number, report)) -> {
         (errand, errands) = Errand.reported(State.get().errands, number, report)
         State.update((before) -> Node(...before, errands))
@@ -84,6 +91,7 @@ Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
 // edge puts its link back on the base key, home is paired with over a link that starts afresh, and
 // the streams are opened again. The edge's waits for the link to it.
 _startOver[Deciding](Instant now) {
+  State.update((node) -> Node(...node, began = now))
   Neighbours.tryAgain()
   ToHome.restart(now)
   if ToEdge.rejoin(now) { Watches.closeMembers(now) } else { Watches.openMembers(now) }
@@ -91,12 +99,29 @@ _startOver[Deciding](Instant now) {
   Watches.openDirectory(now)
 }
 
+// Linux ends every WireGuard session when it goes to sleep, and does not begin a handshake within
+// five seconds of the last. So when a look saw the wake a moment ago, the links start afresh once
+// more. The calls begun then go on: home may have taken the new key of one already.
+_awake[Deciding](Instant now) {
+  node = State.get()
+  if node.addresses != None {
+    Log.info("the device is awake", [])
+    if now < Time.add(node.began, sameWake) {
+      ToHome.restart(now)
+      ToEdge.restart(now)
+    } else {
+      _startOver(now)
+    }
+  }
+}
+
 _look[Deciding](Array<Peer> peers, Instant now) {
   before = State.get()
   (transitions, links) = Links.read(before.links, now, Functor.map(peers, Links.readingOf))
   State.update((node) -> Node(...node, peers, looked = now, links))
   Neighbours.look(now)
-  hasSlept = now > Time.add(before.looked, nap) || now < before.looked
+  isLate = now > Time.add(before.looked, nap) || now < before.looked
+  hasSlept = isLate && (now < before.began || now >= Time.add(before.began, sameWake))
   if before.addresses != None {
     if hasSlept {
       Log.info("the device woke: starting its links over", [])

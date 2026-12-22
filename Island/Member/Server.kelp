@@ -9,7 +9,6 @@ import Island.Member.Peers
 import Island.Member.Step (News, NodeMethod)
 import Island.Methods (Method)
 import Island.Serving (Event)
-import Lib.Ip (Ip)
 import Lib.Rpc (Listen, RpcError, Status)
 import Lib.WireGuard (Device, DeviceChange, PeerChange, WireGuard)
 import Std.Array
@@ -19,9 +18,9 @@ import Std.Log (Log)
 import Std.Task
 import Std.Time (Clock)
 
-/// A source of the addresses that the device holds outside the island: once as they are, and again
-/// after every change of its networks.
-type Networks<r> = fn[Go, Async, r](fn[Async](Array<Ip>))
+/// Something that tells the device its news, for as long as it runs. One of them has to say which
+/// addresses the device holds, at the start and after every change of its networks.
+type Source<r> = fn[Go, Async, Log, r](fn[Async](News))
 
 type _Signal = TimeToLook | Heard(News)
 
@@ -34,23 +33,25 @@ Option<Bytes> run[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<RpcError>, r](
   Access access,
   String interface,
   Array<(Listen, Array<NodeMethod>)> servers,
-  Networks<r> networks
+  Array<Source<r>> outside
 ) {
   start = Node.start(settings, device, Clock.now())
   orders = Chan.make(64)
   moved = Chan.make(1)
   // WireGuard announces nothing about handshakes, so its interface is read once a second.
-  sources = [
+  own = [
     Serving.every(Time.seconds(1), TimeToLook),
-    (send) -> networks((addresses) -> send(Heard(NetworkChanged(addresses)))),
     (send) -> Away.serve(access, orders, (number, report) -> send(Heard(Reported(number, report))))
   ]
+  others = Functor.map(outside, (source) -> (fn[Async](_Signal) send) ->
+    source((news) -> send(Heard(news)))
+  )
   using(
     () -> (),
     (_) -> _leave(interface, start),
     (_) -> Task.race(
       () -> {
-        Serving.serve(servers, sources, start, (before, event) -> {
+        Serving.serve(servers, own ++ others, start, (before, event) -> {
           (told, after) = match event {
             Called(ticket, origin, method, request) ->
               _follow(interface, orders, before, Called(ticket, origin, method, request)),

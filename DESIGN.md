@@ -131,12 +131,17 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 A member that slept is whole again within five seconds: its links to the edge and to
 home have a handshake, and home answers.
 
-- **What a wake is.** The device looks at its WireGuard once a second. A look that
-  comes more than ten seconds after the one before, or before it, says that the
-  device slept or that its clock was set. Nothing asks logind, so it works the same in
-  a container, in a machine that was paused, and without the system bus. It costs up
-  to a second. A clock that is set by more than ten seconds starts the chain too,
-  which does no harm.
+- **What a wake is.** logind says so on the system bus. Where there is none, as in a
+  container or a machine that was paused, the device sees it by itself: it looks at its
+  WireGuard once a second, and a look that comes more than ten seconds after the one
+  before, or before it, says that the device slept or that its clock was set. That
+  costs up to a second. A clock that is set by more than ten seconds starts the chain
+  too, which does no harm.
+- **Both at once.** Two signs within five seconds are one wake. When the look came first,
+  logind's word starts the two links once more and leaves the calls alone. A machine
+  test was whole only after 6.4 s without it: the look saw the wake before the
+  kernel had finished going to sleep. Linux then ended the new sessions, and begins no
+  handshake within five seconds of the last.
 - **The chain.** At once: the link to home starts afresh on its key, or on the one
   before when no handshake ever followed that key; the edge is asked to rejoin; home
   is asked for a new key; home's directory is opened. The edge's stream waits for the
