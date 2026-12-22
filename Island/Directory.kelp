@@ -1,10 +1,10 @@
 /// What home tells about where everybody is. Home signs it, so a device believes it whoever brings
 /// it, for five minutes.
 
+import Island.Digest (RosterDigest)
 import Island.Limited
 import Island.Links
 import Island.Listing (Listing)
-import Island.Roster (RosterDigest)
 import Lib.Ip (Endpoint, Ip)
 import Lib.X25519 (PublicKey)
 import Std.Array

@@ -7,15 +7,16 @@ import Island.Commands.Operator (Operator)
 import Island.Commands.Options (KeyOption)
 import Island.Coordinator.Config
 import Island.Deployment
-import Island.LockKey (Role)
+import Island.Digest (NetworkDigest)
+import Island.LockKey (LockKey, Role)
 import Island.Network
-import Island.Roster (NetworkDigest)
 import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
-import Lib.Command (Commands)
+import Lib.Ed25519
 import Lib.Flags (Argument, Command)
 import Lib.Ip (Ip)
+import Lib.MlDsa
 import Lib.MlKem
 import Lib.Qr
 import Lib.Rpc (Address, Connection, Options, RpcError, Security, SourcePort, Target)
@@ -140,7 +141,7 @@ ask[Operator, Go, Async, Fail<Trouble>](String socket, Question question) {
       }
     },
     Revoke(publicKey) -> {
-      request = Wire.RevokeRequest(publicKey = "${publicKey}")
+      request = Wire.RevokeRequest(publicKey)
       _ = _asked(socket, (connection) -> Rpc.call(connection, Wire.islandRevoke, request, _briefly))
       ()
     },
@@ -148,7 +149,7 @@ ask[Operator, Go, Async, Fail<Trouble>](String socket, Question question) {
       listed = _asked(socket, (connection) ->
         Rpc.call(connection, Wire.islandMembers, Wire.MembersRequest, _briefly)
       )
-      Foldable.forEach(listed.offeredLockKeys, _sayLockKey)
+      Foldable.forEach(listed.offeredLockKeys, (key) -> _sayLockKey(LockKey.fromWire(key)))
     },
     OfferRecovery(folder) -> {
       key = LockFolder.read(folder, Recovery)
@@ -176,19 +177,16 @@ describeNetwork[Operator, Go, Fail<Trouble>](String path) {
 }
 
 // A line for a script: the name, the fingerprint and both halves, with tabs between them.
-_sayLockKey[Operator](Wire.LockKey wire) {
-  match LockKey.fromWire(wire) {
-    Some(key) -> Operator.say(String.join(
-      [
-        key.name,
-        LockKey.formatFingerprint(LockKey.fingerprintOf(key)),
-        Base64.encode(wire.ed25519),
-        Base64.encode(wire.mlDsa)
-      ],
-      "\t"
-    )),
-    None -> ()
-  }
+_sayLockKey[Operator](LockKey key) {
+  Operator.say(String.join(
+    [
+      key.name,
+      LockKey.formatFingerprint(LockKey.fingerprintOf(key)),
+      Base64.encode(Ed25519.toBytes(key.ed25519)),
+      Base64.encode(MlDsa.toBytes(key.mlDsa))
+    ],
+    "\t"
+  ))
 }
 
 /// How long a coordinator that is just starting may take to open its socket.

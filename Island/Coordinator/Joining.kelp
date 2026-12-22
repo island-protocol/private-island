@@ -9,6 +9,7 @@ import Island.Code (Code, Token)
 import Island.Coordinator.Descriptors
 import Island.Coordinator.Edge (Deployment, Edge, Enrolled, Secrets)
 import Island.Coordinator.Identity (Identity)
+import Island.Digest (NetworkDigest)
 import Island.EdgeLink
 import Island.Invitations (Attempt, Invitation, Invitations, NotOpened, Place)
 import Island.InviteLink (InviteLink)
@@ -16,7 +17,6 @@ import Island.Name (Name)
 import Island.Network
 import Island.Pin
 import Island.Pool (PoolError)
-import Island.Roster (NetworkDigest)
 import Island.Sealed (Purpose)
 import Island.Wire
 import Lib.Ip (Ip)
@@ -27,7 +27,6 @@ import Lib.Rpc (RpcError, Status)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
-import Std.Int
 import Std.Log (Log)
 import Std.Map
 import Std.Random (Random)
@@ -100,10 +99,9 @@ Wire.EnrolResponse enrol[State<Edge>, Secrets, Log, Fail<RpcError>](
 ) {
   _countAttempt(call)
   (shared, secrets) = orFail(_opened(State.get().settings.kem, request), _refusal)
+  Wire.EnrolSecrets(publicKey, kemPublicKey, ...) = secrets
   attempt = orFail(_attemptOf(secrets), _refusal)
   name = orFail(Name.parse(String.trim(secrets.name)), _refusal)
-  publicKey = orFail(X25519.parse(secrets.publicKey), _refusal)
-  kem = orFail(MlKem.parse(secrets.kemPublicKey), _refusal)
 
   (redeemed, invitations) = Invitations.redeem(State.get().invitations, call.now, attempt)
   _setInvitations(invitations)
@@ -115,7 +113,7 @@ Wire.EnrolResponse enrol[State<Edge>, Secrets, Log, Fail<RpcError>](
     None -> Calls.refuse(ResourceExhausted, "the island has no free address")
   }
 
-  Encapsulated(secret, ciphertext) = Secrets.secretFor(kem)
+  Encapsulated(secret, ciphertext) = Secrets.secretFor(kemPublicKey)
   base = EdgeLink.baseOf(secret)
   device = Enrolled(name, publicKey, address, key = base, base, joined = call.now, rejoined = None)
   Edge.put(device)
@@ -211,22 +209,22 @@ Wire.Membership _membership(Edge edge, Ip address, Bytes ciphertext) {
   }
   // The device works the keys out by itself, and takes home's endpoint from home alone.
   Wire.Membership(
-    address = Ip.format(address),
+    address,
     prefix = Num.fromInt(settings.prefix),
     dns = settings.dns,
     hub = Some(Wire.Endpoint(
-      publicKey = X25519.format(settings.hubKey),
+      publicKey = settings.hubKey,
       presharedKey = "",
       host = "",
-      port = 0,
-      allowedIps = [Ip.formatPrefix(Ip.network(prefix))]
+      port = None,
+      allowedIps = [Ip.network(prefix)]
     )),
     edge = Some(Wire.Endpoint(
-      publicKey = X25519.format(settings.edgeKey),
+      publicKey = settings.edgeKey,
       presharedKey = "",
       host = settings.host,
-      port = Num.fromInt(Int.fromUInt16(settings.wireGuardPort)),
-      allowedIps = [Ip.formatPrefix(Ip.alone(settings.edgeAddress))]
+      port = Some(settings.wireGuardPort),
+      allowedIps = [Ip.alone(settings.edgeAddress)]
     )),
     coordinator = "${settings.edgeAddress}:${settings.port}",
     kemCiphertext = ciphertext

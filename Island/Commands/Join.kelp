@@ -8,13 +8,13 @@
 
 import Island.Code (Token)
 import Island.Destination (Destination)
+import Island.Digest (NetworkDigest)
 import Island.EdgeLink
 import Island.Invitations (Attempt)
 import Island.InviteLink (InviteLink)
 import Island.Name (Name)
 import Island.Network (Edge, Network)
 import Island.Pin
-import Island.Roster (NetworkDigest)
 import Island.Sealed (Purpose)
 import Island.Trouble (Trouble)
 import Island.Wire
@@ -30,7 +30,6 @@ import Std.File
 import Std.Int
 import Std.Json
 import Std.Time
-import Std.UInt16
 
 type Joining(Way way, Name name, X25519.PublicKey publicKey)
 
@@ -165,8 +164,8 @@ Membership _enrol[Enrolment, Go, Fail<Trouble>](
       ByPin(pin) -> Wire.Pin(pin = Pin.format(pin))
     }),
     name = Name.format(joining.name),
-    publicKey = X25519.format(joining.publicKey),
-    kemPublicKey = MlKem.toBytes(ownPublic)
+    publicKey = joining.publicKey,
+    kemPublicKey = ownPublic
   ))
   request = Wire.EnrolRequest(
     edgeKemCiphertext = ciphertext,
@@ -182,14 +181,13 @@ Option<Membership> _membership[Go](OneTimeKey own, Key shared, Wire.EnrolRespons
   Monad.flatMap(opened, (Wire.Membership wire) -> {
     secret = MlKem.open(own, wire.kemCiphertext)
     match (
-      Ip.parse(wire.address),
-      Monad.flatMap(wire.hub, (hub) -> _peer(hub, Key.random())),
+      Functor.map(wire.hub, (hub) -> _peer(hub, Key.random())),
       Monad.flatMap(wire.edge, (edge) ->
-        Monad.flatMap(secret, (agreed) -> _peer(edge, EdgeLink.baseOf(agreed)))
+        Functor.map(secret, (agreed) -> _peer(edge, EdgeLink.baseOf(agreed)))
       )
     ) {
-      (Some(address), Some(hub), Some(edge)) -> Some(Membership(
-        address,
+      (Some(hub), Some(edge)) -> Some(Membership(
+        address = wire.address,
         prefix = Int.fromUInt32(wire.prefix),
         dns = wire.dns,
         hub,
@@ -208,15 +206,11 @@ Option<Wire.Membership> _decoded(Bytes bytes) {
   }
 }
 
-Option<Peer> _peer(Wire.Endpoint wire, Key presharedKey) {
-  allowed = Traversable.traverse(wire.allowedIps, Ip.parsePrefix)
-  match (X25519.parse(wire.publicKey), UInt16.fromInt(Int.fromUInt32(wire.port)), allowed) {
-    (Some(publicKey), Some(port), Some(allowedIps)) -> {
-      endpoint = if wire.host == "" { None } else { Some(Destination(host = wire.host, port)) }
-      Some(Peer(publicKey, presharedKey, endpoint, allowedIps))
-    },
-    else -> None
-  }
+Peer _peer(Wire.Endpoint wire, Key presharedKey) {
+  Wire.Endpoint(publicKey, host, port, allowedIps, ...) = wire
+  // The edge leaves home's endpoint for home to say.
+  endpoint = Functor.map(port, (number) -> Destination(host, port = number))
+  Peer(publicKey, presharedKey, endpoint, allowedIps)
 }
 
 type _Written(

@@ -1,11 +1,11 @@
 /// The network descriptor, its one encoding, and what a change of it says.
 
 import Island.Destination (Destination)
+import Island.Digest (NetworkDigest, RosterDigest)
 import Island.LockKey (LockKey, Role)
 import Island.Network (DirectoryKey, Edge, Hub, Machine, Network, NetworkError)
 import Island.NetworkChange
 import Island.Pool (Pool)
-import Island.Roster (NetworkDigest, RosterDigest)
 import Island.TestKeys
 import Lib.Ip
 import Std.Array

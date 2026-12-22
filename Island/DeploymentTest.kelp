@@ -9,6 +9,7 @@ import Island.TestKeys
 import Island.Vectors
 import Std.Json (Json)
 import Std.Map
+import Std.String
 
 itSaysWhoAndWhere[Test, Go]() {
   network = match read(deployment()) {
@@ -29,7 +30,10 @@ itSaysWhoAndWhere[Test, Go]() {
 aMistakeNamesItsField[Test, Go]() {
   Foldable.forEach(["hubAddress", "edgeKem", "poolLast", "rosterDigest"], (field) -> {
     mistaken = Map.insert(deployment(), field, JsonString("10.20.0.01"))
-    Test.assertEqual(Err(Unusable(Malformed(field))), read(mistaken))
+    match read(mistaken) {
+      Ok(_) -> unreachable("${field} may hold anything"),
+      Err(error) -> Test.assert(String.contains(Deployment.errorMessage(error), field))
+    }
   })
 }
 

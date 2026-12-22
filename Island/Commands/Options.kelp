@@ -2,15 +2,13 @@
 /// read alike.
 
 import Island.Destination
+import Island.Digest (RosterDigest)
 import Island.OwnTunnel (OwnPeer)
-import Island.Roster (RosterDigest)
 import Island.Trouble (Trouble)
 import Lib.Flags (Detail, FromFlag)
-import Lib.Hex
 import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
 import Std.Array
-import Std.Bytes
 import Std.Int
 import Std.String
 
@@ -87,10 +85,10 @@ OwnPeer peerOf(PeerOption option) {
 
 /// The digest of `--roster-digest`.
 Option<RosterDigest> digest[Fail<Trouble>](Option<String> given) {
-  Functor.map(given, (text) -> match Hex.decode(String.toLower(text)) {
-    Some(bytes) if Bytes.length(bytes) == 32 -> RosterDigest(bytes),
-    else -> Trouble.trouble("--roster-digest takes 64 hexadecimal digits")
-  })
+  Functor.map(given, (text) -> orFail(
+    Textual.parse(String.toLower(text)),
+    Trouble(words = "--roster-digest takes 64 hexadecimal digits")
+  ))
 }
 
 /// What help says about the options of every `install`.

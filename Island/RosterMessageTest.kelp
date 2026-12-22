@@ -1,12 +1,14 @@
 /// Rosters survive their journey, and what could be read as something else is refused.
 
 import Island.Approval (SignedRoster)
+import Island.Digest (RosterDigest)
 import Island.LockKey (LockKey, Role)
-import Island.Roster (Member, Roster, RosterDigest)
-import Island.RosterMessage (MessageError)
+import Island.Roster (Member, Roster)
+import Island.RosterMessage
 import Island.TestKeys
-import Island.Wire
-import Lib.Protobuf
+import Lib.Ed25519
+import Lib.Protobuf (ProtobufError)
+import Std.Array
 import Std.Bytes (Bytes)
 
 aRosterReadsBack[Test]() {
@@ -22,43 +24,63 @@ aSignedRosterReadsBack[Test, Go]() {
 }
 
 aMembersFieldsHaveOneSpelling[Test]() {
-  good = Wire.Admitted(
+  good = Spelled(
     name = "laptop",
     publicKey = "${TestKeys.publicKey(20)}",
     address = "10.20.0.20",
     approvedBy = Empty.empty()
   )
+  Test.assertEqual(
+    Ok([TestKeys.publicKey(20)]),
+    Functor.map(read(withMember(good)), (read) -> Functor.map(read.members, (one) -> one.publicKey))
+  )
   Foldable.forEach(
     [
-      Wire.Admitted(...good, address = "10.20.0.020"),
-      Wire.Admitted(...good, address = "0.0.0.0/0,10.20.0.20"),
-      Wire.Admitted(...good, publicKey = "${good.publicKey}\nAllowedIPs = 0.0.0.0/0"),
-      Wire.Admitted(...good, publicKey = "short")
+      ("address", Spelled(...good, address = "10.20.0.020")),
+      ("address", Spelled(...good, address = "0.0.0.0/0,10.20.0.20")),
+      ("public_key", Spelled(...good, publicKey = "${good.publicKey}\nAllowedIPs = 0.0.0.0/0")),
+      ("public_key", Spelled(...good, publicKey = "short")),
+      ("name", Spelled(...good, name = "🏝"))
     ],
-    (member) -> Test.assertEqual(Err(MalformedMember(name = "laptop")), read(withMember(member)))
-  )
-  Test.assertEqual(
-    Err(MalformedMember(name = "🏝")),
-    read(withMember(Wire.Admitted(...good, name = "🏝")))
+    ((field, member)) -> Test.assertEqual(
+      Err(ProtobufField(field = "Admitted.${field}", message = "is not valid")),
+      read(withMember(member))
+    )
   )
 }
 
 aLockKeyHasBothHalves[Test]() {
-  half = Wire.LockKey(...LockKey.toWire(key), mlDsa = Bytes.fromString("short"))
+  half = Halves(ed25519 = Ed25519.toBytes(key.ed25519), mlDsa = Bytes.fromString("short"))
   Test.assertEqual(
-    Err(MalformedLockKey),
-    read(Protobuf.encode(Wire.Roster(
-      version = 1,
-      members = [],
-      lockKeys = [half],
-      previous = Empty.empty(),
-      network = Empty.empty()
-    )))
+    Err(ProtobufField(field = "LockKey.ml_dsa", message = "is not valid")),
+    read(Protobuf.encode(OfHalves(version = 1, lockKeys = [half])))
   )
 }
 
 otherBytesAreNoRoster[Test]() {
-  Test.assertEqual(Err(Unreadable), read(Bytes.fromString("not a roster")))
+  match read(Bytes.fromString("not a roster")) {
+    Ok(_) -> Test.assert(False),
+    Err(_) -> ()
+  }
+}
+
+// A roster as anybody can write it, with fields that need not read.
+
+type OfSpelled(UInt64 version as "1", Array<Spelled> members as "2")
+
+type Spelled(
+  String name as "1",
+  String publicKey as "2",
+  String address as "3",
+  Bytes approvedBy as "4"
+)
+
+type OfHalves(UInt64 version as "1", Array<Halves> lockKeys as "3")
+
+type Halves(Bytes ed25519 as "1", Bytes mlDsa as "2")
+
+Bytes withMember(Spelled member) {
+  Protobuf.encode(OfSpelled(version = 1, members = [member]))
 }
 
 LockKey key = TestKeys.signer(1, "laptop", Device).key
@@ -67,20 +89,10 @@ Roster roster = Roster(
   version = 7,
   members = [TestKeys.member(20, "laptop"), TestKeys.member(21, "phone")],
   lockKeys = [key, TestKeys.signer(3, "recovery", Recovery).key],
-  previous = Some(RosterDigest(Bytes.fromString("the sixth"))),
+  previous = Some(RosterDigest(Bytes.fromArray(Array.repeat(6, 32)))),
   network = None
 )
 
-Bytes withMember(Wire.Admitted member) {
-  Protobuf.encode(Wire.Roster(
-    version = 1,
-    members = [member],
-    lockKeys = [],
-    previous = Empty.empty(),
-    network = Empty.empty()
-  ))
-}
-
-Result<MessageError, Roster> read(Bytes bytes) {
+Result<ProtobufError, Roster> read(Bytes bytes) {
   try(() -> RosterMessage.decode(bytes))
 }

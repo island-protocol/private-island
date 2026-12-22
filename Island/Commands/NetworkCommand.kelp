@@ -7,16 +7,16 @@ import Island.Approval (Approved, Refusal, SignedRoster, Trust)
 import Island.Commands.Operator (Operator)
 import Island.Commands.Signing (Rosters, Signer)
 import Island.Deployment
+import Island.Digest (NetworkDigest)
 import Island.Network (Network)
 import Island.NetworkChange
-import Island.Roster (NetworkDigest, Roster)
+import Island.Roster (Roster)
 import Island.RosterChange
 import Island.RosterMessage
 import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Hex
 import Lib.Protobuf (ProtobufError)
-import Std.Bytes (Bytes)
 import Std.File (FileError)
 
 type Step =

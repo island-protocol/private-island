@@ -1,8 +1,16 @@
 /// The messages and methods of `island/v1/island.proto`, written by protoc-gen-kelp. Do not edit.
 
-import Lib.Protobuf (Described, ProtoFile, Schema)
+import Lib.Protobuf (Described, ProtoFile, ProtobufError, Schema, Value)
 import Lib.Rpc (Streaming, Unary)
-import Std.Bytes (Bytes)
+import Std.Bytes (Binary, Bytes)
+import Island.Digest
+import Island.Name
+import Lib.Ed25519
+import Lib.Ip
+import Lib.MlDsa
+import Lib.MlKem
+import Lib.X25519
+import Std.Time
 
 type CertificateKind =
   | CertificateKindUnspecified
@@ -231,12 +239,47 @@ instance Described<NetworkResponse> {
 /// roster that names its digest.
 type Network(
   /// 1.
-  UInt32 version as "1",
+  UInt32 version,
   /// The edge's public address and enrolment port.
-  String host as "2",
-  UInt32 port as "3",
+  String host,
+  UInt16 port,
   /// The DER of the edge's self-signed enrolment certificate; empty when the
   /// edge serves enrolment without TLS.
+  Bytes certificate,
+  X25519.PublicKey hubKey,
+  Ip.Ip hubAddress,
+  X25519.PublicKey edgeKey,
+  Ip.Ip edgeAddress,
+  String edgeName,
+  UInt16 edgePort,
+  UInt32 prefix,
+  /// Where `Island` is served, on the edge's island address.
+  UInt16 coordinatorPort,
+  /// The edge's static ML-KEM-768 encapsulation key, 1184 bytes.
+  Bytes edgeKem,
+  /// The hub's directory key: Ed25519, 32 bytes, and ML-DSA-65, 1952 bytes.
+  Ed25519.PublicKey hubEd25519,
+  MlDsa.PublicKey hubMlDsa,
+  Ip.Ip poolFirst,
+  Ip.Ip poolLast,
+  Array<NetworkMachine> machines,
+  /// The lock keys trusted before the first roster.
+  Array<LockKey> lockKeys,
+  UInt64 minRosterVersion,
+  /// The hub's port for `Hub`.
+  UInt16 deliverPort,
+  /// The SHA-256 of the roster at the floor; empty when none is pinned.
+  Option<Digest.RosterDigest> rosterDigest,
+  /// The digest of the version this one replaces; empty for the first.
+  Option<Digest.NetworkDigest> previous
+)
+
+// `Network` as it is on the wire.
+
+type _WireNetwork(
+  UInt32 version as "1",
+  String host as "2",
+  UInt32 port as "3",
   Bytes certificate as "4",
   String hubKey as "5",
   String hubAddress as "6",
@@ -245,32 +288,164 @@ type Network(
   String edgeName as "9",
   UInt32 edgePort as "10",
   UInt32 prefix as "11",
-  /// Where `Island` is served, on the edge's island address.
   UInt32 coordinatorPort as "12",
-  /// The edge's static ML-KEM-768 encapsulation key, 1184 bytes.
   Bytes edgeKem as "13",
-  /// The hub's directory key: Ed25519, 32 bytes, and ML-DSA-65, 1952 bytes.
   Bytes hubEd25519 as "14",
   Bytes hubMlDsa as "15",
   String poolFirst as "16",
   String poolLast as "17",
   Array<NetworkMachine> machines as "18",
-  /// The lock keys trusted before the first roster.
   Array<LockKey> lockKeys as "19",
   UInt64 minRosterVersion as "20",
-  /// The hub's port for `Hub`.
   UInt32 deliverPort as "21",
-  /// The SHA-256 of the roster at the floor; empty when none is pinned.
   Bytes rosterDigest as "22",
-  /// The digest of the version this one replaces; empty for the first.
   Bytes previous as "23"
 )
+
+_WireNetwork _toWireNetwork(Network message) {
+  _WireNetwork(
+    version = message.version,
+    host = message.host,
+    port = Protobuf.ofUInt16(message.port),
+    certificate = message.certificate,
+    hubKey = Textual.format(message.hubKey),
+    hubAddress = Textual.format(message.hubAddress),
+    edgeKey = Textual.format(message.edgeKey),
+    edgeAddress = Textual.format(message.edgeAddress),
+    edgeName = message.edgeName,
+    edgePort = Protobuf.ofUInt16(message.edgePort),
+    prefix = message.prefix,
+    coordinatorPort = Protobuf.ofUInt16(message.coordinatorPort),
+    edgeKem = message.edgeKem,
+    hubEd25519 = Binary.toBytes(message.hubEd25519),
+    hubMlDsa = Binary.toBytes(message.hubMlDsa),
+    poolFirst = Textual.format(message.poolFirst),
+    poolLast = Textual.format(message.poolLast),
+    machines = message.machines,
+    lockKeys = message.lockKeys,
+    minRosterVersion = message.minRosterVersion,
+    deliverPort = Protobuf.ofUInt16(message.deliverPort),
+    rosterDigest =
+      Protobuf.orMissing(Functor.map(message.rosterDigest, (value) -> Binary.toBytes(value))),
+    previous = Protobuf.orMissing(Functor.map(message.previous, (value) -> Binary.toBytes(value)))
+  )
+}
+
+Network _ofWireNetwork[Fail<ProtobufError>](_WireNetwork wire) {
+  Network(
+    version = wire.version,
+    host = wire.host,
+    port = Protobuf.uint16Of("Network.port", Protobuf.required("Network.port", wire.port)),
+    certificate = wire.certificate,
+    hubKey = Protobuf.textOf("Network.hub_key", Protobuf.required("Network.hub_key", wire.hubKey)),
+    hubAddress = Protobuf.textOf(
+      "Network.hub_address",
+      Protobuf.required("Network.hub_address", wire.hubAddress)
+    ),
+    edgeKey =
+      Protobuf.textOf("Network.edge_key", Protobuf.required("Network.edge_key", wire.edgeKey)),
+    edgeAddress = Protobuf.textOf(
+      "Network.edge_address",
+      Protobuf.required("Network.edge_address", wire.edgeAddress)
+    ),
+    edgeName = wire.edgeName,
+    edgePort =
+      Protobuf.uint16Of("Network.edge_port", Protobuf.required("Network.edge_port", wire.edgePort)),
+    prefix = wire.prefix,
+    coordinatorPort = Protobuf.uint16Of(
+      "Network.coordinator_port",
+      Protobuf.required("Network.coordinator_port", wire.coordinatorPort)
+    ),
+    edgeKem = wire.edgeKem,
+    hubEd25519 = Protobuf.binaryOf(
+      "Network.hub_ed25519",
+      Protobuf.required("Network.hub_ed25519", wire.hubEd25519)
+    ),
+    hubMlDsa = Protobuf.binaryOf(
+      "Network.hub_ml_dsa",
+      Protobuf.required("Network.hub_ml_dsa", wire.hubMlDsa)
+    ),
+    poolFirst = Protobuf.textOf(
+      "Network.pool_first",
+      Protobuf.required("Network.pool_first", wire.poolFirst)
+    ),
+    poolLast =
+      Protobuf.textOf("Network.pool_last", Protobuf.required("Network.pool_last", wire.poolLast)),
+    machines = wire.machines,
+    lockKeys = wire.lockKeys,
+    minRosterVersion = wire.minRosterVersion,
+    deliverPort = Protobuf.uint16Of(
+      "Network.deliver_port",
+      Protobuf.required("Network.deliver_port", wire.deliverPort)
+    ),
+    rosterDigest = Functor.map(Protobuf.present(wire.rosterDigest), (value) ->
+      Protobuf.binaryOf("Network.roster_digest", value)
+    ),
+    previous = Functor.map(Protobuf.present(wire.previous), (value) ->
+      Protobuf.binaryOf("Network.previous", value)
+    )
+  )
+}
+
+instance Protobuf.Message<Network> {
+  toBytes(message) { Protobuf.encode(_toWireNetwork(message)) },
+  fromBytes(bytes) { _ofWireNetwork(Protobuf.decode(bytes)) }
+}
+
+instance Value<Network> {
+  toWire(message, encoding) { Value.toWire(_toWireNetwork(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireNetwork(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireNetwork(message), format) },
+  fromFields(fields, format, depth) { _ofWireNetwork(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<Network> {
   schema() { Schema(name = "island.v1.Network", file = protoFile) }
 }
 
-type NetworkMachine(String name as "1", String address as "2", String publicKey as "3")
+type NetworkMachine(String name, Ip.Ip address, X25519.PublicKey publicKey)
+
+// `NetworkMachine` as it is on the wire.
+
+type _WireNetworkMachine(String name as "1", String address as "2", String publicKey as "3")
+
+_WireNetworkMachine _toWireNetworkMachine(NetworkMachine message) {
+  _WireNetworkMachine(
+    name = message.name,
+    address = Textual.format(message.address),
+    publicKey = Textual.format(message.publicKey)
+  )
+}
+
+NetworkMachine _ofWireNetworkMachine[Fail<ProtobufError>](_WireNetworkMachine wire) {
+  NetworkMachine(
+    name = wire.name,
+    address = Protobuf.textOf(
+      "NetworkMachine.address",
+      Protobuf.required("NetworkMachine.address", wire.address)
+    ),
+    publicKey = Protobuf.textOf(
+      "NetworkMachine.public_key",
+      Protobuf.required("NetworkMachine.public_key", wire.publicKey)
+    )
+  )
+}
+
+instance Protobuf.Message<NetworkMachine> {
+  toBytes(message) { Protobuf.encode(_toWireNetworkMachine(message)) },
+  fromBytes(bytes) { _ofWireNetworkMachine(Protobuf.decode(bytes)) }
+}
+
+instance Value<NetworkMachine> {
+  toWire(message, encoding) { Value.toWire(_toWireNetworkMachine(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireNetworkMachine(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireNetworkMachine(message), format) },
+  fromFields(fields, format, depth) {
+    _ofWireNetworkMachine(Value.fromFields(fields, format, depth))
+  }
+}
 
 instance Described<NetworkMachine> {
   schema() { Schema(name = "island.v1.NetworkMachine", file = protoFile) }
@@ -279,13 +454,54 @@ instance Described<NetworkMachine> {
 /// A device's lock key: both halves sign, both signatures must verify.
 type LockKey(
   /// Ed25519, 32 bytes.
-  Bytes ed25519 as "1",
+  Ed25519.PublicKey ed25519,
   /// ML-DSA-65, 1952 bytes.
+  MlDsa.PublicKey mlDsa,
+  String name,
+  /// A recovery key, kept offline: on its own it may change the lock keys.
+  Bool recovery
+)
+
+// `LockKey` as it is on the wire.
+
+type _WireLockKey(
+  Bytes ed25519 as "1",
   Bytes mlDsa as "2",
   String name as "3",
-  /// A recovery key, kept offline: on its own it may change the lock keys.
   Bool recovery as "4"
 )
+
+_WireLockKey _toWireLockKey(LockKey message) {
+  _WireLockKey(
+    ed25519 = Binary.toBytes(message.ed25519),
+    mlDsa = Binary.toBytes(message.mlDsa),
+    name = message.name,
+    recovery = message.recovery
+  )
+}
+
+LockKey _ofWireLockKey[Fail<ProtobufError>](_WireLockKey wire) {
+  LockKey(
+    ed25519 =
+      Protobuf.binaryOf("LockKey.ed25519", Protobuf.required("LockKey.ed25519", wire.ed25519)),
+    mlDsa = Protobuf.binaryOf("LockKey.ml_dsa", Protobuf.required("LockKey.ml_dsa", wire.mlDsa)),
+    name = wire.name,
+    recovery = wire.recovery
+  )
+}
+
+instance Protobuf.Message<LockKey> {
+  toBytes(message) { Protobuf.encode(_toWireLockKey(message)) },
+  fromBytes(bytes) { _ofWireLockKey(Protobuf.decode(bytes)) }
+}
+
+instance Value<LockKey> {
+  toWire(message, encoding) { Value.toWire(_toWireLockKey(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireLockKey(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireLockKey(message), format) },
+  fromFields(fields, format, depth) { _ofWireLockKey(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<LockKey> {
   schema() { Schema(name = "island.v1.LockKey", file = protoFile) }
@@ -293,12 +509,56 @@ instance Described<LockKey> {
 
 /// A member the roster admits.
 type Admitted(
+  Name.Name name,
+  X25519.PublicKey publicKey,
+  Ip.Ip address,
+  /// The fingerprint of the lock key that admitted it.
+  Bytes approvedBy
+)
+
+// `Admitted` as it is on the wire.
+
+type _WireAdmitted(
   String name as "1",
   String publicKey as "2",
   String address as "3",
-  /// The fingerprint of the lock key that admitted it.
   Bytes approvedBy as "4"
 )
+
+_WireAdmitted _toWireAdmitted(Admitted message) {
+  _WireAdmitted(
+    name = Textual.format(message.name),
+    publicKey = Textual.format(message.publicKey),
+    address = Textual.format(message.address),
+    approvedBy = message.approvedBy
+  )
+}
+
+Admitted _ofWireAdmitted[Fail<ProtobufError>](_WireAdmitted wire) {
+  Admitted(
+    name = Protobuf.textOf("Admitted.name", Protobuf.required("Admitted.name", wire.name)),
+    publicKey = Protobuf.textOf(
+      "Admitted.public_key",
+      Protobuf.required("Admitted.public_key", wire.publicKey)
+    ),
+    address =
+      Protobuf.textOf("Admitted.address", Protobuf.required("Admitted.address", wire.address)),
+    approvedBy = wire.approvedBy
+  )
+}
+
+instance Protobuf.Message<Admitted> {
+  toBytes(message) { Protobuf.encode(_toWireAdmitted(message)) },
+  fromBytes(bytes) { _ofWireAdmitted(Protobuf.decode(bytes)) }
+}
+
+instance Value<Admitted> {
+  toWire(message, encoding) { Value.toWire(_toWireAdmitted(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireAdmitted(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireAdmitted(message), format) },
+  fromFields(fields, format, depth) { _ofWireAdmitted(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<Admitted> {
   schema() { Schema(name = "island.v1.Admitted", file = protoFile) }
@@ -307,17 +567,64 @@ instance Described<Admitted> {
 /// What lock keys sign. Its serialisation is what travels and is signed, so no
 /// canonical form is needed.
 type Roster(
-  UInt64 version as "1",
-  Array<Admitted> members as "2",
-  Array<LockKey> lockKeys as "3",
+  UInt64 version,
+  Array<Admitted> members,
+  Array<LockKey> lockKeys,
   /// The SHA-256 of the serialised roster this one replaces, so no roster can
   /// be built on a stale one. Only the recovery key may break the chain.
-  Bytes previous as "4",
+  Option<Digest.RosterDigest> previous,
   /// The digest of the network descriptor in force from this roster on; empty
   /// while the island keeps the descriptor it started from. A roster that
   /// changes it is signed like a change to the lock keys.
+  Option<Digest.NetworkDigest> network
+)
+
+// `Roster` as it is on the wire.
+
+type _WireRoster(
+  UInt64 version as "1",
+  Array<Admitted> members as "2",
+  Array<LockKey> lockKeys as "3",
+  Bytes previous as "4",
   Bytes network as "5"
 )
+
+_WireRoster _toWireRoster(Roster message) {
+  _WireRoster(
+    version = message.version,
+    members = message.members,
+    lockKeys = message.lockKeys,
+    previous = Protobuf.orMissing(Functor.map(message.previous, (value) -> Binary.toBytes(value))),
+    network = Protobuf.orMissing(Functor.map(message.network, (value) -> Binary.toBytes(value)))
+  )
+}
+
+Roster _ofWireRoster[Fail<ProtobufError>](_WireRoster wire) {
+  Roster(
+    version = wire.version,
+    members = wire.members,
+    lockKeys = wire.lockKeys,
+    previous = Functor.map(Protobuf.present(wire.previous), (value) ->
+      Protobuf.binaryOf("Roster.previous", value)
+    ),
+    network = Functor.map(Protobuf.present(wire.network), (value) ->
+      Protobuf.binaryOf("Roster.network", value)
+    )
+  )
+}
+
+instance Protobuf.Message<Roster> {
+  toBytes(message) { Protobuf.encode(_toWireRoster(message)) },
+  fromBytes(bytes) { _ofWireRoster(Protobuf.decode(bytes)) }
+}
+
+instance Value<Roster> {
+  toWire(message, encoding) { Value.toWire(_toWireRoster(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireRoster(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireRoster(message), format) },
+  fromFields(fields, format, depth) { _ofWireRoster(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<Roster> {
   schema() { Schema(name = "island.v1.Roster", file = protoFile) }
@@ -514,7 +821,36 @@ instance Described<InviteRequest> {
   schema() { Schema(name = "island.v1.InviteRequest", file = protoFile) }
 }
 
-type LimitedSlot(String name as "1", String address as "2")
+type LimitedSlot(String name, Ip.Ip address)
+
+// `LimitedSlot` as it is on the wire.
+
+type _WireLimitedSlot(String name as "1", String address as "2")
+
+_WireLimitedSlot _toWireLimitedSlot(LimitedSlot message) {
+  _WireLimitedSlot(name = message.name, address = Textual.format(message.address))
+}
+
+LimitedSlot _ofWireLimitedSlot[Fail<ProtobufError>](_WireLimitedSlot wire) {
+  LimitedSlot(
+    name = wire.name,
+    address =
+      Protobuf.textOf("LimitedSlot.address", Protobuf.required("LimitedSlot.address", wire.address))
+  )
+}
+
+instance Protobuf.Message<LimitedSlot> {
+  toBytes(message) { Protobuf.encode(_toWireLimitedSlot(message)) },
+  fromBytes(bytes) { _ofWireLimitedSlot(Protobuf.decode(bytes)) }
+}
+
+instance Value<LimitedSlot> {
+  toWire(message, encoding) { Value.toWire(_toWireLimitedSlot(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireLimitedSlot(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireLimitedSlot(message), format) },
+  fromFields(fields, format, depth) { _ofWireLimitedSlot(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<LimitedSlot> {
   schema() { Schema(name = "island.v1.LimitedSlot", file = protoFile) }
@@ -540,13 +876,57 @@ instance Described<MembersRequest> {
 }
 
 type Member(
+  Name.Name name,
+  X25519.PublicKey publicKey,
+  Ip.Ip address,
+  Time.Instant joinedUnix,
+  /// In the current roster.
+  Bool approved
+)
+
+// `Member` as it is on the wire.
+
+type _WireMember(
   String name as "1",
   String publicKey as "2",
   String address as "3",
   Int joinedUnix as "5",
-  /// In the current roster.
   Bool approved as "6"
 )
+
+_WireMember _toWireMember(Member message) {
+  _WireMember(
+    name = Textual.format(message.name),
+    publicKey = Textual.format(message.publicKey),
+    address = Textual.format(message.address),
+    joinedUnix = Time.toUnix(message.joinedUnix),
+    approved = message.approved
+  )
+}
+
+Member _ofWireMember[Fail<ProtobufError>](_WireMember wire) {
+  Member(
+    name = Protobuf.textOf("Member.name", Protobuf.required("Member.name", wire.name)),
+    publicKey =
+      Protobuf.textOf("Member.public_key", Protobuf.required("Member.public_key", wire.publicKey)),
+    address = Protobuf.textOf("Member.address", Protobuf.required("Member.address", wire.address)),
+    joinedUnix = Time.fromUnix(Protobuf.required("Member.joined_unix", wire.joinedUnix)),
+    approved = wire.approved
+  )
+}
+
+instance Protobuf.Message<Member> {
+  toBytes(message) { Protobuf.encode(_toWireMember(message)) },
+  fromBytes(bytes) { _ofWireMember(Protobuf.decode(bytes)) }
+}
+
+instance Value<Member> {
+  toWire(message, encoding) { Value.toWire(_toWireMember(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireMember(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireMember(message), format) },
+  fromFields(fields, format, depth) { _ofWireMember(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<Member> {
   schema() { Schema(name = "island.v1.Member", file = protoFile) }
@@ -600,7 +980,37 @@ instance Described<WatchMembersResponse> {
   schema() { Schema(name = "island.v1.WatchMembersResponse", file = protoFile) }
 }
 
-type RevokeRequest(String publicKey as "1")
+type RevokeRequest(X25519.PublicKey publicKey)
+
+// `RevokeRequest` as it is on the wire.
+
+type _WireRevokeRequest(String publicKey as "1")
+
+_WireRevokeRequest _toWireRevokeRequest(RevokeRequest message) {
+  _WireRevokeRequest(publicKey = Textual.format(message.publicKey))
+}
+
+RevokeRequest _ofWireRevokeRequest[Fail<ProtobufError>](_WireRevokeRequest wire) {
+  RevokeRequest(publicKey = Protobuf.textOf(
+    "RevokeRequest.public_key",
+    Protobuf.required("RevokeRequest.public_key", wire.publicKey)
+  ))
+}
+
+instance Protobuf.Message<RevokeRequest> {
+  toBytes(message) { Protobuf.encode(_toWireRevokeRequest(message)) },
+  fromBytes(bytes) { _ofWireRevokeRequest(Protobuf.decode(bytes)) }
+}
+
+instance Value<RevokeRequest> {
+  toWire(message, encoding) { Value.toWire(_toWireRevokeRequest(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireRevokeRequest(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireRevokeRequest(message), format) },
+  fromFields(fields, format, depth) {
+    _ofWireRevokeRequest(Value.fromFields(fields, format, depth))
+  }
+}
 
 instance Described<RevokeRequest> {
   schema() { Schema(name = "island.v1.RevokeRequest", file = protoFile) }
@@ -614,8 +1024,38 @@ instance Described<RevokeResponse> {
 
 type RotateRequest(
   /// The caller's fresh ML-KEM-768 encapsulation key, 1184 bytes.
-  Bytes kemPublicKey as "1"
+  MlKem.PublicKey kemPublicKey
 )
+
+// `RotateRequest` as it is on the wire.
+
+type _WireRotateRequest(Bytes kemPublicKey as "1")
+
+_WireRotateRequest _toWireRotateRequest(RotateRequest message) {
+  _WireRotateRequest(kemPublicKey = Binary.toBytes(message.kemPublicKey))
+}
+
+RotateRequest _ofWireRotateRequest[Fail<ProtobufError>](_WireRotateRequest wire) {
+  RotateRequest(kemPublicKey = Protobuf.binaryOf(
+    "RotateRequest.kem_public_key",
+    Protobuf.required("RotateRequest.kem_public_key", wire.kemPublicKey)
+  ))
+}
+
+instance Protobuf.Message<RotateRequest> {
+  toBytes(message) { Protobuf.encode(_toWireRotateRequest(message)) },
+  fromBytes(bytes) { _ofWireRotateRequest(Protobuf.decode(bytes)) }
+}
+
+instance Value<RotateRequest> {
+  toWire(message, encoding) { Value.toWire(_toWireRotateRequest(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireRotateRequest(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireRotateRequest(message), format) },
+  fromFields(fields, format, depth) {
+    _ofWireRotateRequest(Value.fromFields(fields, format, depth))
+  }
+}
 
 instance Described<RotateRequest> {
   schema() { Schema(name = "island.v1.RotateRequest", file = protoFile) }
@@ -655,7 +1095,37 @@ instance Described<SignResponse> {
   schema() { Schema(name = "island.v1.SignResponse", file = protoFile) }
 }
 
-type DismissRequest(String publicKey as "1")
+type DismissRequest(X25519.PublicKey publicKey)
+
+// `DismissRequest` as it is on the wire.
+
+type _WireDismissRequest(String publicKey as "1")
+
+_WireDismissRequest _toWireDismissRequest(DismissRequest message) {
+  _WireDismissRequest(publicKey = Textual.format(message.publicKey))
+}
+
+DismissRequest _ofWireDismissRequest[Fail<ProtobufError>](_WireDismissRequest wire) {
+  DismissRequest(publicKey = Protobuf.textOf(
+    "DismissRequest.public_key",
+    Protobuf.required("DismissRequest.public_key", wire.publicKey)
+  ))
+}
+
+instance Protobuf.Message<DismissRequest> {
+  toBytes(message) { Protobuf.encode(_toWireDismissRequest(message)) },
+  fromBytes(bytes) { _ofWireDismissRequest(Protobuf.decode(bytes)) }
+}
+
+instance Value<DismissRequest> {
+  toWire(message, encoding) { Value.toWire(_toWireDismissRequest(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireDismissRequest(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireDismissRequest(message), format) },
+  fromFields(fields, format, depth) {
+    _ofWireDismissRequest(Value.fromFields(fields, format, depth))
+  }
+}
 
 instance Described<DismissRequest> {
   schema() { Schema(name = "island.v1.DismissRequest", file = protoFile) }
@@ -681,17 +1151,63 @@ instance Described<OfferLockKeyResponse> {
 
 type PairRequest(
   /// The other member's WireGuard key, or the hub's.
-  String peerKey as "1",
+  X25519.PublicKey peerKey,
   /// A fresh ML-KEM-768 encapsulation key, 1184 bytes.
-  Bytes kemPublicKey as "2",
+  MlKem.PublicKey kemPublicKey,
   /// HMAC-SHA256 under the last key of the pair that carried a handshake,
   /// over "island/v1 pair offer", the offering key, the answering key, the
   /// encapsulation key and the issuing time, each after a zero byte. The other side takes an offer without
   /// a valid proof only when their link has been silent for three minutes.
-  Bytes proof as "3",
+  Bytes proof,
   /// When the offer was made; the other side refuses one older than 30 s.
+  Time.Instant issuedUnix
+)
+
+// `PairRequest` as it is on the wire.
+
+type _WirePairRequest(
+  String peerKey as "1",
+  Bytes kemPublicKey as "2",
+  Bytes proof as "3",
   Int issuedUnix as "4"
 )
+
+_WirePairRequest _toWirePairRequest(PairRequest message) {
+  _WirePairRequest(
+    peerKey = Textual.format(message.peerKey),
+    kemPublicKey = Binary.toBytes(message.kemPublicKey),
+    proof = message.proof,
+    issuedUnix = Time.toUnix(message.issuedUnix)
+  )
+}
+
+PairRequest _ofWirePairRequest[Fail<ProtobufError>](_WirePairRequest wire) {
+  PairRequest(
+    peerKey = Protobuf.textOf(
+      "PairRequest.peer_key",
+      Protobuf.required("PairRequest.peer_key", wire.peerKey)
+    ),
+    kemPublicKey = Protobuf.binaryOf(
+      "PairRequest.kem_public_key",
+      Protobuf.required("PairRequest.kem_public_key", wire.kemPublicKey)
+    ),
+    proof = wire.proof,
+    issuedUnix = Time.fromUnix(Protobuf.required("PairRequest.issued_unix", wire.issuedUnix))
+  )
+}
+
+instance Protobuf.Message<PairRequest> {
+  toBytes(message) { Protobuf.encode(_toWirePairRequest(message)) },
+  fromBytes(bytes) { _ofWirePairRequest(Protobuf.decode(bytes)) }
+}
+
+instance Value<PairRequest> {
+  toWire(message, encoding) { Value.toWire(_toWirePairRequest(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWirePairRequest(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWirePairRequest(message), format) },
+  fromFields(fields, format, depth) { _ofWirePairRequest(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<PairRequest> {
   schema() { Schema(name = "island.v1.PairRequest", file = protoFile) }
@@ -774,12 +1290,58 @@ type Invitation = Code(String code as "1") | Pin(String pin as "2")
 
 type EnrolSecrets(
   Option<Invitation> invitation,
-  String name as "3",
-  String publicKey as "4",
+  String name,
+  X25519.PublicKey publicKey,
   /// The device's fresh ML-KEM-768 encapsulation key, 1184 bytes. The key of
   /// the device's link to the edge is derived from its shared secret.
+  MlKem.PublicKey kemPublicKey
+)
+
+// `EnrolSecrets` as it is on the wire.
+
+type _WireEnrolSecrets(
+  Option<Invitation> invitation,
+  String name as "3",
+  String publicKey as "4",
   Bytes kemPublicKey as "5"
 )
+
+_WireEnrolSecrets _toWireEnrolSecrets(EnrolSecrets message) {
+  _WireEnrolSecrets(
+    invitation = message.invitation,
+    name = message.name,
+    publicKey = Textual.format(message.publicKey),
+    kemPublicKey = Binary.toBytes(message.kemPublicKey)
+  )
+}
+
+EnrolSecrets _ofWireEnrolSecrets[Fail<ProtobufError>](_WireEnrolSecrets wire) {
+  EnrolSecrets(
+    invitation = wire.invitation,
+    name = wire.name,
+    publicKey = Protobuf.textOf(
+      "EnrolSecrets.public_key",
+      Protobuf.required("EnrolSecrets.public_key", wire.publicKey)
+    ),
+    kemPublicKey = Protobuf.binaryOf(
+      "EnrolSecrets.kem_public_key",
+      Protobuf.required("EnrolSecrets.kem_public_key", wire.kemPublicKey)
+    )
+  )
+}
+
+instance Protobuf.Message<EnrolSecrets> {
+  toBytes(message) { Protobuf.encode(_toWireEnrolSecrets(message)) },
+  fromBytes(bytes) { _ofWireEnrolSecrets(Protobuf.decode(bytes)) }
+}
+
+instance Value<EnrolSecrets> {
+  toWire(message, encoding) { Value.toWire(_toWireEnrolSecrets(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireEnrolSecrets(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireEnrolSecrets(message), format) },
+  fromFields(fields, format, depth) { _ofWireEnrolSecrets(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<EnrolSecrets> {
   schema() { Schema(name = "island.v1.EnrolSecrets", file = protoFile) }
@@ -796,31 +1358,130 @@ instance Described<EnrolResponse> {
 /// hub's and the edge's keys, addresses, routes and resolver from its own
 /// build, not from here.
 type Membership(
+  Ip.Ip address,
+  UInt32 prefix,
+  String dns,
+  Option<Endpoint> hub,
+  Option<Endpoint> edge,
+  /// Where `Island` is served over TLS, on the edge's island address.
+  String coordinator,
+  /// The encapsulation to the device's key, 1088 bytes.
+  Bytes kemCiphertext
+)
+
+// `Membership` as it is on the wire.
+
+type _WireMembership(
   String address as "1",
   UInt32 prefix as "2",
   String dns as "3",
   Option<Endpoint> hub as "5",
   Option<Endpoint> edge as "6",
-  /// Where `Island` is served over TLS, on the edge's island address.
   String coordinator as "7",
-  /// The encapsulation to the device's key, 1088 bytes.
   Bytes kemCiphertext as "8"
 )
+
+_WireMembership _toWireMembership(Membership message) {
+  _WireMembership(
+    address = Textual.format(message.address),
+    prefix = message.prefix,
+    dns = message.dns,
+    hub = message.hub,
+    edge = message.edge,
+    coordinator = message.coordinator,
+    kemCiphertext = message.kemCiphertext
+  )
+}
+
+Membership _ofWireMembership[Fail<ProtobufError>](_WireMembership wire) {
+  Membership(
+    address =
+      Protobuf.textOf("Membership.address", Protobuf.required("Membership.address", wire.address)),
+    prefix = wire.prefix,
+    dns = wire.dns,
+    hub = wire.hub,
+    edge = wire.edge,
+    coordinator = wire.coordinator,
+    kemCiphertext = wire.kemCiphertext
+  )
+}
+
+instance Protobuf.Message<Membership> {
+  toBytes(message) { Protobuf.encode(_toWireMembership(message)) },
+  fromBytes(bytes) { _ofWireMembership(Protobuf.decode(bytes)) }
+}
+
+instance Value<Membership> {
+  toWire(message, encoding) { Value.toWire(_toWireMembership(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireMembership(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireMembership(message), format) },
+  fromFields(fields, format, depth) { _ofWireMembership(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<Membership> {
   schema() { Schema(name = "island.v1.Membership", file = protoFile) }
 }
 
 type Endpoint(
-  String publicKey as "1",
+  X25519.PublicKey publicKey,
   /// Empty in an EnrolResponse: the member derives it.
+  String presharedKey,
+  String host,
+  Option<UInt16> port,
+  /// What this peer carries: the island's subnet for the hub, the edge's island
+  /// address alone for the edge.
+  Array<Ip.Prefix> allowedIps
+)
+
+// `Endpoint` as it is on the wire.
+
+type _WireEndpoint(
+  String publicKey as "1",
   String presharedKey as "2",
   String host as "3",
   UInt32 port as "4",
-  /// What this peer carries: the island's subnet for the hub, the edge's island
-  /// address alone for the edge.
   Array<String> allowedIps as "5"
 )
+
+_WireEndpoint _toWireEndpoint(Endpoint message) {
+  _WireEndpoint(
+    publicKey = Textual.format(message.publicKey),
+    presharedKey = message.presharedKey,
+    host = message.host,
+    port = Protobuf.orMissing(Functor.map(message.port, (value) -> Protobuf.ofUInt16(value))),
+    allowedIps = Functor.map(message.allowedIps, (value) -> Textual.format(value))
+  )
+}
+
+Endpoint _ofWireEndpoint[Fail<ProtobufError>](_WireEndpoint wire) {
+  Endpoint(
+    publicKey = Protobuf.textOf(
+      "Endpoint.public_key",
+      Protobuf.required("Endpoint.public_key", wire.publicKey)
+    ),
+    presharedKey = wire.presharedKey,
+    host = wire.host,
+    port = Functor.map(Protobuf.present(wire.port), (value) ->
+      Protobuf.uint16Of("Endpoint.port", value)
+    ),
+    allowedIps =
+      Functor.map(wire.allowedIps, (value) -> Protobuf.textOf("Endpoint.allowed_ips", value))
+  )
+}
+
+instance Protobuf.Message<Endpoint> {
+  toBytes(message) { Protobuf.encode(_toWireEndpoint(message)) },
+  fromBytes(bytes) { _ofWireEndpoint(Protobuf.decode(bytes)) }
+}
+
+instance Value<Endpoint> {
+  toWire(message, encoding) { Value.toWire(_toWireEndpoint(message), encoding) },
+  fromWire(wire, encoding, depth) { _ofWireEndpoint(Value.fromWire(wire, encoding, depth)) },
+  kind(encoding) { Protobuf.messageKind() },
+  toFields(message, format) { Value.toFields(_toWireEndpoint(message), format) },
+  fromFields(fields, format, depth) { _ofWireEndpoint(Value.fromFields(fields, format, depth)) }
+}
 
 instance Described<Endpoint> {
   schema() { Schema(name = "island.v1.Endpoint", file = protoFile) }

@@ -20,6 +20,7 @@ import Lib.X25519
 import Std.Array
 import Std.Map
 import Std.SortedMap
+import Std.Time
 
 aRosterMakesMembersAndTheNextOneRemovesThem[Test, Go]() {
   (before, after) = TestHome.with([ada, bob], () -> {
@@ -116,9 +117,9 @@ anOfferThroughTheEdgeStartsThePeerAfresh[Test, Go]() {
     offer = Wire.PairOffer(
       offer = 7,
       fromKey = X25519.format(ada.publicKey),
-      kemPublicKey = made.kemPublicKey,
+      kemPublicKey = MlKem.toBytes(made.kemPublicKey),
       proof = made.proof,
-      issuedUnix = made.issuedUnix
+      issuedUnix = Time.toUnix(made.issuedUnix)
     )
     spoken =
       Wire.WatchPeersResponse(peers = [], roster = None, offers = [offer], earliest = 0, hub = None)

@@ -4,16 +4,15 @@ import Island.Approval (Approved, Refusal, Trust)
 import Island.Commands.LockFolder
 import Island.Commands.Operator (Operator)
 import Island.Commands.Signing (Rosters, Signer)
+import Island.Digest (RosterDigest)
 import Island.LockKey (Fingerprint, LockKey, Role)
 import Island.Name (Name)
-import Island.Roster (Member, Roster, RosterDigest)
+import Island.Roster (Member, Roster)
 import Island.RosterChange (ChangeError)
 import Island.Trouble (Trouble)
 import Lib.Hex
-import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
 import Std.Array
-import Std.String
 
 type Change =
   | Admit(Member)

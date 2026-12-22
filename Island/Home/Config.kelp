@@ -2,6 +2,7 @@
 /// names.
 
 import Island.Approval (Trust)
+import Island.Digest (RosterDigest)
 import Island.Directory (Service)
 import Island.Home.Home (Machine, Offered, Settings)
 import Island.Home.Signing (SigningError, SigningKey)
@@ -9,7 +10,7 @@ import Island.Home.Store (Places)
 import Island.LockKey (LockKey)
 import Island.OwnTunnel (OwnTunnel)
 import Island.Pool (Pool)
-import Island.Roster (Policy, RosterDigest)
+import Island.Roster (Policy)
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.X25519 (PrivateKey)

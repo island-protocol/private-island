@@ -4,8 +4,9 @@
 /// one trusts, the first by keys the network itself pins. One trusted key may change the members.
 /// Changing the lock keys or the network descriptor takes two of them, or the recovery key.
 
+import Island.Digest (NetworkDigest, RosterDigest)
 import Island.LockKey (Fingerprint, LockKey, Role, Signature)
-import Island.Roster (NetworkDigest, Policy, Roster, RosterDigest, RosterError)
+import Island.Roster (Policy, Roster, RosterError)
 import Island.Statement
 import Lib.Hash
 import Std.Array

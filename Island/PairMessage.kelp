@@ -5,31 +5,25 @@ import Island.Pair (Answer, Offer)
 import Island.Wire
 import Lib.MlKem
 import Lib.X25519 (PublicKey)
-import Std.Bytes (Bytes)
 import Std.Time
 
 Wire.PairRequest toRequest(Offer offer) {
-  Wire.PairRequest(
-    peerKey = X25519.format(offer.to),
-    kemPublicKey = MlKem.toBytes(offer.kem),
-    proof = offer.proof,
-    issuedUnix = Time.toUnix(offer.issued)
-  )
+  Offer(to, kem, issued, proof, ...) = offer
+  Wire.PairRequest(peerKey = to, kemPublicKey = kem, proof, issuedUnix = issued)
 }
 
 /// The offer in a call by the device with this key, to whomever it names.
-Option<Offer> fromRequest(PublicKey from, Wire.PairRequest request) {
-  match X25519.parse(request.peerKey) {
-    Some(to) -> _offer(from, to, request.kemPublicKey, request.issuedUnix, request.proof),
-    None -> None
-  }
+Offer fromRequest(PublicKey from, Wire.PairRequest request) {
+  Wire.PairRequest(peerKey, kemPublicKey, proof, issuedUnix) = request
+  Offer(from, to = peerKey, kem = kemPublicKey, issued = issuedUnix, proof)
 }
 
-/// The offer that the edge relays to the device with this key.
+/// The offer that the edge relays to the device with this key, `None` when it does not read.
 Option<Offer> relayedTo(PublicKey to, Wire.PairOffer offer) {
-  match X25519.parse(offer.fromKey) {
-    Some(from) -> _offer(from, to, offer.kemPublicKey, offer.issuedUnix, offer.proof),
-    None -> None
+  match (X25519.parse(offer.fromKey), MlKem.parse(offer.kemPublicKey)) {
+    (Some(from), Some(kem)) ->
+      Some(Offer(from, to, kem, issued = Time.fromUnix(offer.issuedUnix), proof = offer.proof)),
+    else -> None
   }
 }
 
@@ -61,12 +55,6 @@ Wire.AnswerRequest toAnswerRequest(UInt64 number, Answer answer, Option<HomeSign
   (
     Answer(ciphertext = kemCiphertext, proof),
     HomeSignature(ed25519 = ed25519Signature, mlDsa = mlDsaSignature)
-  )
-}
-
-Option<Offer> _offer(PublicKey from, PublicKey to, Bytes kemKey, Int issuedUnix, Bytes proof) {
-  Functor.map(MlKem.parse(kemKey), (kem) ->
-    Offer(from, to, kem, issued = Time.fromUnix(issuedUnix), proof)
   )
 }
 

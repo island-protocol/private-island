@@ -36,9 +36,12 @@ theEdgesOwnCommandLineInvites[Test, Go, Async]() {
 }
 
 aRefusalReachesTheCaller[Test, Go, Async]() {
-  revoked = asked((connection) ->
-    Rpc.call(connection, Wire.islandRevoke, Wire.RevokeRequest(publicKey = "none"), options)
-  )
+  revoked = asked((connection) -> Rpc.call(
+    connection,
+    Wire.islandRevoke,
+    Wire.RevokeRequest(publicKey = TestKeys.publicKey(99)),
+    options
+  ))
   Test.assertEqual(
     Err(RpcError(status = NotFound, message = "no enrolled device has this key")),
     revoked

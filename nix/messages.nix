@@ -18,7 +18,8 @@ rec {
         ];
       }
       ''
-        protoc -I ${protocol.lib.proto} --kelp_out=. island/v1/island.proto
+        protoc -I ${protocol.lib.proto} --kelp_out=. --kelp_opt=types=${../Island/Wire.types} \
+          island/v1/island.proto
         kelp fmt Island/V1/Island.kelp
         cp Island/V1/Island.kelp "$out"
       '';

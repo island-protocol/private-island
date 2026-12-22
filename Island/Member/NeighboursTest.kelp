@@ -478,9 +478,9 @@ Report members(Option<Wire.SignedRoster> roster, Array<Wire.PairOffer> offers) {
   message = Wire.PairOffer(
     offer = 5,
     fromKey = X25519.format(offer.from),
-    kemPublicKey = request.kemPublicKey,
+    kemPublicKey = MlKem.toBytes(request.kemPublicKey),
     proof = request.proof,
-    issuedUnix = request.issuedUnix
+    issuedUnix = Time.toUnix(request.issuedUnix)
   )
   (offer, message)
 }

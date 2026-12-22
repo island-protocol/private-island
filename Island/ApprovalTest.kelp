@@ -2,9 +2,10 @@
 /// "New versions of the descriptor". Every signature here is a real one.
 
 import Island.Approval (Approved, CarriedNetwork, Refusal, SignedRoster, Trust)
+import Island.Digest (NetworkDigest, RosterDigest)
 import Island.LockKey (Role, Signature)
 import Island.Pool (Pool)
-import Island.Roster (NetworkDigest, Policy, Roster, RosterDigest, RosterError)
+import Island.Roster (Policy, Roster, RosterError)
 import Island.TestKeys (Signer)
 import Lib.Hash
 import Std.Bytes (Bytes)

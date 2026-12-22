@@ -6,7 +6,7 @@
 
 import Island.Code (Code)
 import Island.Destination (Destination)
-import Island.Roster (NetworkDigest)
+import Island.Digest (NetworkDigest)
 import Lib.Base64
 import Lib.Query
 import Std.Bytes (Bytes)

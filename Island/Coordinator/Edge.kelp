@@ -7,11 +7,11 @@
 import Island.Approval (Approved, SignedRoster, Trust)
 import Island.Calls (Callers, Ticket)
 import Island.Code (Code)
+import Island.Digest (NetworkDigest)
 import Island.Invitations (Invitations)
 import Island.LockKey (LockKey)
 import Island.Name (Name)
 import Island.Network (Network)
-import Island.Roster (NetworkDigest)
 import Island.Streams (Streams)
 import Island.Wire
 import Lib.Ip (Endpoint, Ip)

@@ -91,7 +91,7 @@ String _untilSilent[Async](Chan<()> spoken) {
 
 News _newKey[Go, Async](EdgeAccess edge) {
   (key, publicKey) = MlKem.oneTime()
-  request = Wire.RotateRequest(kemPublicKey = MlKem.toBytes(publicKey))
+  request = Wire.RotateRequest(kemPublicKey = publicKey)
   match try(() -> EdgeCall.ask(edge, Wire.islandRotate, request)) {
     Ok(response) -> match MlKem.open(key, response.kemCiphertext) {
       Some(agreed) -> KeyAgreed(number = response.rotation, secret = agreed),

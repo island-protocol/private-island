@@ -19,7 +19,6 @@ import Island.Wire
 import Lib.Ip (Ip)
 import Lib.Rpc (RpcError, Status)
 import Lib.WireGuard (Peer)
-import Std.Array
 import Std.Bytes (Bytes)
 import Std.Log (Log)
 import Std.Set
@@ -282,7 +281,7 @@ Wire.MachinePairResponse _pair[Deciding, Fail<RpcError>](
   }
   if isLimited { Calls.refuse(PermissionDenied, "a limited member pairs only with the hub") }
   offer = match (call.caller, request.offer) {
-    (Some(member), Some(message)) -> PairMessage.fromRequest(member.publicKey, message),
+    (Some(member), Some(message)) -> Some(PairMessage.fromRequest(member.publicKey, message)),
     else -> None
   }
   answer = match offer {

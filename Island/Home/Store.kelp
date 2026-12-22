@@ -15,7 +15,7 @@ import Island.Approval (Approved, SignedRoster)
 import Island.EdgeKeys (EdgeKeys)
 import Island.Home.Home (Home, PairKeys, Settings, Trial)
 import Island.Name
-import Island.RosterMessage (MessageError)
+import Island.RosterMessage
 import Island.Ssh.Ledger (Ledger)
 import Island.Wire
 import Lib.Ip
@@ -146,7 +146,7 @@ SignedRoster _readRoster[Go, Fail<StoreError>](String path) {
   bytes = mapError(Unavailable, () -> File.readBytes(path))
   Wire.SignedRoster wire =
     mapError((ProtobufError _) -> Damaged(path), () -> Protobuf.decode(bytes))
-  mapError((MessageError _) -> Damaged(path), () -> RosterMessage.fromWire(wire))
+  mapError((ProtobufError _) -> Damaged(path), () -> RosterMessage.fromWire(wire))
 }
 
 Bytes _rosterBytes(SignedRoster signed) {

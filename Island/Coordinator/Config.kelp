@@ -3,10 +3,11 @@
 
 import Island.Approval (Trust)
 import Island.Coordinator.Edge (Settings)
+import Island.Digest (RosterDigest)
 import Island.LockKey (LockKey)
 import Island.OwnTunnel (OwnTunnel)
 import Island.Pool (Pool)
-import Island.Roster (Policy, RosterDigest)
+import Island.Roster (Policy)
 import Lib.Certificate (Identity)
 import Lib.Hash
 import Lib.Hex
@@ -15,7 +16,6 @@ import Lib.Key (Key)
 import Lib.MlKem (StoredKey)
 import Lib.Rpc (Listen)
 import Lib.X25519 (PublicKey)
-import Std.Array
 import Std.Bytes
 import Std.File (FileError)
 import Std.Json (JsonError)

@@ -132,7 +132,7 @@ Array<Route<[]>> played = [
 ]
 
 Wire.PairResponse answered[Go](Int device, Wire.PairRequest request) {
-  offer = TestKeys.found(PairMessage.fromRequest(TestIsland.keyOf(10), request))
+  offer = PairMessage.fromRequest(TestIsland.keyOf(10), request)
   (response, _) = TestIsland.answerOf(device, offer)
   response
 }

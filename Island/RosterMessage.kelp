@@ -2,21 +2,11 @@
 
 import Island.Approval (CarriedNetwork, SignedRoster)
 import Island.LockKey (Fingerprint, LockKey, Signature)
-import Island.Name (Name)
 import Island.Network (Network, NetworkError)
-import Island.Roster (Member, NetworkDigest, Roster, RosterDigest)
+import Island.Roster (Member, Roster)
 import Island.Wire
-import Lib.Ip
 import Lib.Protobuf (ProtobufError)
-import Lib.X25519
 import Std.Bytes (Bytes)
-
-/// Why a message is no roster.
-type MessageError =
-  | Unreadable
-  | MalformedLockKey
-  /// The member's name, key or address is not one.
-  | MalformedMember(String name)
 
 /// The bytes of a roster, to be signed.
 Bytes encode(Roster roster) {
@@ -25,26 +15,20 @@ Bytes encode(Roster roster) {
     version,
     members = Functor.map(members, _fromMember),
     lockKeys = Functor.map(lockKeys, LockKey.toWire),
-    previous = match previous {
-      Some(RosterDigest(digest)) -> digest,
-      None -> Empty.empty()
-    },
-    network = match network {
-      Some(NetworkDigest(digest)) -> digest,
-      None -> Empty.empty()
-    }
+    previous,
+    network
   ))
 }
 
 /// The roster in the bytes. Nothing says yet that anybody signed it.
-Roster decode[Fail<MessageError>](Bytes bytes) {
-  Wire.Roster wire = mapError((ProtobufError _) -> Unreadable, () -> Protobuf.decode(bytes))
+Roster decode[Fail<ProtobufError>](Bytes bytes) {
+  Wire.Roster wire = Protobuf.decode(bytes)
   Roster(
     version = wire.version,
     members = Functor.map(wire.members, _toMember),
-    lockKeys = Functor.map(wire.lockKeys, (key) -> orFail(LockKey.fromWire(key), MalformedLockKey)),
-    previous = Functor.map(_present(wire.previous), RosterDigest),
-    network = Functor.map(_present(wire.network), NetworkDigest)
+    lockKeys = Functor.map(wire.lockKeys, LockKey.fromWire),
+    previous = wire.previous,
+    network = wire.network
   )
 }
 
@@ -69,7 +53,7 @@ Wire.SignedRoster toWire(SignedRoster signed) {
 
 /// The signed roster in a message, with its descriptor when that is one. `Island.Approval` decides
 /// whether to follow it.
-SignedRoster fromWire[Fail<MessageError>](Wire.SignedRoster wire) {
+SignedRoster fromWire[Fail<ProtobufError>](Wire.SignedRoster wire) {
   SignedRoster(
     bytes = wire.roster,
     roster = decode(wire.roster),
@@ -97,28 +81,16 @@ Option<CarriedNetwork> carriedNetwork(Bytes bytes) {
 }
 
 Wire.Admitted _fromMember(Member member) {
-  Fingerprint(approvedBy) = member.approvedBy
-  Wire.Admitted(
-    name = Name.format(member.name),
-    publicKey = X25519.format(member.publicKey),
-    address = Ip.format(member.address),
-    approvedBy
-  )
+  Member(name, publicKey, address, approvedBy = Fingerprint(approvedBy)) = member
+  Wire.Admitted(name, publicKey, address, approvedBy)
 }
 
-Member _toMember[Fail<MessageError>](Wire.Admitted wire) {
-  match (Name.parse(wire.name), X25519.parse(wire.publicKey), Ip.parse(wire.address)) {
-    (Some(name), Some(publicKey), Some(address)) ->
-      Member(name, publicKey, address, approvedBy = Fingerprint(wire.approvedBy)),
-    else -> fail(MalformedMember(name = wire.name))
-  }
+Member _toMember(Wire.Admitted wire) {
+  Wire.Admitted(name, publicKey, address, approvedBy) = wire
+  Member(name, publicKey, address, approvedBy = Fingerprint(approvedBy))
 }
 
 Bytes _signerOf(Signature signature) {
   Fingerprint(signer) = signature.signer
   signer
-}
-
-Option<Bytes> _present(Bytes bytes) {
-  if Bytes.isEmpty(bytes) { None } else { Some(bytes) }
 }

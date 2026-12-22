@@ -1,10 +1,10 @@
+import Island.Digest (RosterDigest)
 import Island.Directory (Directory, Heard, LogDrain, Seen, Service)
 import Island.DirectoryMessage
 import Island.HomeSignature
 import Island.Listing (Listing, Start)
 import Island.LockKey (Role)
 import Island.Network (DirectoryKey)
-import Island.Roster (RosterDigest)
 import Island.TestKeys (Signer)
 import Island.Wire
 import Lib.Ip (Endpoint, Prefix)

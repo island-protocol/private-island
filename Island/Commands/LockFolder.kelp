@@ -5,9 +5,10 @@
 import Island.LockKey (LockKey, Role, SigningKey)
 import Island.Recovery
 import Island.Trouble (Trouble)
-import Island.Wire
 import Lib.Bip39
+import Lib.Ed25519
 import Lib.Key
+import Lib.MlDsa
 import Std.Bytes (Bytes)
 import Std.File (FileError)
 import Std.String
@@ -35,13 +36,13 @@ LockKey makeRecovery[Go, Fail<Trouble>](String folder, String name) {
 
 /// The lock key in the folder. The folder does not say which role the key is to have.
 LockKey read[Go, Fail<Trouble>](String folder, Role role) {
-  wire = Wire.LockKey(
-    ed25519 = _bytes(folder, "ed25519.pub"),
-    mlDsa = _bytes(folder, "ml-dsa.pub"),
-    name = String.trim(_reading(() -> File.read("${folder}/name"))),
-    recovery = role == Recovery
+  ed25519 = _bytes(folder, "ed25519.pub")
+  mlDsa = _bytes(folder, "ml-dsa.pub")
+  name = String.trim(_reading(() -> File.read("${folder}/name")))
+  orFail(
+    LockKey.fromHalves(ed25519, mlDsa, name, role),
+    Trouble(words = "${folder} does not hold a lock key")
   )
-  orFail(LockKey.fromWire(wire), Trouble(words = "${folder} does not hold a lock key"))
 }
 
 /// What signs for the key in the folder.
@@ -64,9 +65,8 @@ _prepare[Go, Fail<Trouble>](String folder) {
 }
 
 _writePublic[Go, Fail<Trouble>](String folder, LockKey key) {
-  Wire.LockKey(ed25519, mlDsa, ...) = LockKey.toWire(key)
-  _write(folder, "ed25519.pub", ed25519)
-  _write(folder, "ml-dsa.pub", mlDsa)
+  _write(folder, "ed25519.pub", Ed25519.toBytes(key.ed25519))
+  _write(folder, "ml-dsa.pub", MlDsa.toBytes(key.mlDsa))
   _write(folder, "name", Bytes.fromString(key.name))
 }
 

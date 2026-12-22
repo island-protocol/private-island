@@ -1,14 +1,12 @@
 /// Who is on the island: its members and its lock keys. Here is what a roster may say; who has to
 /// sign it is `Island.Approval`.
 
+import Island.Digest (NetworkDigest, RosterDigest)
 import Island.LockKey (Fingerprint, LockKey, Role)
 import Island.Name (Label, Name)
 import Island.Pool (Pool)
-import Lib.Hex
 import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
-import Std.Bytes (Bytes)
-import Std.Json (FromJson, Json, JsonError, ToJson)
 import Std.Set (Set)
 
 type Roster(
@@ -22,12 +20,6 @@ type Roster(
 )
 
 type Member(Name name, PublicKey publicKey, Ip address, Fingerprint approvedBy)
-
-/// The SHA-256 of a roster's bytes.
-type RosterDigest(Bytes)
-
-/// The digest of a network descriptor.
-type NetworkDigest(Bytes)
 
 /// What the network asks of every roster.
 type Policy(
@@ -93,25 +85,4 @@ _checkDistinct[Hash<k>, Fail<RosterError>](
     Set.insert(seen, key)
   })
   ()
-}
-
-/// Configurations write a digest as 64 hexadecimal digits.
-instance ToJson<RosterDigest> {
-  toJson(digest, options) {
-    RosterDigest(bytes) = digest
-    JsonString(Hex.encode(bytes))
-  }
-}
-
-instance FromJson<RosterDigest> {
-  fromJson(value, options) {
-    bytes = match value {
-      JsonString(text) -> Hex.decode(text),
-      else -> None
-    }
-    match bytes {
-      Some(digest) if Bytes.length(digest) == 32 -> RosterDigest(digest),
-      else -> fail(JsonMismatch(path = "", message = "expected 64 hexadecimal digits"))
-    }
-  }
 }

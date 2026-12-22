@@ -9,9 +9,9 @@ import Island.Approval (CarriedNetwork)
 import Island.Calls
 import Island.Coordinator.Edge (Deployment, Descriptors, Edge, Settings)
 import Island.Deployment (DeploymentError)
+import Island.Digest (NetworkDigest)
 import Island.Network (Network)
 import Island.NetworkChange
-import Island.Roster (NetworkDigest)
 import Island.Wire (OfferNetworkRequest, OfferNetworkResponse)
 import Lib.Hex
 import Lib.MlKem

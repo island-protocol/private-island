@@ -59,6 +59,11 @@ String _withoutEndingDash(String text) {
 
 instance Eq<Name>
 
+instance Textual<Name> {
+  parse(text) { parse(text) },
+  format(name) { name.text }
+}
+
 instance Show<Name> {
   show(name) { name.text }
 }

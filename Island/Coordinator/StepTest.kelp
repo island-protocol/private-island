@@ -33,11 +33,11 @@ anInvitedDeviceGetsAnAddressAndALink[Test, Go]() {
   (own, kem) = MlKem.oneTime()
   TestEdge.on(TestEdge.joinedBy([]), () -> {
     said = secretsOf(20, "Ada's phone", invited(""))
-    (shared, request) = sealed(Wire.EnrolSecrets(...said, kemPublicKey = MlKem.toBytes(kem)))
+    (shared, request) = sealed(Wire.EnrolSecrets(...said, kemPublicKey = kem))
     told = TestEdge.calls(0, abroad, 2, Wire.enrolmentEnrol.path, request)
     Wire.EnrolResponse(sealed = reply) = TestKeys.found(TestEdge.answer(told, 2))
     membership = membershipIn(TestKeys.found(Sealed.open([shared], EnrolReply, reply)))
-    Test.assertEqual("10.20.0.10", membership.address)
+    Test.assertEqual(TestKeys.ip(10), membership.address)
     // The device works out the same key for its link, from the secret in the answer.
     base = Functor.map(MlKem.open(own, membership.kemCiphertext), EdgeLink.baseOf)
     device = TestKeys.found(Map.get(State.get().enrolled, TestKeys.publicKey(20)))
@@ -143,7 +143,7 @@ aDeviceThatWaitsSeesItselfAlone[Test, Go]() {
   TestEdge.on(approving([ada], [ada, bob]), () -> {
     listed = TestEdge.asks(0, bob, 1, Wire.islandMembers, Wire.MembersRequest)
     Wire.MembersResponse(members, roster, ...) = TestKeys.found(TestEdge.answer(listed, 1))
-    Test.assertEqual(["bob"], Functor.map(members, (member) -> member.name))
+    Test.assertEqual([TestKeys.name("bob")], Functor.map(members, (member) -> member.name))
     Test.assertEqual(None, roster)
     Test.assertEqual(
       [Wire.WatchMembersResponse(neighbours = [], roster = None, offers = [], directory = None)],
@@ -357,8 +357,8 @@ Wire.EnrolSecrets secretsOf[Go](Int number, String name, Wire.Invitation invitat
   Wire.EnrolSecrets(
     invitation = Some(invitation),
     name,
-    publicKey = X25519.format(TestKeys.publicKey(number)),
-    kemPublicKey = MlKem.toBytes(kem)
+    publicKey = TestKeys.publicKey(number),
+    kemPublicKey = kem
   )
 }
 
@@ -385,7 +385,7 @@ Wire.Membership membershipIn(Bytes message) {
 /// Agrees a next key for the device's link, `(number, key)`.
 (UInt64, Key) rotated[State<Edge>, Go](Enrolled device) {
   (own, kem) = MlKem.oneTime()
-  request = Wire.RotateRequest(kemPublicKey = MlKem.toBytes(kem))
+  request = Wire.RotateRequest(kemPublicKey = kem)
   told = TestEdge.asks(0, device, 1, Wire.islandRotate, request)
   Wire.RotateResponse(kemCiphertext, rotation) = TestKeys.found(TestEdge.answer(told, 1))
   secret = TestKeys.found(MlKem.open(own, kemCiphertext))
@@ -404,10 +404,10 @@ Key keyOf[State<Edge>](Enrolled device) {
 Array<Told> offers[State<Edge>, Go](Int second, Enrolled from, Int ticket, PublicKey to) {
   (_, kem) = MlKem.oneTime()
   request = Wire.PairRequest(
-    peerKey = X25519.format(to),
-    kemPublicKey = MlKem.toBytes(kem),
+    peerKey = to,
+    kemPublicKey = kem,
     proof = Bytes.fromString("proof"),
-    issuedUnix = 0
+    issuedUnix = Time.fromUnix(1)
   )
   TestEdge.asks(second, from, ticket, Wire.islandPair, request)
 }
