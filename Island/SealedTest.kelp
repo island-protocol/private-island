@@ -3,7 +3,7 @@
 import Island.Sealed (Purpose)
 import Island.TestKeys
 import Lib.Base64
-import Lib.Key (Key)
+import Lib.Key (Key, Salt)
 import Lib.Sealing (Nonce)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -17,6 +17,19 @@ sealsMatchTheProtocolsVectors[Test]() {
     sealed(EnrolReply, message)
   )
   Test.assertEqual("oKGio6SlpqeoqaqrSuEhEOy615u5CZ3KPA0vKQ==", sealed(EnrolRequest, Empty.empty()))
+}
+
+aSealsKeyIsDerivedForItsLabel[Test]() {
+  under = (String label) ->
+    Sealing.seal(Key.derive([shared], NoSalt, Bytes.fromString(label)), nonce, message)
+  Test.assertEqual(
+    under("island/v1 enrol request"),
+    Sealed.seal([shared], EnrolRequest, nonce, message)
+  )
+  Test.assertEqual(
+    under("island/v1 enrol reply"),
+    Sealed.seal([shared], EnrolReply, nonce, message)
+  )
 }
 
 aSealOpensForItsPurposeAlone[Test]() {

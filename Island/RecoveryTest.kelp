@@ -3,9 +3,11 @@
 import Island.Recovery
 import Island.TestKeys
 import Lib.Bip39 (PhraseError)
+import Lib.Hash
 import Lib.Hex
 import Lib.Key (Key)
 import Std.Array
+import Std.Bytes (Bytes)
 import Std.Int
 import Std.String
 import Std.Test
@@ -22,6 +24,14 @@ phrasesMatchTheProtocolsVectors[Test]() {
     (ed25519, mlDsa) = Recovery.seedsOf(secret)
     Test.assertEqual(vector.seeds, hex(ed25519) ++ hex(mlDsa))
   })
+}
+
+theWordsAreTheStandards[Test]() {
+  list = String.join(Functor.map(Bip39.words(), (word) -> "${word}\n"), "")
+  Test.assertEqual(
+    "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
+    Hex.encode(Hash.sha256(Bytes.fromString(list)))
+  )
 }
 
 everySecretHasItsPhrase[Test]() {
