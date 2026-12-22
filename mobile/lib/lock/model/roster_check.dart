@@ -328,3 +328,54 @@ extension RosterRules on Roster {
     member.name = name;
   }
 }
+
+typedef Proposed = ({
+  Roster roster,
+  LockKey by,
+  IList<LockKey> valid,
+  Deployment? network,
+});
+
+enum NetworkTrust { signNew, countersign, alreadySigned, review }
+
+extension WaitingProposal on Proposed? {
+  bool hides(Deployment offered, Roster? held) {
+    final checked = this;
+    final carried = checked?.network;
+    return checked != null &&
+        carried != null &&
+        carried.sameContent(offered) &&
+        (held == null
+            ? checked.roster.version.unsigned >= BigInt.one
+            : checked.roster.version.unsigned ==
+                  held.version.unsigned + BigInt.one);
+  }
+
+  bool onlyMoves(Roster? held) {
+    final checked = this;
+    Roster rest(Roster roster) => roster.deepCopy()
+      ..clearVersion()
+      ..clearPrevious()
+      ..clearNetwork();
+    return checked != null &&
+        held != null &&
+        rest(checked.roster) == rest(held);
+  }
+
+  NetworkTrust trusting(
+    Deployment offered, {
+    required Roster? held,
+    required LockKey mine,
+  }) => !hides(offered, held)
+      ? NetworkTrust.signNew
+      : this!.valid.any(
+          (key) => const ListEquality<int>().equals(
+            key.fingerprint,
+            mine.fingerprint,
+          ),
+        )
+      ? NetworkTrust.alreadySigned
+      : onlyMoves(held)
+      ? NetworkTrust.countersign
+      : NetworkTrust.review;
+}

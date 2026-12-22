@@ -8,6 +8,7 @@ import "package:island/follow/follower.dart";
 import "package:island/follow/keys.dart";
 import "package:island/follow/local.dart";
 import "package:island/follow/wake.dart";
+import "package:island/island/edge.dart";
 import "package:island/island/store/following.dart";
 import "package:island/island/store/sampler.dart";
 import "package:island/logs/model/shipped.dart";
@@ -61,6 +62,10 @@ void main() {
       (Scope scope) => networkChanged(scope, const IListConst(["10.0.0.2"])),
     ),
     ("the tunnel starting", (Scope scope) => tunnelStarted(scope)),
+    (
+      "the system saying the tunnel is connected",
+      (Scope scope) => systemRead(scope, (state: TunnelState.connected)),
+    ),
   ]) {
     test("$name rejoins, pairs, reopens the directory, ships logs", () async {
       final (:scope, :steps) = chain();
@@ -70,6 +75,27 @@ void main() {
       expect(steps, ["rejoin", "pair", "directory", "logs"]);
     });
   }
+
+  test(
+    "a tunnel the system brings back connected, as after an upgrade replaced "
+    "its extension, runs the start chain again; staying connected does not",
+    () async {
+      final (:scope, :steps) = chain();
+      addTearDown(scope.dispose);
+      systemRead(scope, (state: TunnelState.connected));
+      await pumpEventQueue();
+      systemRead(scope, (state: TunnelState.connected));
+      await pumpEventQueue();
+      expect(steps, ["rejoin", "pair", "directory", "logs"]);
+      steps.clear();
+      systemRead(scope, (state: TunnelState.disconnected));
+      await pumpEventQueue();
+      expect(steps, isEmpty);
+      systemRead(scope, (state: TunnelState.connected));
+      await pumpEventQueue();
+      expect(steps, ["rejoin", "pair", "directory", "logs"]);
+    },
+  );
 
   test("nothing runs while island is off", () async {
     final (:scope, :steps) = chain();
@@ -240,6 +266,13 @@ void main() {
       await tester.pump();
       expect(scope.read(links), {"edge"}.toISet());
     });
+  });
+
+  test("two rejoins in one second are issued on two seconds", () {
+    expect(Edge.rejoinIssued(100, 0), 100);
+    expect(Edge.rejoinIssued(100, 100), 101);
+    expect(Edge.rejoinIssued(100, 101), 102);
+    expect(Edge.rejoinIssued(105, 101), 105);
   });
 }
 

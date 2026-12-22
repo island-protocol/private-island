@@ -49,12 +49,16 @@ offer it makes on its own Your devices screen.
   recovery phrase does. Both devices check every rule of the protocol's
   "New versions of the descriptor" before they sign. A waiting proposal is countersigned, never replaced: while the
   members list carries a proposal one version past the roster the device
-  holds, whose carried version has an offer's content, that offer is not
-  shown, so the proposal's Confirm is the only way to sign that version on
-  the screen; and Trust on an offer first asks the edge again and, when a
-  proposal like that is waiting, confirms it instead of signing a second
-  one (or, when this device already signed it, signs nothing and says it
-  waits for a second device).
+  holds, that passes every check above and whose carried version has an
+  offer's content, that offer is not shown, so the proposal's Confirm is
+  the only way to sign that version on the screen; and Trust on an offer
+  first asks the edge again and, when a proposal like that is waiting,
+  confirms it instead of signing a second one when it changes nothing but
+  the network (when this device already signed it, it signs nothing and
+  says it waits for a second device; when it changes anything else, such
+  as who can approve or who is a member, it signs nothing and points to
+  the proposal's card, which lists every change). A proposal that fails a
+  check hides no offer, and Trust then signs a new version as before.
 - **Approving from the command line.** `island network --trust <file>
   (--lock <dir>)... [--phrase] [--from <descriptor>] [--out <file>]
   show | propose --network <file> | approve --proposal <file>` reads the
@@ -94,7 +98,13 @@ The recovery phrase:
   The app shows the words (a copy goes to the clipboard marked sensitive and
   is cleared after a minute), offers the derived public key as a recovery
   lock key, and signs a roster trusting it in place of any earlier one;
-  another trusted device confirms.
+  another trusted device confirms. Without an app, `island lock-keygen
+  --recovery --out <dir> --name <name>` draws a phrase, writes its words to
+  `<dir>/phrase` (readable by its owner alone) and only the public halves
+  beside it, never a private key, so `island roster trust-lock --key <dir>
+  --recovery`, signed by two lock keys, trusts it; the words then leave the
+  machine. It refuses a directory that already holds a lock key, and leaves
+  the mode of a directory it did not make.
 - Using it: wherever a change waits for a second trusted device, the app
   takes the 24 words instead, checks they make the roster's recovery key,
   and countersigns. `island roster --phrase` reads the words from standard
@@ -110,8 +120,30 @@ The recovery phrase:
 only from a roster it verifies from a pinned trust file or the network file
 its join saved, every endpoint only from the hub's signed directory. Started
 from a network file, it rejoins the edge on start, before pairing with home,
-and again a second after each burst of link or address changes the kernel
-reports (rtnetlink).
+and again a second after each burst of real network changes the kernel
+reports (rtnetlink: an interface coming, going, up or down, an address added,
+removed or becoming usable; an address refreshed by a router advertisement is
+none) and when logind sends `PrepareForSleep(false)` after a sleep. It issues
+each rejoin one second past its last one when two fall in the same second, so
+the edge never refuses the second as a replay.
+
+Like a machine it runs on events, not clocks: one WireGuard sampler, home's
+directory stream (`Hub.WatchDirectory`, opened again on every network event
+or wake), the edge's members stream (opened again likewise or when the link
+to the edge comes alive, and taken as gone after 75 s without a word), and a
+routing pass on each transition or piece of news. It pairs with home on the
+two-minute policy and at once on a wake, a network change or a silent link
+to home, starting its link to home afresh on its key first after a wake or a
+network change, and ending a pairing already in flight; a failed pairing
+with home is tried again on the protocol's ladder (5, 10, 20, 40, then every
+60 s), each retry logged. A new key with home that no handshake followed in
+three minutes is rolled back and logged once as home unreachable at its
+endpoint. A failed pairing with a neighbour is tried again on the next news
+in home's directory or the edge's members stream (a message that changes
+what it holds; a stream's heartbeat is no news), a network change, or a link
+coming alive, with one logged backstop a minute later. It reads the roster
+when the directory's version is newer. A member asleep for longer than the
+edge's ten-minute backstop is whole within 5 s of waking (the VM test).
 
 ## Machines and limited members here
 
@@ -144,9 +176,8 @@ formats is maintained and audited as OpenSSH is.
   endpoints; what used to poll waits on those transitions, on netlink or
   on its stream, with at most one backstop timer per chain, which says in
   the log when it found something left to do (`docs/reactive.md`). The
-  command-line member reads its link to the edge through a sampler of its
-  own; its pairing with neighbours and its roll-back still read WireGuard
-  themselves, on their own timers, until the member is converted too.
+  command-line member keeps one sampler of its own, and its link to the
+  edge, its routing, its pairing and its roll-back all wait on it.
 - Picks the hub's peer by its public key and notices a change of the hub's
   endpoint at the sampler's next transition. Reading local kernel state is
   cheap; nothing is asked over the network. `WatchPeers` carries where the
@@ -192,7 +223,14 @@ formats is maintained and audited as OpenSSH is.
   - goes back to the last key that carried a handshake when none follows a
     new one within three minutes, as members do, and never forgets that key
     while a newer one is unconfirmed, so a dropped, delayed or forged answer
-    costs a few minutes, never the link;
+    costs a few minutes, never the link. It counts as following a new key
+    only a handshake it could not have made on the old one: for an answer the
+    edge carries it starts the member's peer afresh on the new key, ending
+    every session and handshake of the old one, and for an answer on the
+    member's working link, which must keep that session, it sets the key in
+    place and counts only a handshake later than the one it held then. It
+    changes WireGuard one call at a time, so a peer it starts afresh never
+    undoes a removal or a route its reconcile made meanwhile;
   - takes pair offers from members over their working link first
     (`Hub.Pair`), so the edge carries a re-pairing only when that link is
     down, and knows an offer by a digest of its encapsulation key, so a
@@ -217,8 +255,9 @@ formats is maintained and audited as OpenSSH is.
     a caller opens the stream again, with its new candidates, on every
     network event. `Hub.Directory` stays for the command line and for apps
     that predate the stream;
-  - reads the log drain's public key files every 2 s, since the drain
-    announces nothing when it writes them, and acts only when they changed;
+  - reads the log drain's public key files on start and whenever inotify
+    reports a change to them or their directory, since the drain announces
+    nothing else when it writes them, and acts only when they changed;
     endpoints and links come from the WireGuard sampler above;
   - signs its own name, when the host gives it one
     (`services.island.agent.name`), into every directory;
@@ -302,7 +341,14 @@ Pure core first, tested on its own:
 - **The tunnel uses WireGuard's maintained libraries, in thin native code
   behind a platform channel:**
   - Android: wireguard-android's tunnel library (`GoBackend`) behind
-    `VpnService`, in Kotlin.
+    `VpnService`, in Kotlin. `GoBackend` only protects its two UDP sockets
+    from the tunnel, so unbound they follow the system's default network;
+    the plugin binds them instead, on every start, every apply and every
+    network callback that changes the choice: a validated network with a
+    direct route to a peer's endpoint first (home's Wi-Fi while home's
+    endpoint is on it, even when the system prefers mobile data), otherwise
+    the best network, validated and then unmetered. Each binding is logged
+    with its reason.
   - macOS: WireGuardKit in a Network Extension packet tunnel, in Swift,
     shipped as a system extension inside the app
     (the app's identifier with `.tunnel.system`, by default
@@ -329,10 +375,12 @@ Pure core first, tested on its own:
     turns into milliseconds; to the tunnel's owner only, from
     the helper's one WireGuard sampler, every five seconds), `wake` when
     logind sends `PrepareForSleep(false)` (followed with `busctl monitor`,
-    matched to logind's own name) or netlink reports a link or address
+    matched to logind's own name) or netlink reports a real link or address
     change on any interface but the tunnel's own, and each line the helper
     writes to that user's log (`log`). A network change also has the helper
-    look at the tunnel at once and try a failed start again now. An app
+    look at the tunnel at once and try a failed start again now; otherwise a
+    failed start is tried again once a minute later, logged, with no ladder.
+    Only real changes count, as for the command-line member. An app
     holding a watching connection counts as speaking to the helper.
 
   Nothing of WireGuard is reimplemented.
@@ -373,7 +421,11 @@ Pure core first, tested on its own:
     network changes, the app at once and in this order rejoins the edge,
     pairs with home, reopens home's directory stream with its new
     candidates and ships its logs. A step that fails waits for the next
-    event; the later steps run anyway.
+    event; the later steps run anyway. The tunnel starting includes one the
+    system started rather than the app: the system reporting it connected
+    after anything else, or connected when the app first reads it (an
+    upgrade that replaced the extension brings it back on the keys it was
+    saved with).
   - **Link transitions.** A link is alive while its last handshake is
     younger than 180 seconds. When home's link goes silent the app pairs
     with home at once; when the edge's does, it rejoins at once; when

@@ -10,7 +10,7 @@ module Island.Server.Admin
   ) where
 
 import Control.Exception (throwIO)
-import Control.Monad (unless, void)
+import Control.Monad (unless, void, when)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Base64 qualified as Base64
@@ -21,18 +21,20 @@ import Data.ProtoLens.Labels ()
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Text.IO qualified as TIO
+import Island.Core.Phrase (phraseOf, recoverySeeds)
 import Island.Core.Roster (LockKey (..), fingerprint)
 import Island.Server.IslandService (IslandClient (..))
 import Island.Server.Kem (decapsulationBytes, keyPair)
-import Island.Server.Lock (LockPrivate (..), LockPublic (..), lockKeyPair)
+import Island.Server.Lock (LockPrivate (..), LockPublic (..), lockFromSeeds, lockKeyPair)
 import Island.Server.Network (describeNetworkError, encodeNetwork, networkDigest, readDeployment)
 import Island.Server.Roster (fromWireLock, wireLockKey)
 import Lens.Family2 ((&), (.~), (^.))
 import Peculiar.Rpc qualified as Rpc
 import Proto.Island.V1.Island qualified as Wire
-import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
+import System.Entropy (getEntropy)
 import System.FilePath ((</>))
-import System.Posix.Files (ownerModes, ownerReadMode, ownerWriteMode, setFileMode, unionFileModes)
+import System.Posix.Files (groupModes, otherModes, ownerModes, ownerReadMode, ownerWriteMode, setFileCreationMask, setFileMode, unionFileModes)
 
 admin :: FilePath -> (IslandClient -> IO a) -> IO a
 admin socket call = Rpc.connect Rpc.defaultDialing (Rpc.Unix socket) \connection ->
@@ -55,19 +57,35 @@ locks socket = admin socket \remote -> do
  where
   base64 = TE.decodeUtf8 . Base64.encode
 
-lockKeygen :: FilePath -> T.Text -> IO ()
-lockKeygen directory name = do
-  (public, private) <- lockKeyPair >>= maybe (throwIO (userError "the lock key could not be made")) pure
-  createDirectoryIfMissing True directory
+lockKeygen :: FilePath -> T.Text -> Bool -> IO ()
+lockKeygen directory name recovery = do
+  existing <- doesDirectoryExist directory
+  taken <- or <$> traverse (doesFileExist . (directory </>)) ["ed25519.pub", "phrase"]
+  when taken (throwIO (userError (directory <> " already holds a lock key")))
+  void (setFileCreationMask (groupModes `unionFileModes` otherModes))
+  unless existing do
+    createDirectoryIfMissing True directory
+    setFileMode directory ownerModes
   let write file bytes = do
         ByteString.writeFile (directory </> file) bytes
         setFileMode (directory </> file) (ownerReadMode `unionFileModes` ownerWriteMode)
+  public <-
+    if recovery
+      then do
+        entropy <- getEntropy 32
+        words' <- either (const (throwIO (userError "the recovery phrase could not be made"))) pure (phraseOf entropy)
+        (public, _) <- lockFromSeeds (recoverySeeds entropy) >>= maybe (throwIO (userError "the recovery phrase did not make a lock key")) pure
+        write "phrase" (TE.encodeUtf8 (T.unwords words' <> "\n"))
+        pure public
+      else do
+        (public, private) <- lockKeyPair >>= maybe (throwIO (userError "the lock key could not be made")) pure
+        write "ed25519.key" private.ed25519
+        write "ml-dsa.key" private.mlDsa
+        pure public
   write "ed25519.pub" public.ed25519
   write "ml-dsa.pub" public.mlDsa
-  write "ed25519.key" private.ed25519
-  write "ml-dsa.key" private.mlDsa
   TIO.writeFile (directory </> "name") name
-  TIO.putStrLn (hex (fingerprint LockKey{ed25519 = public.ed25519, mlDsa = public.mlDsa, name, recovery = False}))
+  TIO.putStrLn (hex (fingerprint LockKey{ed25519 = public.ed25519, mlDsa = public.mlDsa, name, recovery}))
 
 makeKem :: FilePath -> IO ()
 makeKem directory = do

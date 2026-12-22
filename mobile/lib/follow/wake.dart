@@ -9,20 +9,29 @@ import "package:island/island/edge.dart";
 import "package:island/island/model/held.dart";
 import "package:island/island/store/sampler.dart";
 import "package:island/logs/store/shipping.dart";
+import "package:island_tunnel/island_tunnel.dart";
 
 const chainAsked = Event<String>(debugLabel: "chainAsked");
 const rejoinAsked = Event<String>(debugLabel: "rejoinAsked");
 const edgeRejoined = Event<String>(debugLabel: "edgeRejoined");
 
 class Rejoiner {
-  const Rejoiner();
+  Rejoiner();
+
+  /// The second the last rejoin was issued at, taken before it is sent: the
+  /// edge may have taken it even when its answer was lost.
+  var _issued = 0;
 
   Future<bool> rejoin(StoreAcc<Object?> ctx) async {
     final at = ctx.read(deployment);
     final own = ctx.read(ownKey);
     if (ctx.read(held) case HeldMember(:final edgeBase)
         when at != null && own != null) {
-      await Edge.rejoin(at, own, edgeBase);
+      _issued = Edge.rejoinIssued(
+        DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        _issued,
+      );
+      await Edge.rejoin(at, own, edgeBase, _issued);
       edgeRekeyed(ctx, edgeBase);
       edgeRejoined(ctx, edgeBase);
       return true;
@@ -32,7 +41,7 @@ class Rejoiner {
 }
 
 final rejoiner = Store<Rejoiner>.accum(
-  (_) => const Rejoiner(),
+  (_) => Rejoiner(),
   debugLabel: "rejoiner",
 );
 
@@ -56,6 +65,7 @@ final wakeChain = Store<void>.accum((ctx) {
   }
 
   ISet<String> alive = const ISetConst({});
+  TunnelState? state;
   ctx
     ..on(ctx.dispose, (_) async* {
       await changes.cancel();
@@ -68,6 +78,18 @@ final wakeChain = Store<void>.accum((ctx) {
     })
     ..on(tunnelStarted, (_) async* {
       chainAsked(ctx, "the tunnel started");
+    })
+    ..on(systemRead, (read) async* {
+      final before = state;
+      state = read.state;
+      // A tunnel the system started, not the app: one already connected when
+      // the app starts, or one the system brought back after replacing the
+      // extension in an upgrade. It runs on the keys it was saved with, so the
+      // start chain runs for it as for any start.
+      if (read.state == TunnelState.connected &&
+          before != TunnelState.connected) {
+        chainAsked(ctx, "the tunnel is connected");
+      }
     })
     ..on(chainAsked, (why) async* {
       if (!ctx.read(active)) {

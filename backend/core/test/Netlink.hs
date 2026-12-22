@@ -2,7 +2,9 @@
 
 module Main (main) where
 
+import Data.Bits (shift)
 import Data.ByteString qualified as ByteString
+import Data.Word (Word16, Word32, Word8)
 import Hedgehog
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Main (defaultMain)
@@ -36,7 +38,9 @@ peerReport =
     <*> bytes 32
     <*> Gen.maybe destination
     <*> Gen.integral (Range.linear 0 4_000_000_000)
+    <*> Gen.integral (Range.linear 0 999_999_999)
     <*> Gen.list (Range.linear 0 4) allowed
+    <*> Gen.word16 Range.linearBounded
 
 deviceReport :: Gen DeviceReport
 deviceReport = DeviceReport <$> Gen.maybe (bytes 32) <*> Gen.maybe (bytes 32) <*> Gen.maybe (Gen.word16 Range.linearBounded) <*> Gen.list (Range.linear 0 5) peerReport
@@ -72,7 +76,7 @@ prop_split_dumps_merge = property do
   report <- forAll deviceReport
   peer <- forAll peerReport
   more <- forAll (Gen.list (Range.linear 1 4) allowed)
-  let withAllowed entries = PeerReport{publicKey = peer.publicKey, presharedKey = peer.presharedKey, endpoint = peer.endpoint, handshake = peer.handshake, allowed = entries}
+  let withAllowed entries = PeerReport{publicKey = peer.publicKey, presharedKey = peer.presharedKey, endpoint = peer.endpoint, handshake = peer.handshake, handshakeNanos = peer.handshakeNanos, allowed = entries, keepalive = peer.keepalive}
       withPeers peers = DeviceReport{publicKey = report.publicKey, privateKey = report.privateKey, listenPort = report.listenPort, peers = report.peers <> peers}
       whole = withPeers [withAllowed (peer.allowed <> more)]
       first = withPeers [peer]
@@ -120,3 +124,63 @@ prop_subnets_mask = withTests 1 $ property do
   (subnetOf Allowed{address = v4 [10, 20, 0, 3], prefix = 24}).address === v4 [10, 20, 0, 0]
   (subnetOf Allowed{address = v4 [10, 20, 31, 3], prefix = 20}).address === v4 [10, 20, 16, 0]
   (subnetOf Allowed{address = v4 [10, 20, 31, 3], prefix = 32}).address === v4 [10, 20, 31, 3]
+
+prop_a_restarted_peer_is_removed_and_added_again_as_it_was_with_the_new_key :: Property
+prop_a_restarted_peer_is_removed_and_added_again_as_it_was_with_the_new_key = property do
+  peer <- forAll peerReport
+  key <- forAll (bytes 32)
+  case restartedPeer peer key of
+    [gone, back] -> do
+      gone.remove === True
+      gone.publicKey === peer.publicKey
+      back.remove === False
+      back.publicKey === peer.publicKey
+      back.presharedKey === Just key
+      back.endpoint === peer.endpoint
+      back.allowed === Just peer.allowed
+      back.keepalive === (if peer.keepalive == 0 then Nothing else Just peer.keepalive)
+    other -> do
+      annotateShow other
+      failure
+
+word32 :: Word32 -> ByteString.ByteString
+word32 value = ByteString.pack [fromIntegral (shift value (negate (8 * byte))) | byte <- [0 .. 3]]
+
+linkMessage :: Word16 -> Word32 -> Word32 -> Message
+linkMessage kind index flags = Message{kind, flags = 0, sequence = 0, port = 0, payload = ByteString.pack [0, 0, 1, 0] <> word32 index <> word32 flags <> word32 0}
+
+addressMessage :: Word16 -> Word32 -> Word8 -> ByteString.ByteString -> ByteString.ByteString -> Message
+addressMessage kind index flags address lifetimes =
+  Message
+    { kind
+    , flags = 0
+    , sequence = 0
+    , port = 0
+    , payload = ByteString.pack [2, 24, flags, 0] <> word32 index <> encodeAttributes [Attribute{kind = 1, nested = False, payload = address}, Attribute{kind = 6, nested = False, payload = lifetimes}]
+    }
+
+-- | Each message learned in turn, with whether it changed a fact.
+changes :: [Message] -> [Bool]
+changes = snd . foldl' (\(facts, said) message -> let (after, changed) = learnFacts facts message in (after, said <> [changed])) (noFacts, [])
+
+prop_a_refreshed_address_is_no_change_but_a_new_or_removed_one_is :: Property
+prop_a_refreshed_address_is_no_change_but_a_new_or_removed_one_is = property do
+  index <- forAll (Gen.word32 (Range.linear 1 64))
+  address <- forAll (bytes 4)
+  refreshes <- forAll (Gen.list (Range.linear 1 5) (bytes 16))
+  other <- forAll (Gen.filter (/= address) (bytes 4))
+  let added = addressMessage 20 index 0 address
+  changes (fmap added (mempty : refreshes)) === True : fmap (const False) refreshes
+  changes [added mempty, addressMessage 20 index 0 other mempty] === [True, True]
+  changes [added mempty, addressMessage 21 index 0 address mempty, addressMessage 21 index 0 address mempty] === [True, True, False]
+  -- Duplicate address detection finishing makes the address usable: a change.
+  changes [addressMessage 20 index 0x40 address mempty, added mempty] === [True, True]
+
+prop_a_link_changes_only_when_it_comes_goes_or_goes_up_or_down :: Property
+prop_a_link_changes_only_when_it_comes_goes_or_goes_up_or_down = property do
+  index <- forAll (Gen.word32 (Range.linear 1 64))
+  let up = 0x1 + 0x40 + 0x10000
+  changes [linkMessage 16 index up, linkMessage 16 index up, linkMessage 16 index (up + 0x100)] === [True, False, False]
+  changes [linkMessage 16 index up, linkMessage 16 index 0x1, linkMessage 16 index up] === [True, True, True]
+  changes [linkMessage 16 index up, linkMessage 17 index up, linkMessage 17 index up] === [True, True, False]
+  changes [linkMessage 16 index up, addressMessage 20 index 0 (ByteString.pack [10, 0, 0, 1]) mempty, linkMessage 17 index 0] === [True, True, True]

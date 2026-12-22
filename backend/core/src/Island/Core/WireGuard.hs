@@ -8,6 +8,7 @@ module Island.Core.WireGuard
   , DeviceReport (..)
   , familyName
   , peerUpdate
+  , restartedPeer
   , deviceUpdate
   , setDevice
   , getDevice
@@ -75,7 +76,12 @@ data PeerReport = PeerReport
   , presharedKey :: ByteString.ByteString
   , endpoint :: Maybe Destination
   , handshake :: Integer
+  , handshakeNanos :: Integer
+  {- ^ The nanoseconds within the handshake's second: a handshake after a given moment is told apart from one earlier in the
+  same second.
+  -}
   , allowed :: [Allowed]
+  , keepalive :: Word16
   }
   deriving stock (Eq, Show)
 
@@ -92,6 +98,22 @@ familyName = "wireguard"
 
 peerUpdate :: ByteString.ByteString -> PeerUpdate
 peerUpdate publicKey = PeerUpdate{publicKey, remove = False, presharedKey = Nothing, endpoint = Nothing, keepalive = Nothing, allowed = Nothing}
+
+{- | The peer removed and added again as it was, with a new pre-shared key. A key changed in place leaves a handshake
+already sent on the old key to WireGuard's five-second retry; a peer added afresh handshakes on its next packet.
+-}
+restartedPeer :: PeerReport -> ByteString.ByteString -> [PeerUpdate]
+restartedPeer peer presharedKey =
+  [ (peerUpdate peer.publicKey){remove = True}
+  , PeerUpdate
+      { publicKey = peer.publicKey
+      , remove = False
+      , presharedKey = Just presharedKey
+      , endpoint = peer.endpoint
+      , keepalive = if peer.keepalive == 0 then Nothing else Just peer.keepalive
+      , allowed = Just peer.allowed
+      }
+  ]
 
 deviceUpdate :: T.Text -> [PeerUpdate] -> DeviceUpdate
 deviceUpdate interface peers = DeviceUpdate{interface, privateKey = Nothing, listenPort = Nothing, peers}
@@ -171,15 +193,19 @@ decodeDevice message = do
   peer attribute = do
     fields <- decodeAttributes attribute.payload
     publicKey <- (.payload) <$> requiredAttribute 1 fields
-    handshake <- maybe (Right 0) (fmap fromIntegral . asInt64 . (.payload)) (lookupAttribute 6 fields)
+    handshake <- maybe (Right 0) (fmap fromIntegral . asInt64 . ByteString.take 8 . (.payload)) (lookupAttribute 6 fields)
+    handshakeNanos <- maybe (Right 0) (fmap fromIntegral . asInt64 . ByteString.drop 8 . (.payload)) (lookupAttribute 6 fields)
     allowed <- maybe (Right []) (\entries -> decodeAttributes entries.payload >>= traverse entry) (lookupAttribute 9 fields)
+    keepalive <- maybe (Right 0) asWord16 (lookupAttribute 5 fields)
     pure
       PeerReport
         { publicKey
         , presharedKey = maybe (ByteString.replicate 32 0) (.payload) (lookupAttribute 2 fields)
         , endpoint = lookupAttribute 4 fields >>= decodeDestination . (.payload)
         , handshake
+        , handshakeNanos
         , allowed = catMaybes allowed
+        , keepalive
         }
   entry attribute = do
     fields <- decodeAttributes attribute.payload
@@ -198,7 +224,8 @@ reportAttributes report =
       0
       ( [bytesAttribute 1 reported.publicKey, bytesAttribute 2 reported.presharedKey]
           <> foldMap (pure . bytesAttribute 4 . encodeDestination) reported.endpoint
-          <> [bytesAttribute 6 (build (Builder.int64LE (fromIntegral reported.handshake) <> Builder.int64LE 0))]
+          <> [bytesAttribute 6 (build (Builder.int64LE (fromIntegral reported.handshake) <> Builder.int64LE (fromIntegral reported.handshakeNanos)))]
+          <> [word16Attribute 5 reported.keepalive]
           <> [nestedAttribute 9 (fmap allowedAttribute reported.allowed)]
       )
 
@@ -212,7 +239,7 @@ mergeReports reports =
     }
  where
   joined peer = \case
-    next : rest | next.publicKey == peer.publicKey -> PeerReport{publicKey = peer.publicKey, presharedKey = peer.presharedKey, endpoint = peer.endpoint, handshake = peer.handshake, allowed = peer.allowed <> next.allowed} : rest
+    next : rest | next.publicKey == peer.publicKey -> PeerReport{publicKey = peer.publicKey, presharedKey = peer.presharedKey, endpoint = peer.endpoint, handshake = peer.handshake, handshakeNanos = peer.handshakeNanos, allowed = peer.allowed <> next.allowed, keepalive = peer.keepalive} : rest
     rest -> peer : rest
 
 renderIp :: IpAddress -> T.Text

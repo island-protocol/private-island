@@ -173,7 +173,9 @@ reportedBy hub context offers start = do
   reporter <- maybe (Rpc.throwRpc Rpc.PermissionDenied "this call is for island members") pure key
   now <- systemClock.now
   let offered = accepted (islandOf hub.config) [Endpoint{host = candidate ^. #host, port = fromIntegral (candidate ^. #port)} | candidate <- offers, candidate ^. #port <= 65535]
-  atomically (modifyTVar' hub.candidates (Map.insert reporter (offered, start, now) . live now))
+  atomically do
+    modifyTVar' hub.candidates (Map.insert reporter (offered, start, now) . live now)
+    modifyTVar' hub.reports (Map.insert reporter (offered, now))
   pure reporter
 
 shownView :: Hub -> TVar (Maybe Verified) -> Rpc.Context -> T.Text -> IO View

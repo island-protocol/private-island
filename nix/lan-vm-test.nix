@@ -122,9 +122,21 @@ let
     hub = {
       imports = [
         common
-        (wan [ 1 ])
+        (wan [
+          1
+          2
+        ])
         (placed "eth1" "203.0.113.1" null)
       ];
+      networking.interfaces.eth2 = {
+        ipv4.addresses = lib.mkForce [
+          {
+            address = "192.168.7.5";
+            prefixLength = 24;
+          }
+        ];
+        ipv6.addresses = lib.mkForce [ ];
+      };
       networking.wireguard.interfaces.island = {
         ips = [ "10.20.0.1/24" ];
         listenPort = 51820;
@@ -381,8 +393,9 @@ let
   startedAgain = ''
     with subtest("a member that starts again without its pairs makes its neighbour drop the direct link at once"):
         since = start_again(alpha, beta, beta_key)
-        beta.wait_until_succeeds(f"journalctl -u island-follow --since @{since} | grep -qF 'the hub lists {alpha_key} as started again'", timeout=30)
-        beta.succeed(f"! wg show island allowed-ips | grep -F '{alpha_key}' | grep -q '{alpha_address}/32'")
+        # The member logs this only after it cleared alpha's direct route. Sampling allowed-ips afterwards would race the
+        # pairing that follows, which can take alpha direct again within half a second.
+        beta.wait_until_succeeds(f"journalctl -u island-follow --since @{since} | grep -qF 'the hub lists {alpha_key} as started again: through the hub until it answers'", timeout=30)
         alpha.wait_until_succeeds(f"ping -c1 -W1 {beta_address}", timeout=20)
         beta.succeed(f"ping -c1 -W2 {alpha_address}")
         direct(alpha, beta_key, beta_address, "192.168.7.22", within=120)
@@ -455,7 +468,9 @@ let
         for machine in [alpha, beta]:
             machine.wait_until_succeeds("journalctl -u island-follow | grep -q 'the roster names another network descriptor: following it'", timeout=120)
             machine.fail(f"[ \"$(sha256sum /root/network | cut -d' ' -f1)\" = '{held}' ]")
-        edge.wait_until_succeeds("journalctl -u island-coordinator | grep -q 'roster version'", timeout=60)
+        # The edge restarted, so the hub reopens its stream to it at its one backstop; the edge takes the roster then.
+        taken = hub.succeed("journalctl -u island-agent | grep -o 'roster version [0-9]* accepted' | tail -1 | grep -o '[0-9][0-9]*'").strip()
+        edge.wait_until_succeeds(f"journalctl -u island-coordinator | grep -q 'roster version {taken} admits'", timeout=60)
         edge.wait_until_succeeds(f"island-coordinator invite | awk '/^invite/ {{print $2}}' | grep -qv 'network={approved}'", timeout=60)
   '';
 
@@ -483,7 +498,8 @@ let
 
   chain = ''
     with subtest("a device whose pins predate a change to the lock keys is approved through the edge alone"):
-        hub.succeed("island lock-keygen --out /root/recovery --name recovery")
+        hub.succeed("island lock-keygen --recovery --out /root/recovery --name recovery")
+        hub.succeed("[ \"$(stat -c %a /root/recovery/phrase)\" = 600 ] && [ ! -e /root/recovery/ed25519.key ] && [ ! -e /root/recovery/ml-dsa.key ]")
         hub.succeed("echo yes | island roster --trust ${trustFile} --lock /root/lock --lock /root/second trust-lock --key /root/recovery --recovery")
         latest = int(hub.succeed("journalctl -u island-agent | grep -o 'roster version [0-9]* accepted' | tail -1 | grep -o '[0-9][0-9]*'").strip())
         edge.wait_until_succeeds(f"journalctl -u island-coordinator | grep -q 'roster version {latest} admits'", timeout=60)
@@ -499,6 +515,30 @@ let
         edge.succeed(f"journalctl -u island-coordinator | grep -q 'History from {gamma_address}$'")
         gamma.succeed("iptables -D OUTPUT -d 10.20.0.1 -p tcp --dport 740 -j REJECT --reject-with tcp-reset")
         gamma.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
+        hub.succeed(f"(echo yes; cat /root/recovery/phrase) | island roster --trust ${trustFile} --phrase rename --public-key '{gamma_key}' --name delta")
+        hub.wait_until_succeeds(f"journalctl -u island-agent | grep -q 'roster version {latest + 2} accepted'", timeout=60)
+  '';
+
+  dialled = ''
+    import time
+
+    with subtest("a member that cannot reach home's public endpoint is dialled by home on the LAN"):
+        hub.succeed("ip route replace 192.168.7.0/24 dev eth2 src 192.168.7.5")
+        blocks = ["OUTPUT -d 203.0.113.1 -p udp", "INPUT -s 203.0.113.1 -p udp"]
+        since = hub.succeed("date +%s").strip()
+        for rule in blocks:
+            alpha.succeed(f"iptables -I {rule} -j DROP")
+        blocked = time.monotonic()
+        hub.wait_until_succeeds(f"journalctl -u island-agent --since @{since} | grep -q 'dialling alpha on 192.168.7.21:'", timeout=240)
+        hub.wait_until_succeeds(f"journalctl -u island-agent --since @{since} | grep -q 'alpha answered on 192.168.7.21:'", timeout=max(1, int(240 - (time.monotonic() - blocked))))
+        alpha.wait_until_succeeds("wg show island endpoints | grep -F '${hubKey}' | grep -q '192.168.7.5:51820'", timeout=max(1, int(240 - (time.monotonic() - blocked))))
+        alpha.wait_until_succeeds("ping -c1 -W2 10.20.0.1", timeout=max(1, int(240 - (time.monotonic() - blocked))))
+        assert time.monotonic() - blocked < 240, time.monotonic() - blocked
+        for rule in blocks:
+            alpha.succeed(f"iptables -D {rule} -j DROP")
+        alpha.succeed("ping -c3 -W2 10.20.0.1")
+        alpha.sleep(30)
+        alpha.succeed("ping -c3 -W2 10.20.0.1")
   '';
 
   natLinked = ''
@@ -549,6 +589,7 @@ in
         fallback
         startedAgain
         chain
+        dialled
       ];
     };
 

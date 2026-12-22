@@ -480,6 +480,116 @@ void main() {
         isNotNull,
       );
     });
+
+    Future<Proposed?> checked(SignedRoster signed) =>
+        signed.proposed(current: held, deployment: start, tunnel: tunnel);
+
+    test("a waiting proposal hides the offer that names its version", () async {
+      final waiting = await checked(
+        _signed(changed(next), [phone], next.encoded),
+      );
+      final other = start.copyWith(edgeName: "relay").following(start);
+      expect(waiting.hides(next.content, first), isTrue);
+      expect(waiting.hides(next, null), isTrue);
+      expect(waiting.hides(other, first), isFalse);
+      expect(
+        (await checked(
+          _signed(changed(next)..version = Int64(3), [phone], next.encoded),
+        )).hides(next, first),
+        isFalse,
+      );
+      expect(waiting.hides(next, changed(next)), isFalse);
+      expect(
+        (await checked(_signed(changed(next), [phone]))).hides(next, first),
+        isFalse,
+      );
+      expect(
+        (await checked(_signed(changed(next), [phone], other.encoded)))
+            .hides(next, first),
+        isFalse,
+      );
+    });
+
+    test(
+      "Trust on an offer a proposal already names confirms that proposal",
+      () async {
+        final waiting = await checked(
+          _signed(changed(next), [phone], next.encoded),
+        );
+        expect(
+          waiting.trusting(next, held: first, mine: laptop),
+          NetworkTrust.countersign,
+        );
+        final other = start.copyWith(edgeName: "relay").following(start);
+        expect(
+          waiting.trusting(other, held: first, mine: laptop),
+          NetworkTrust.signNew,
+        );
+      },
+    );
+
+    test(
+      "Trust on an offer this device already proposed signs nothing",
+      () async {
+        expect(
+          (await checked(_signed(changed(next), [phone], next.encoded)))
+              .trusting(next, held: first, mine: phone),
+          NetworkTrust.alreadySigned,
+        );
+      },
+    );
+
+    test(
+      "Trust on an offer whose proposal changes more confirms nothing",
+      () async {
+        final waiting = await checked(
+          _signed(changed(next)..lockKeys.removeLast(), [phone], next.encoded),
+        );
+        expect(waiting, isNotNull);
+        expect(waiting.hides(next, first), isTrue);
+        expect(
+          waiting.trusting(next, held: first, mine: laptop),
+          NetworkTrust.review,
+        );
+        expect(
+          waiting.trusting(next, held: null, mine: laptop),
+          NetworkTrust.review,
+        );
+      },
+    );
+
+    test(
+      "a proposal that cannot be checked hides nothing and Trust signs anew",
+      () async {
+        final stranger = LockKey(
+          ed25519: _sequence(32, (at) => at * 23),
+          mlDsa: _sequence(1952, (at) => at * 29),
+        );
+        final forged = _signed(changed(next), [phone], next.encoded)
+          ..ed25519Signature = laptop.ed25519;
+        for (final signed in [
+          _signed(changed(next), [stranger], next.encoded),
+          forged,
+          _signed(
+            Roster(
+              version: Int64(2),
+              lockKeys: start.genesis,
+              network: next.encoded.networkDigest,
+            ),
+            [phone],
+            next.encoded,
+          ),
+        ]) {
+          final waiting = await checked(signed);
+          expect(waiting, isNull);
+          expect(waiting.hides(next, first), isFalse);
+          expect(
+            waiting.trusting(next, held: first, mine: phone),
+            NetworkTrust.signNew,
+          );
+        }
+      },
+    );
   });
 
   group("a fresh device whose pins predate a change to the lock keys", () {

@@ -15,6 +15,9 @@ import "package:island/members/store/lock.dart";
 
 const listingUnsigned = "This device can't approve yet.";
 const listingWaiting = "Waiting for your fingerprint or Touch ID…";
+const listingSaved =
+    "Saved. It takes effect once a second device that can approve "
+    "confirms it.";
 
 extension ListingSteps on StoreAcc<Listing> {
   Stream<Listing> listed([String? problem, String? detail]) async* {
@@ -40,6 +43,9 @@ extension ListingSteps on StoreAcc<Listing> {
           );
         } on Object catch (_) {}
       }
+      final proposal = response.hasProposal() ? response.proposal : null;
+      final roster = read(trusted)?.roster;
+      final checked = await checking(proposal);
       yield Listing.listed(
         members: response.members.toIList(),
         offered: response.offeredLockKeys.toIList(),
@@ -48,9 +54,9 @@ extension ListingSteps on StoreAcc<Listing> {
           for (final each in offered)
             if (built == null || !each.sameContent(built))
               NetworkOffer(network: each, fromBuild: false),
-        ].toIList(),
+        ].where((offer) => !checked.hides(offer.network, roster)).toIList(),
         slots: response.limitedSlots.toIList(),
-        proposal: response.hasProposal() ? response.proposal : null,
+        proposal: proposal,
         problem: problem,
         detail: detail,
       );
@@ -58,6 +64,22 @@ extension ListingSteps on StoreAcc<Listing> {
       yield Listing.failed(error.message ?? error.codeName);
     } on Object catch (error) {
       yield Listing.failed("$error");
+    }
+  }
+
+  Future<Proposed?> checking(SignedRoster? proposal) async {
+    final at = read(deployment);
+    if (proposal == null || at == null) {
+      return null;
+    }
+    try {
+      return await proposal.proposed(
+        current: read(trusted)?.signed,
+        deployment: at,
+        tunnel: tunnel(this),
+      );
+    } on Object {
+      return null;
     }
   }
 
@@ -90,10 +112,7 @@ extension ListingSteps on StoreAcc<Listing> {
     } on GrpcError catch (error) {
       if (error.code == StatusCode.failedPrecondition &&
           (error.message ?? "").contains("second trusted device")) {
-        yield* listed(
-          "Saved. It takes effect once a second device that can approve "
-          "confirms it.",
-        );
+        yield* listed(listingSaved);
         return;
       }
       if (home != null) {
