@@ -1,0 +1,101 @@
+/// Makes the interface that `Island.OwnTunnel` describes, and the way to the island through it. Only
+/// Linux has what this needs.
+
+import Island.Destination (Destination)
+import Island.OwnTunnel (OwnPeer, OwnTunnel)
+import Lib.Ip (Endpoint, Ip)
+import Lib.Key
+import Lib.Network (Network, NetworkError)
+import Lib.WireGuard (DeviceChange, PeerChange, WireGuard, WireGuardError)
+import Lib.X25519
+import Std.Array
+import Std.File (FileError)
+import Std.String
+
+type InterfaceError =
+  | NotReadable(FileError)
+  /// The file does not hold a key.
+  | NoKey(String path)
+  | NoPrefix(Ip address, Int bits)
+  | NoAddress(Destination endpoint)
+  | NetworkRefused(NetworkError)
+  | WireGuardRefused(WireGuardError)
+
+/// Makes the interface when it is missing, and gives it the tunnel's key, port and address. Peers
+/// that it has already stay as they are, with the keys they came to.
+bringUp[Go, Network, WireGuard, Fail<InterfaceError>](String interface, OwnTunnel tunnel) {
+  address = orFail(
+    Ip.prefix(tunnel.address, tunnel.prefix),
+    NoPrefix(address = tunnel.address, bits = tunnel.prefix)
+  )
+  privateKey = _key(tunnel.privateKeyFile, X25519.parsePrivate)
+  interfaces = _network(Network.interfaces())
+  if !Foldable.any(interfaces, (one) -> one.name == interface) {
+    _network(Network.addWireGuard(interface))
+  }
+  _wireGuard(WireGuard.change(
+    interface,
+    DeviceChange(privateKey = Some(privateKey), listenPort = Some(tunnel.listenPort), peers = [])
+  ))
+  _network(Network.setAddresses(interface, [address]))
+  _network(Network.bringUp(interface))
+  present = _wireGuard(WireGuard.read(interface)).peers
+  missing = Array.filter(tunnel.peers, (peer) ->
+    !Foldable.any(present, (one) -> one.publicKey == peer.publicKey)
+  )
+  _wireGuard(WireGuard.change(
+    interface,
+    DeviceChange(privateKey = None, listenPort = None, peers = Functor.map(missing, _added))
+  ))
+}
+
+/// Sends what is for the island through the interface: the network that the address is in.
+routeIsland[Network, Fail<InterfaceError>](String interface, Ip address, Int bits) {
+  subnet = orFail(Ip.prefix(address, bits), NoPrefix(address, bits))
+  _network(Network.addRoute(interface, Ip.network(subnet)))
+}
+
+String errorMessage(InterfaceError error) {
+  match error {
+    NotReadable(reason) -> File.errorMessage(reason),
+    NoKey(path) -> "${path} does not hold a key",
+    NoPrefix(address, bits) -> "${bits} is no prefix of ${address}",
+    NoAddress(endpoint) -> "${endpoint} has no address",
+    NetworkRefused(reason) -> Network.errorMessage(reason),
+    WireGuardRefused(reason) -> WireGuard.errorMessage(reason)
+  }
+}
+
+PeerChange _added[Go, Network, Fail<InterfaceError>](OwnPeer peer) {
+  OwnTunnel.added(
+    peer,
+    Functor.map(peer.presharedKeyFile, (path) -> _key(path, Key.parse)),
+    Functor.map(peer.endpoint, _resolved)
+  )
+}
+
+Endpoint _resolved[Network, Fail<InterfaceError>](Destination destination) {
+  match _network(Network.resolve(destination.host)) {
+    [ip, ...] -> Endpoint(ip, port = destination.port),
+    [] -> fail(NoAddress(endpoint = destination))
+  }
+}
+
+a _key[Go, Fail<InterfaceError>](String path, Option<a> fn(Secret<String>) parse) {
+  text = mapError(() -> File.read(path), NotReadable)
+  orFail(parse(secret(String.trim(text))), NoKey(path))
+}
+
+a _network[Fail<InterfaceError>](Result<NetworkError, a> result) {
+  match result {
+    Ok(value) -> value,
+    Err(error) -> fail(NetworkRefused(error))
+  }
+}
+
+a _wireGuard[Fail<InterfaceError>](Result<WireGuardError, a> result) {
+  match result {
+    Ok(value) -> value,
+    Err(error) -> fail(WireGuardRefused(error))
+  }
+}

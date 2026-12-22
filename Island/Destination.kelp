@@ -2,6 +2,7 @@
 
 import Lib.Ip
 import Std.Int
+import Std.Json (FromJson, Json, JsonError, ToJson)
 import Std.String
 import Std.UInt16
 
@@ -37,4 +38,19 @@ Option<(String, String)> _split(String text) {
 
 instance Show<Destination> {
   show(destination) { format(destination) }
+}
+
+/// In JSON a destination is its text.
+instance ToJson<Destination> {
+  toJson(destination, options) { JsonString(format(destination)) }
+}
+
+instance FromJson<Destination> {
+  fromJson(value, options) {
+    read = match value {
+      JsonString(text) -> parse(text),
+      else -> None
+    }
+    orFail(read, JsonMismatch(path = "", message = "expected a host with a port"))
+  }
 }

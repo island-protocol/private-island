@@ -4,6 +4,7 @@
 import Island.Approval (Trust)
 import Island.Coordinator.Edge (Settings)
 import Island.LockKey (LockKey)
+import Island.OwnTunnel (OwnTunnel)
 import Island.Pool (Pool)
 import Island.Roster (Policy, RosterDigest)
 import Lib.Certificate (Identity)
@@ -17,7 +18,7 @@ import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes
 import Std.File (FileError)
-import Std.Json (Json, JsonError)
+import Std.Json (JsonError)
 import Std.Map (Map)
 import Std.Set
 import Std.String
@@ -27,6 +28,8 @@ type Config(
   Settings settings,
   /// The edge's WireGuard interface.
   String interface,
+  /// What to make it from, when the host does not.
+  Option<OwnTunnel> tunnel,
   /// Where the coordinator serves devices, home's agent, its own command line, and joining devices.
   Listen devices,
   Listen home,
@@ -43,8 +46,6 @@ type ConfigError =
   /// The file does not hold the key that it should.
   | NoKey(String path)
   | MalformedDigest
-  /// The interface is to be made by the coordinator itself.
-  | TunnelUnsupported
 
 type _Written(
   String interface,
@@ -66,7 +67,7 @@ type _Written(
   String enrolmentKem,
   Option<UInt64> minRosterVersion,
   Option<String> rosterDigest,
-  Option<Json> tunnel,
+  Option<OwnTunnel> tunnel,
   Option<String> network,
   Option<Map<String, Ip>> limited
 )
@@ -80,7 +81,6 @@ type _Enrolment(Ip host, UInt16 port, Option<String> certificate, Option<String>
 Config load[Go, Fail<ConfigError>](String path) {
   text = mapError(() -> File.read(path), Unreadable)
   _Written written = mapError(() -> Json.decode(text), NotJson)
-  if written.tunnel != None { fail(TunnelUnsupported) }
   tls = match (written.enrolment.certificate, written.enrolment.key) {
     (Some(certificate), Some(key)) -> Some((certificate, key)),
     else -> None
@@ -92,6 +92,7 @@ Config load[Go, Fail<ConfigError>](String path) {
   Config(
     settings = _settings(written),
     interface = written.interface,
+    tunnel = written.tunnel,
     devices = _listen(tls, written.edge.address, written.listen),
     home = _listen(None, written.edge.address, written.agentListen),
     ownSocket = UnixSocket(path = written.adminSocket, mode = 0o600),
@@ -106,8 +107,7 @@ String errorMessage(ConfigError error) {
     Unreadable(reason) -> File.errorMessage(reason),
     NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
     NoKey(path) -> "${path} does not hold the key it should",
-    MalformedDigest -> "the configuration's rosterDigest is not 64 hexadecimal digits",
-    TunnelUnsupported -> "the coordinator cannot make its own tunnel yet; leave out tunnel"
+    MalformedDigest -> "the configuration's rosterDigest is not 64 hexadecimal digits"
   }
 }
 

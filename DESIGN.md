@@ -240,8 +240,12 @@ effect with the resolver.
   (`Differential/`): labels, addresses, candidates, ladders, links, access lines.
 - **Keys:** files written by OpenSSL are read here, and the reverse.
 - **In place:** a server's state directory goes from Haskell to Kelp and back.
-- **Machines:** private island's NixOS tests, unchanged, with either server on either
-  side, the hostile-edge test among them.
+- **Machines:** private island's NixOS tests, unchanged, with each program from here in
+  the place of the Haskell one, by itself and together (`nix/machine-tests.nix`). They
+  measure times. In its first run with the coordinator a woken laptop did not reach
+  home within the 5 s promised; it has in every run since, and no cause is known.
+  WireGuard sends a lost first packet again only after 5 s, so one lost packet is
+  enough. The workflow `compare` runs the test six times with a program and without.
 - **Security:** constant-time comparison in one function; file modes asserted;
   limits on every input (a message 256 KiB, headers 16 KiB, 256 connections, 16
   offers, 8 candidates); replay rules as properties.
@@ -275,10 +279,8 @@ Each is a recommendation, open to a ruling.
 
 ## Missing in the coordinator
 
-- Making its own tunnel, as `install` configures it. It refuses to start with one.
 - The commands `install`, `locks`, `network`, `kem-keygen` and `offer-recovery`, the
   QR code of an invitation, and options in any order.
-- Private island's machine tests.
 
 ## Questions about the protocol
 

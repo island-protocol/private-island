@@ -10,10 +10,10 @@ import Island.Code
 import Island.Coordinator.Edge (Deployment, Secrets, Settings)
 import Island.Coordinator.Server
 import Island.Coordinator.Store (StoreError)
+import Island.OwnInterface
 import Island.Wire
-import Lib.Ip
 import Lib.MlKem
-import Lib.Network (Network, NetworkError)
+import Lib.Network
 import Lib.Rpc (Address, Connection, Options, RpcError, Security, SourcePort, Target)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
@@ -49,6 +49,16 @@ main[Go, Async]() {
 _run[Go, Async, Fail<Trouble>](String path) {
   config = _or(try(() -> Config.load(path)), Config.errorMessage)
   _checkDescriptor(config)
+  // The devices are all behind home, so home's peer carries the whole subnet.
+  made = try(() -> Network.run(() -> WireGuard.run(() -> {
+    match config.tunnel {
+      Some(tunnel) -> OwnInterface.bringUp(config.interface, tunnel),
+      None -> ()
+    }
+    Settings(hubAddress, prefix, ...) = config.settings
+    OwnInterface.routeIsland(config.interface, hubAddress, prefix)
+  })))
+  _or(made, OwnInterface.errorMessage)
   opened = try(() -> Sqlite.open(config.database, () -> {
     edge = _or(
       try(() -> {
@@ -57,7 +67,6 @@ _run[Go, Async, Fail<Trouble>](String path) {
       }),
       Store.errorMessage
     )
-    _routeThroughHome(config.interface, config.settings)
     _or(try(() -> _handled(config.network, () -> Server.run(config, edge))), Server.errorMessage)
   }))
   _or(opened, Sqlite.errorMessage)
@@ -90,20 +99,6 @@ a _handled[Go, r](
     Secrets.nonce() -> Sealing.random(),
     Secrets.secretFor(key) -> MlKem.encapsulate(key)
   }))))
-}
-
-// The devices are all behind home, so home's peer carries the whole subnet.
-_routeThroughHome[Go, Async, Fail<Trouble>](String interface, Settings settings) {
-  subnet = orFail(
-    Functor.map(Ip.prefix(settings.hubAddress, settings.prefix), Ip.network),
-    Trouble(words = "${settings.prefix} is no prefix of ${settings.hubAddress}")
-  )
-  match Network.run(() -> Network.addRoute(interface, subnet)) {
-    Ok(()) -> (),
-    Err(error) -> fail(Trouble(
-      words = "no route to the island through ${interface}: ${Network.errorMessage(error)}"
-    ))
-  }
 }
 
 a _or[Fail<Trouble>](Result<e, a> result, String fn(e) wordsFor) {

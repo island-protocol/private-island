@@ -1,0 +1,40 @@
+/// The WireGuard interface of a machine whose host has none for the island: a server makes it when it
+/// starts, as `install` writes it into the server's configuration.
+
+import Island.Destination (Destination)
+import Lib.Ip (Endpoint, Ip, Prefix)
+import Lib.Key (Key)
+import Lib.WireGuard (PeerChange, PeerSettings)
+import Lib.X25519 (PublicKey)
+import Std.Time
+
+type OwnTunnel(
+  String privateKeyFile,
+  UInt16 listenPort,
+  /// The machine's island address, and the bits it shares with the others.
+  Ip address,
+  Int prefix,
+  Array<OwnPeer> peers
+)
+
+type OwnPeer(
+  PublicKey publicKey,
+  Array<Prefix> allowedIps,
+  Option<Destination> endpoint,
+  Option<String> presharedKeyFile,
+  /// In seconds.
+  Option<Int> persistentKeepalive
+)
+
+/// What adds the peer, once its key is read and its endpoint has an address.
+PeerChange added(OwnPeer peer, Option<Key> presharedKey, Option<Endpoint> endpoint) {
+  SetPeer(
+    publicKey = peer.publicKey,
+    settings = PeerSettings(
+      presharedKey,
+      endpoint,
+      allowed = Some(peer.allowedIps),
+      keepalive = Functor.map(peer.persistentKeepalive, Time.seconds)
+    )
+  )
+}

@@ -79,6 +79,7 @@ serve[Go, Async](String folder, String socket) {
   config = Config(
     settings = TestEdge.settings(),
     interface = "island",
+    tunnel = None,
     devices = local,
     home = local,
     ownSocket = UnixSocket(path = socket, mode = 0o600),
