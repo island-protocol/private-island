@@ -9,10 +9,17 @@
       inputs.nixpkgs.follows = "kelp/nixpkgs";
       inputs.core-flake.follows = "kelp/core-flake";
     };
+    # For its machine tests, which run with the programs of this repository.
+    private-island.url = "github:island-protocol/private-island";
   };
 
   outputs =
-    { kelp, protocol, ... }:
+    {
+      kelp,
+      protocol,
+      private-island,
+      ...
+    }:
     let
       inherit (kelp.inputs) nixpkgs;
       project = kelp.lib.project {
@@ -29,6 +36,15 @@
     in
     project
     // {
+      # Not among the checks: they take a virtual machine and private island's
+      # Haskell, and CI runs them beside those.
+      packages = nixpkgs.lib.recursiveUpdate project.packages {
+        x86_64-linux = import ./nix/machine-tests.nix {
+          inherit private-island;
+          system = "x86_64-linux";
+          programs = [ project.packages.x86_64-linux.island-coordinator ];
+        };
+      };
       checks = builtins.mapAttrs (
         system: checks: checks // { messages = (messages system).check; }
       ) project.checks;
