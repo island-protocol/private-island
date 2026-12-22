@@ -87,7 +87,7 @@ flags. Tests send events and compare states; time is an argument.
 | `island` commands | none | none | read, sign, deliver, print |
 
 `follow` and `machine` are one core with two configurations: a machine has no
-link to the edge.
+link to the edge, and its link to home is its operator's.
 
 **Effects:** `Kernel` (WireGuard, addresses, routes, filter), `Store` (the
 coordinator's database), `Files` (state on disk, with modes), `Peers` (calls to
@@ -100,7 +100,7 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 
 | Chain | Here |
 |---|---|
-| A device wakes or changes network | one event; `step` gives rejoin, pair, reopen and ship as actions, each result an event |
+| A device wakes or changes network | one event; `step` gives rejoin, pair and reopen as errands, each result an event ("Waking", below) |
 | `Enrolment.Rejoin` | a call; the proof and the replay rule are pure |
 | `WatchDirectory` | the state keeps what each stream was last shown; `step` sends where that differs, or where 20 s have passed |
 | The roster changes | the directory names a newer version: one action reads the history |
@@ -108,6 +108,28 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 | Home's public address | news from the edge or netlink: ask both services, sign when they agree |
 | A machine's routes | worked out in `step`, changed only where they differ |
 | Backstops, the pairing ladder, key freshness | moments in the state, looked at once a second, each backstop logged when it fires |
+
+### Waking
+
+A member that slept is whole again within five seconds: its links to the edge and to
+home have a handshake, and home answers.
+
+- **What a wake is.** The device looks at its WireGuard once a second. A look that
+  comes more than ten seconds after the one before, or before it, says that the
+  device slept or that its clock was set. Nothing asks logind, so it works the same in
+  a container, in a machine that was paused, and without the system bus. It costs up
+  to a second. A clock that is set by more than ten seconds starts the chain too,
+  which does no harm.
+- **The chain.** At once: the link to home starts afresh on its key, or on the one
+  before when no handshake ever followed that key; the edge is asked to rejoin; home
+  is asked for a new key; home's directory is opened. The edge's stream waits for the
+  rejoin, since it comes over that link.
+- **A lost packet.** WireGuard repeats a handshake that got lost after five seconds,
+  which alone breaks the promise. So a link that was started afresh and has no
+  handshake a second later is started again, three times at the most, and is
+  WireGuard's own affair after that. Two lost packets on each link still leave the
+  device whole in time (`aMemberThatSleptIsWholeWithinFiveSeconds`). The price: on a
+  network where a handshake takes longer than a second, the first three are wasted.
 
 ## Modules and size
 
@@ -125,17 +147,20 @@ of the coordinator, without what a library takes over.
 | Kernel: netlink, WireGuard, filter | 1,020 | 51 | 120 | the wire encoding of netlink and nftables |
 | Coordinator | 1,335 | 1,478 | 1,480 | shared variables, generation counters |
 | Agent and log drain | 1,039 | 37 | 1,150 | the same, and the lock around WireGuard |
-| Member and machine | 994 | 0 | 1,100 | |
+| Member and machine | 994 | 1,692 | 1,690 | |
+| What home and a member share | in the two above | 408 | 410 | |
 | SSH | 439 | 92 | 420 | the certificate parser |
 | Desktop helper | 1,090 | 163 | 1,210 | JSON written by hand, for as many lines elsewhere |
 | Configuration, commands, install | 1,027 | 263 | 1,140 | |
-| **Backend** | **8,829** | **3,419** | **8,120** | |
+| **Backend** | **8,829** | **5,519** | **9,120** | |
 | Go inside the apps | 369 | 0 | 200 | one packet reader for the filter and the resolver |
 
 The wrappers in Kelp's own `lib/` are not counted: every Kelp program shares them.
 
-**So the backend comes to about 8 % fewer lines, not to 40 % fewer** as the first
-estimate had it, and what goes is what libraries do. The coordinator, the first
+**So the backend comes to about as many lines, 3 % more, not to 40 % fewer** as the
+first estimate had it, and what goes is what libraries do. The member and the machine
+came to about twice the Haskell's lines: each call to another machine is a value with
+its report here, where the Haskell just calls. The coordinator, the first
 server, has 1,478 lines against 1,335 for the same work in Haskell; by characters,
 with its configuration, it was 7 % less. The difference:
 
@@ -294,10 +319,31 @@ Each is a recommendation, open to a ruling.
 - The agent takes over the state of a Haskell one in its present form. Pair keys still
   in `/run/island-agent`, where older versions had them, it does not read.
 
+- A member replaces its key with a neighbour every two minutes while their link is
+  direct, as the protocol says. The Haskell member agrees one key and keeps it.
+- A member and a machine remove their neighbours' peers when they start and when they
+  stop. The Haskell member leaves them, and their addresses then lead nowhere until it
+  has paired with each again.
+- A directory that the edge relays counts only when home signed it after the last one
+  that the device knows, so that the edge cannot bring back where a neighbour was.
+- A neighbour whose link fell silent is looked for from the first rung of its ladder.
+  The Haskell goes on where it stopped, past the address that worked.
+- A member rejoins when its link to the edge falls silent, as private island's
+  `docs/reactive.md` says.
+
 ## Missing in home
 
 - `Certify` and `Revoked`, which wait for `Island/Ssh`.
 - The command `install`.
+
+## Missing in the member and the machine
+
+- Shipping logs. `island follow` does not ship today either; the apps do.
+- `Hub.Directory`, which the Haskell asks once when home has no stream for its
+  directory. Every home of today has one.
+- `island follow` with single pins (`--host` and the rest, no descriptor) cannot
+  rejoin, as today: nobody told it where the edge is in public. The keys that the edge
+  may hold are tried one after the other instead, three minutes each.
 
 ## Missing in the coordinator
 
