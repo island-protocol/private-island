@@ -2,8 +2,8 @@
 /// call it, and the function that answers.
 
 import Island.Calls (Call, Callers, Delivery)
-import Lib.Protobuf (Message, ProtobufError)
-import Lib.Rpc (RpcError, Status, Streaming, Unary)
+import Lib.Protobuf (Described, Message, ProtobufError)
+import Lib.Rpc (Route, RpcError, Status, Streaming, Unary)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.String
@@ -12,14 +12,30 @@ import Std.String
 /// takes.
 type Method<identity, standing, r>(
   String path,
-  Bool isStream,
+  Kind kind,
   Array<standing> callers,
   /// Reads the request and does what it asks.
   fn[Callers, Fail<RpcError>, r](Call<identity>, Bytes) answer
 )
 
+/// How a method is answered: the route for it, around what takes the bytes of a request and gives
+/// those of the answer.
+type Kind =
+  | Once(Route<Serving> fn(Bytes fn[Go, Async, Fail<RpcError>, Serving](Rpc.Call, Bytes)))
+  | InTurn(Route<Serving> fn(ByTurns))
+
+/// Answers a stream: it is given what sends one message.
+type ByTurns = fn[Go, Async, Fail<RpcError>, Serving](
+  Rpc.Call,
+  Bytes,
+  fn[Go, Async, Fail<RpcError>](Bytes)
+)
+
+/// What `Island.Serving` gives its routes: the number of the next ticket.
+type Serving = [State<Int>]
+
 /// A method that is answered at once.
-Method<identity, standing, r> unary[Message<q>, Message<a>](
+Method<identity, standing, r> unary[Message<q>, Described<q>, Message<a>, Described<a>](
   Unary<q, a> method,
   Array<standing> callers,
   a fn[Callers, Fail<RpcError>, r](Call<identity>, q) answer
@@ -30,21 +46,21 @@ Method<identity, standing, r> unary[Message<q>, Message<a>](
 }
 
 /// A method whose answer comes when something else happens. `begin` keeps the ticket.
-Method<identity, standing, r> later[Message<q>](
+Method<identity, standing, r> later[Message<q>, Described<q>, Described<a>](
   Unary<q, a> method,
   Array<standing> callers,
   fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
 ) {
-  _method(method.path, False, callers, begin)
+  _method(method.path, Once((serve) -> Rpc.unaryBytes(method, serve)), callers, begin)
 }
 
 /// A method that is answered with a stream. `open` keeps the ticket.
-Method<identity, standing, r> stream[Message<q>](
+Method<identity, standing, r> stream[Message<q>, Described<q>, Described<a>](
   Streaming<q, a> method,
   Array<standing> callers,
   fn[Callers, Fail<RpcError>, r](Call<identity>, q) open
 ) {
-  _method(method.path, True, callers, open)
+  _method(method.path, InTurn((serve) -> Rpc.streamingBytes(method, serve)), callers, open)
 }
 
 /// Answers a call, or refuses it to who may not make it. Gives the refusal, for the log. What a call
@@ -77,13 +93,13 @@ String nameOf(Method<identity, standing, r> method) {
 
 Method<identity, standing, r> _method[Message<q>](
   String path,
-  Bool isStream,
+  Kind kind,
   Array<standing> callers,
   fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
 ) {
   Method(
     path,
-    isStream,
+    kind,
     callers,
     answer = (call, bytes) -> begin(
       call,

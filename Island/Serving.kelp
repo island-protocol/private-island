@@ -2,9 +2,8 @@
 /// the other; every call is a task that sends an event and waits for what comes back.
 
 import Island.Calls (Delivery, Origin, Ticket, Told)
-import Island.Methods (Method)
-import Lib.Protobuf (Message)
-import Lib.Rpc (Listen, Route, RpcError, Status, Streaming, Unary)
+import Island.Methods (Kind, Method)
+import Lib.Rpc (Listen, Route, RpcError, Status)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Chan (Chan)
@@ -63,14 +62,6 @@ type _Letter<e, m>(Event<e, m> event, Option<(Ticket, _Mailbox)> from)
 
 type _Mailbox = Chan<Delivery>
 
-/// A message as its bytes, which the table of methods reads and writes.
-type _Encoded(Bytes bytes)
-
-instance Message<_Encoded> {
-  toBytes(message) { message.bytes },
-  fromBytes(bytes) { _Encoded(bytes) }
-}
-
 _own[Go, Async, r](
   Chan<_Letter<e, m>> letters,
   s state,
@@ -96,29 +87,26 @@ _own[Go, Async, r](
 }
 
 Route<[State<Int>]> _route(Chan<_Letter<e, Method<i, t, q>>> letters, Method<i, t, q> method) {
-  called = (Rpc.Call call, _Encoded request) -> {
+  called = (Rpc.Call call, Bytes request) -> {
     origin = match call.caller {
       Rpc.Remote(from) -> Network(from, proof = getOr(Map.get(call.headers, "island-call"), "")),
       Rpc.Local -> OwnSocket
     }
-    (Ticket ticket) -> Called(ticket, origin, method, request = request.bytes)
+    (Ticket ticket) -> Called(ticket, origin, method, request)
   }
-  if method.isStream {
-    Streaming<_Encoded, _Encoded> stream = Streaming(path = method.path)
-    Rpc.streaming(stream, (call, request, send) ->
+  match method.kind {
+    Once(route) -> route((call, request) ->
+      _withMailbox(letters, called(call, request), (_, mailbox) -> match Chan.receive(mailbox) {
+        Some(Answered(Ok(bytes))) -> bytes,
+        Some(Answered(Err(refusal))) -> fail(refusal),
+        else -> fail(RpcError(status = Unavailable, message = "the server is stopping"))
+      })
+    ),
+    InTurn(route) -> route((call, request, send) ->
       _withMailbox(letters, called(call, request), (ticket, mailbox) ->
         _passOn(letters, ticket, mailbox, send)
       )
     )
-  } else {
-    Unary<_Encoded, _Encoded> unary = Unary(path = method.path)
-    Rpc.unary(unary, (call, request) -> _withMailbox(letters, called(call, request), (_, mailbox) ->
-      match Chan.receive(mailbox) {
-        Some(Answered(Ok(bytes))) -> _Encoded(bytes),
-        Some(Answered(Err(refusal))) -> fail(refusal),
-        else -> fail(RpcError(status = Unavailable, message = "the server is stopping"))
-      }
-    ))
   }
 }
 
@@ -127,11 +115,11 @@ _passOn[Go, Async, Fail<RpcError>](
   Chan<_Letter<e, m>> letters,
   Ticket ticket,
   _Mailbox mailbox,
-  fn[Go, Async, Fail<RpcError>](_Encoded) send
+  fn[Go, Async, Fail<RpcError>](Bytes) send
 ) {
   match Chan.receive(mailbox) {
     Some(More(bytes)) -> {
-      send(_Encoded(bytes))
+      send(bytes)
       _put(letters, _Letter(event = Taken(ticket), from = None))
       _passOn(letters, ticket, mailbox, send)
     },
