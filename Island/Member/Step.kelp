@@ -1,0 +1,259 @@
+/// The whole of a member or machine as one function: from what it knows and what just happened to
+/// what it knows next, and what it has others do.
+
+import Island.Calls (Call, Callers, Origin, Ticket, Told)
+import Island.DirectoryMessage
+import Island.Links (Change, Transition)
+import Island.Member.Neighbours
+import Island.Member.Node (Errand, Errands, Node, OwnKeys, Report)
+import Island.Member.Rosters
+import Island.Member.ToEdge
+import Island.Member.ToHome
+import Island.Member.Watches
+import Island.Methods (Method)
+import Island.PairMessage
+import Island.Roster (Member)
+import Island.Serving (Event)
+import Island.Wire
+import Lib.Ip (Ip)
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Peer)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+import Std.Set
+import Std.Time (Duration, Instant)
+
+/// What happens to a device besides calls.
+type News =
+  /// The peers of its WireGuard, read once a second. This is also how time passes here: everything
+  /// that waits for a moment is looked at then.
+  | Looked(Array<Peer>)
+  /// The addresses that the device holds outside the island: at the start, and after every change of
+  /// its networks.
+  | NetworkChanged(Array<Ip>)
+  /// The errand with this number has something to say.
+  | Reported(Int number, Report report)
+
+/// What deciding takes.
+type Deciding = [State<Node>, Errands, OwnKeys, Log]
+
+type NodeMethod = Method<Option<Member>, Standing, Deciding>
+
+/// What the caller of a machine is.
+type Standing = AsMember | AsStranger
+
+/// A look that comes this much later than the one before says that the device slept in between, and
+/// so does one that comes earlier, with the clock set back.
+Duration nap = Time.seconds(10)
+
+/// What a machine serves on its island address.
+Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
+
+/// What follows from an event.
+(Array<Told>, Node) step[Errands, OwnKeys, Log](
+  Node node,
+  Instant now,
+  Event<News, NodeMethod> event
+) {
+  ((_, told), after) = runState(node, () -> Calls.collected(() -> {
+    match event {
+      Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
+      Taken(_) | Left(_) -> (),
+      Happened(Looked(peers)) -> _look(peers, now),
+      Happened(NetworkChanged(addresses)) -> {
+        State.update((before) -> Node(...before, addresses = Some(addresses)))
+        _startOver(now)
+      },
+      Happened(Reported(number, report)) -> match Node.reported(number, report) {
+        Some(errand) -> _hear(errand, report, now),
+        None -> ()
+      }
+    }
+    Neighbours.settle(now)
+  }))
+  (told, after)
+}
+
+// At the start, after a sleep, and on another network nothing of what was is worth waiting for. The
+// edge puts its link back on the base key, home is paired with over a link that starts afresh, and
+// the streams are opened again. The edge's waits for the link to it.
+_startOver[Deciding](Instant now) {
+  Neighbours.tryAgain()
+  ToHome.restart(now)
+  if ToEdge.rejoin(now) { Watches.closeMembers(now) } else { Watches.openMembers(now) }
+  if State.get().home != None { ToHome.pair(now) }
+  Watches.openDirectory(now)
+}
+
+_look[Deciding](Array<Peer> peers, Instant now) {
+  before = State.get()
+  (transitions, links) = Links.read(before.links, now, Functor.map(peers, Links.readingOf))
+  State.update((node) -> Node(...node, peers, looked = now, links))
+  Neighbours.look(now)
+  hasSlept = now > Time.add(before.looked, nap) || now < before.looked
+  if before.addresses != None {
+    if hasSlept {
+      Log.info("the device woke: starting its links over", [])
+      _startOver(now)
+    } else {
+      _lookAtLinks(transitions, now)
+    }
+  }
+}
+
+_lookAtLinks[Deciding](Array<Transition> transitions, Instant now) {
+  node = State.get()
+  home = node.settings.hub.publicKey
+  about = (Bool fn(Transition) holds) -> Foldable.any(transitions, holds)
+  isGood = (Transition one) -> Links.isEncouraging(one.change)
+  homeIsBack = about((one) -> one.peer == home && isGood(one))
+  edgeIsBack = about((one) -> Node.isEdge(node, one.peer) && isGood(one))
+  edgeHasNews = about((one) -> Node.isEdge(node, one.peer) && one.change != WentSilent)
+  homeWentSilent = about((one) -> one.peer == home && one.change == WentSilent)
+  edgeWentSilent = about((one) -> Node.isEdge(node, one.peer) && one.change == WentSilent)
+  if about(isGood) { Neighbours.tryAgain() }
+  ToHome.look(homeIsBack || edgeIsBack, homeWentSilent, now)
+  ToEdge.look(edgeHasNews, edgeWentSilent, now)
+  Watches.look(homeIsBack || edgeIsBack, now)
+}
+
+_hear[Deciding](Errand errand, Report report, Instant now) {
+  match (errand, report) {
+    (WatchDirectory(...), DirectoryCame(signed)) -> {
+      Watches.directorySpoke(now)
+      _direct(signed, True, now)
+    },
+    (WatchDirectory(...), _) -> Watches.directoryEnded(_reason(report), now),
+    (WatchMembers, MembersCame(message)) -> {
+      Watches.membersSpoke(now)
+      _hearMembers(message, now)
+    },
+    (WatchMembers, _) -> Watches.membersEnded(_reason(report), now),
+    (AskRejoin(...), Done) -> {
+      ToEdge.rejoined(now)
+      Watches.openMembers(now)
+    },
+    (AskRejoin(...), _) -> {
+      Log.warning("the edge was not rejoined: ${_reason(report)}", [])
+      Watches.openMembers(now)
+    },
+    (AskEdgeKey(own, ...), EdgeKeyCame(response)) -> ToEdge.agreed(own, response, now),
+    (AskEdgeKey(...), _) -> {
+      Log.warning("the link to the edge was not rotated: ${_reason(report)}", [])
+      ToEdge.refused()
+    },
+    (ConfirmEdgeKey(...), Done) -> ToEdge.confirmed(now),
+    (ConfirmEdgeKey(...), Failed(error)) -> ToEdge.unconfirmed(error, now),
+    (PairWithHome(own, offer, way), AnswerCame(response)) ->
+      ToHome.answered(own, offer, way, response, now),
+    (PairWithHome(way, ...), _) -> ToHome.failed(way, _reason(report), now),
+    (PairWith(own, offer, at), AnswerCame(response)) ->
+      Neighbours.answered(own, offer, at, response, now),
+    (PairWith(offer, at, ...), _) -> Neighbours.failed(offer.to, at, _reason(report), now),
+    (SendAnswer(to, ...), Failed(error)) -> Neighbours.unanswered(to, error.message, now),
+    (ReadHistory(way, ...), HistoryCame(rosters)) ->
+      _onRoster(() -> Rosters.read(way, rosters), now),
+    (ReadHistory(way, ...), _) -> Rosters.failed(way, _reason(report)),
+    else -> ()
+  }
+}
+
+_hearMembers[Deciding](Wire.WatchMembersResponse message, Instant now) {
+  match message.roster {
+    Some(roster) -> _onRoster(() -> Rosters.hear(roster), now),
+    None -> ()
+  }
+  match message.directory {
+    Some(signed) -> _direct(signed, False, now),
+    None -> ()
+  }
+  // The roster may have brought the neighbour who offers.
+  Neighbours.settle(now)
+  Neighbours.takeOffers(message.offers, now)
+}
+
+// Home's directory, straight from it or relayed by the edge. The edge may hold one back and show it
+// later, so of its own only one newer than all before counts.
+_direct[Deciding](Wire.SignedDirectory signed, Bool isStraight, Instant now) {
+  Node(settings, directed = latest, ...) = State.get()
+  match DirectoryMessage.verified(settings.hub.directoryKey, settings.subnet, now, signed) {
+    Some(directory) if isStraight || directory.issued > latest -> {
+      State.update((node) -> Node(...node, directed = directory.issued))
+      if isStraight {
+        listed = Set.fromArray(Functor.map(directory.seen, (one) -> one.publicKey))
+        State.update((node) -> Node(...node, taking = listed))
+      }
+      match directory.home {
+        Some(endpoint) -> ToHome.aim(endpoint, now),
+        None -> ()
+      }
+      Neighbours.hear(directory, now)
+      Rosters.catchUp(directory.rosterVersion)
+    },
+    Some(_) -> (),
+    None -> Log.warning("the hub's directory did not verify", [])
+  }
+}
+
+// A device that a new roster admits can pair with home from now on.
+_onRoster[Deciding](fn[Deciding]() take, Instant now) {
+  wasMember = Rosters.isMember(State.get())
+  take()
+  if !wasMember && Rosters.isMember(State.get()) { ToHome.tryAgain(now) }
+}
+
+String _reason(Report report) {
+  match report {
+    Failed(error) -> Rpc.errorMessage(error),
+    else -> "closed"
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What a machine is asked
+
+_answer[Deciding, Callers](
+  Ticket ticket,
+  Origin origin,
+  NodeMethod method,
+  Bytes request,
+  Instant now
+) {
+  caller = match origin {
+    Network(from, ...) ->
+      Foldable.find(Rosters.members(State.get()), (member) -> member.address == from.ip),
+    OwnSocket -> None
+  }
+  standing = if caller == None { AsStranger } else { AsMember }
+  match Methods.answer(method, Call(ticket, caller, now), standing, request) {
+    Some(refusal) ->
+      Log.warning("a pair offer from ${Calls.nameOf(origin)} was refused: ${refusal.message}", []),
+    None -> ()
+  }
+}
+
+// A member offers its key over its link through home, or over the direct one it renews.
+Wire.MachinePairResponse _pair[Deciding, Fail<RpcError>](
+  Call<Option<Member>> call,
+  Wire.MachinePairRequest request
+) {
+  settings = State.get().settings
+  isLimited = match call.caller {
+    Some(member) -> Set.contains(settings.limited, member.address),
+    None -> False
+  }
+  if isLimited { Calls.refuse(PermissionDenied, "a limited member pairs only with the hub") }
+  offer = match (call.caller, request.offer) {
+    (Some(member), Some(message)) -> PairMessage.fromRequest(member.publicKey, message),
+    else -> None
+  }
+  answer = match offer {
+    Some(one) if one.to == settings.publicKey -> Neighbours.accept(one, call.now),
+    else -> None
+  }
+  match answer {
+    Some(given) -> Wire.MachinePairResponse(answer = Some(PairMessage.toResponse(given, None))),
+    None -> Calls.refuse(FailedPrecondition, "the offer was refused")
+  }
+}

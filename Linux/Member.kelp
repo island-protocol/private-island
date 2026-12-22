@@ -1,0 +1,58 @@
+/// `island follow` and `island machine` on Linux, whose kernel says which addresses the machine holds.
+
+import Island.Journal
+import Island.Member.Node (OwnKeys)
+import Island.Member.Program (Following, Serving)
+import Island.Trouble (Trouble)
+import Lib.Ip (Ip)
+import Lib.MlKem
+import Lib.Network (Interface)
+import Lib.WireGuard (WireGuard)
+import Std.Array
+import Std.Log (Log)
+import Std.Time (Clock, Duration)
+
+/// How long a burst of changes may last that counts as one.
+Duration settling = Time.milliseconds(300)
+
+/// Follows home until the program is told to stop.
+follow[Go, Async, Fail<Trouble>](Following options) {
+  _really(() -> Program.follow(options, (send) -> _watch(options.interface, send)))
+}
+
+/// Takes part in direct links until the program is told to stop.
+machine[Go, Async, Fail<Trouble>](Serving options) {
+  _really(() -> Program.machine(options, (send) -> _watch(options.interface, send)))
+}
+
+// Every change of an interface counts, also one that leaves the addresses: the same address on
+// another network looks like that. The island's own is left out, since this program changes it.
+_watch[Go, Async, Fail<Trouble>](String island, fn[Async](Array<Ip>) send) {
+  Option<Array<Interface>> nothing = None
+  mapError(
+    () -> {
+      _ = runState(nothing, () -> Network.watch(settling, (interfaces) -> {
+        others = Array.filter(interfaces, (interface) -> interface.name != island)
+        isNew = State.modify((before) -> (before != Some(others), Some(others)))
+        if isNew { send(_held(others)) }
+      }))
+      ()
+    },
+    (error) -> Trouble(words = "the networks cannot be watched: ${Network.errorMessage(error)}")
+  )
+}
+
+Array<Ip> _held(Array<Interface> interfaces) {
+  Monad.flatMap(Array.filter(interfaces, (interface) -> interface.isUp), (interface) ->
+    Array.filterMap(interface.addresses, (one) ->
+      if one.isUsable { Some(Ip.address(one.address)) } else { None }
+    )
+  )
+}
+
+a _really[Go, r](a fn[WireGuard, OwnKeys, Clock, Log, r]() action) {
+  Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> match action() {
+    OwnKeys.oneTime() -> MlKem.oneTime(),
+    OwnKeys.secretFor(key) -> MlKem.encapsulate(key)
+  })))
+}

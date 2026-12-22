@@ -1,0 +1,176 @@
+/// Running errands: the calls to home, to the edge and to the other machines, each in a task beside
+/// the owner.
+
+import Island.DirectoryMessage
+import Island.EdgeCall (EdgeAccess)
+import Island.EdgeLink (Rejoin)
+import Island.Listing (Start)
+import Island.Member.Node (Errand, Report, Way)
+import Island.PairMessage
+import Island.Wire
+import Lib.Ip (Ip)
+import Lib.MlKem
+import Lib.Protobuf (Message)
+import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Status, Target, Unary)
+import Lib.X25519
+import Std.Chan (Chan)
+import Std.Map (Map)
+import Std.Task
+import Std.Time (Duration)
+
+/// Where to call.
+type Access(
+  /// Home, on its island address. A machine takes offers at the same port of its own.
+  Ip home,
+  UInt16 port,
+  /// The edge, on its island address, and where it takes rejoins, in public.
+  Option<EdgeAccess> edge,
+  Option<Target> enrolment
+)
+
+/// What the owner wants: an errand under a number, or an end to it.
+type Order = Begin(Int number, Errand errand) | Cancel(Int number)
+
+/// How long to wait for home over the link to it. The edge carries an offer that this did not.
+Duration straightPatience = Time.seconds(5)
+
+Duration rejoinPatience = Time.seconds(10)
+
+Duration patience = Time.seconds(15)
+
+/// Carries out the orders until the channel is closed, and tells what comes back from each errand.
+serve[Go, Async](Access access, Chan<Order> orders, fn[Async](Int, Report) tell) {
+  Map<Int, Chan<()>> none = Empty.empty()
+  _ = runState(none, () -> Task.scope(() -> Chan.forEach(orders, (order) -> match order {
+    Begin(number, errand) -> {
+      stop = Chan.make(1)
+      State.update((stops) -> Map.insert(stops, number, stop))
+      _ = Task.spawn(() -> {
+        Task.race(
+          () -> _run(access, errand, (report) -> tell(number, report)),
+          () -> {
+            _ = Chan.receive(stop)
+            ()
+          }
+        )
+        State.update((stops) -> Map.remove(stops, number))
+      })
+      ()
+    },
+    Cancel(number) -> match Map.get(State.get(), number) {
+      Some(stop) -> Chan.close(stop),
+      None -> ()
+    }
+  })))
+  ()
+}
+
+_run[Go, Async](Access access, Errand errand, fn[Async](Report) tell) {
+  match try(() -> _report(access, errand, tell)) {
+    Ok(report) -> tell(report),
+    Err(error) -> tell(Failed(error))
+  }
+}
+
+Report _report[Go, Async, Fail<RpcError>](Access access, Errand errand, fn[Async](Report) tell) {
+  match errand {
+    WatchDirectory(candidates, start) -> {
+      Start(bytes) = start
+      request = Wire.WatchDirectoryRequest(
+        candidates = Functor.map(candidates, DirectoryMessage.toCandidate),
+        start = bytes
+      )
+      Rpc.connect(_island(access.home, access.port), (connection) ->
+        Rpc.receive(connection, Wire.hubWatchDirectory, request, _within(None), (message) ->
+          match message.directory {
+            Some(signed) -> tell(DirectoryCame(signed)),
+            None -> ()
+          }
+        )
+      )
+      Done
+    },
+    WatchMembers -> {
+      EdgeCall.watch(_edge(access), Wire.islandWatchMembers, Wire.WatchMembersRequest, (message) ->
+        tell(MembersCame(message))
+      )
+      Done
+    },
+    AskRejoin(rejoin) -> {
+      Rejoin(publicKey, issued, proof) = rejoin
+      request = Wire.RejoinRequest(
+        publicKey = X25519.format(publicKey),
+        issuedUnix = Time.toUnix(issued),
+        proof
+      )
+      target = orFail(access.enrolment, _unreachable)
+      _ = _ask(target, rejoinPatience, Wire.enrolmentRejoin, request)
+      Done
+    },
+    AskEdgeKey(kem, ...) -> {
+      request = Wire.RotateRequest(kemPublicKey = MlKem.toBytes(kem))
+      EdgeKeyCame(EdgeCall.ask(_edge(access), Wire.islandRotate, request))
+    },
+    ConfirmEdgeKey(number) -> {
+      request = Wire.ConfirmRequest(rotation = number)
+      _ = EdgeCall.ask(_edge(access), Wire.islandConfirm, request)
+      Done
+    },
+    PairWithHome(offer, way = Straight, ...) -> {
+      request = Wire.HubPairRequest(offer = Some(PairMessage.toRequest(offer)))
+      home = _island(access.home, access.port)
+      _answered(_ask(home, straightPatience, Wire.hubPair, request).answer)
+    },
+    PairWith(offer, at = Some(machine), ...) -> {
+      request = Wire.MachinePairRequest(offer = Some(PairMessage.toRequest(offer)))
+      target = _island(machine, access.port)
+      _answered(_ask(target, patience, Wire.machinePair, request).answer)
+    },
+    PairWithHome(offer, way = ThroughEdge, ...) | PairWith(offer, at = None, ...) ->
+      AnswerCame(EdgeCall.ask(_edge(access), Wire.islandPair, PairMessage.toRequest(offer))),
+    SendAnswer(number, answer, ...) -> {
+      request = PairMessage.toAnswerRequest(number, answer, None)
+      _ = EdgeCall.ask(_edge(access), Wire.islandAnswer, request)
+      Done
+    },
+    ReadHistory(after, way = Straight) -> {
+      home = _island(access.home, access.port)
+      HistoryCame(_ask(home, patience, Wire.hubHistory, Wire.HistoryRequest(after)).rosters)
+    },
+    ReadHistory(after, way = ThroughEdge) -> {
+      request = Wire.IslandHistoryRequest(after)
+      HistoryCame(EdgeCall.ask(_edge(access), Wire.islandHistory, request).rosters)
+    }
+  }
+}
+
+a _ask[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
+  Target target,
+  Duration deadline,
+  Unary<q, a> method,
+  q request
+) {
+  Rpc.connect(target, (connection) ->
+    Rpc.call(connection, method, request, _within(Some(deadline)))
+  )
+}
+
+// WireGuard has made sure who answers at an island address.
+Target _island(Ip address, UInt16 port) {
+  Target(address = Host(host = Ip.format(address), port), security = Plaintext, source = AnyPort)
+}
+
+Options _within(Option<Duration> deadline) {
+  Options(deadline, headers = Empty.empty(), message = 1024 * 1024)
+}
+
+EdgeAccess _edge[Fail<RpcError>](Access access) {
+  orFail(access.edge, _unreachable)
+}
+
+Report _answered[Fail<RpcError>](Option<Wire.PairResponse> answer) {
+  AnswerCame(orFail(answer, RpcError(status = DataLoss, message = "there is no answer in it")))
+}
+
+RpcError _unreachable =
+  RpcError(status = Unavailable, message = "nobody said how to reach the edge")

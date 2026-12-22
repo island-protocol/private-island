@@ -1,0 +1,116 @@
+/// A member's link to the edge: rejoining after a sleep or on another network, and a new key every
+/// two minutes.
+
+import Island.EdgeKeys (EdgeKeys, Request)
+import Island.EdgeLink
+import Island.Member.Node (Duty, EdgeSide, Errand, Errands, Node, OwnKeys)
+import Island.Member.Restarts
+import Island.Wire
+import Lib.MlKem (OneTimeKey)
+import Lib.Rpc (RpcError, Status)
+import Std.Log (Log)
+import Std.Time (Instant)
+
+/// Asks the edge to put the link back on its base key. False when this device cannot ask.
+Bool rejoin[State<Node>, Errands](Instant now) {
+  node = State.get()
+  match (node.settings.edge, node.edge) {
+    (Some(settings), Some(side)) if settings.canRejoin -> {
+      request = EdgeLink.rejoin(settings.base, node.settings.publicKey, now, side.rejoined)
+      // The edge may take it though its answer gets lost, so it counts from now.
+      Node.changeEdge((edge) -> EdgeSide(...edge, rejoined = Some(request.issued)))
+      Node.begin(AskRejoin(rejoin = request))
+      True
+    },
+    else -> False
+  }
+}
+
+/// The edge is on the base key, so the link starts afresh on it.
+rejoined[State<Node>, Errands, Log](Instant now) {
+  Node.stop(EdgeKey)
+  Node.changeEdge((edge) -> EdgeSide(
+    ...edge,
+    keys = EdgeKeys.onBase(edge.keys, now),
+    restarts = Restarts.restarted(edge.restarts, now)
+  ))
+  Log.info("rejoined the edge on the base key", [])
+}
+
+/// What follows from a look at the link. `hasNews` says that it handshook or moved, `wentSilent` that
+/// it just fell silent.
+look[State<Node>, Errands, OwnKeys, Log](Bool hasNews, Bool wentSilent, Instant now) {
+  node = State.get()
+  match (node.settings.edge, node.edge) {
+    (Some(settings), Some(before)) -> {
+      handshake = Node.handshakeWith(node, settings.publicKey)
+      (request, keys) = EdgeKeys.look(before.keys, node.settings.every, handshake, hasNews, now)
+      if keys.key != before.keys.key {
+        Log.warning("the link to the edge is silent; trying another key", [])
+      }
+      restarts = Restarts.look(before.restarts, handshake, now)
+      Node.changeEdge((edge) -> EdgeSide(...edge, keys, restarts))
+      _ask(request)
+      if wentSilent && !Node.isBusy(node, Rejoining) {
+        _ = rejoin(now)
+        ()
+      }
+    },
+    else -> ()
+  }
+}
+
+/// The edge agreed a new key.
+agreed[State<Node>, Errands, OwnKeys](OneTimeKey own, Wire.RotateResponse response, Instant now) {
+  match (State.get().edge, MlKem.open(own, response.kemCiphertext)) {
+    (Some(edge), Some(secret)) -> {
+      (request, keys) = EdgeKeys.agreed(edge.keys, response.rotation, secret, now)
+      _keep(keys)
+      _ask(request)
+    },
+    else -> refused()
+  }
+}
+
+confirmed[State<Node>](Instant now) {
+  match State.get().edge {
+    Some(edge) -> _keep(EdgeKeys.confirmed(edge.keys, now)),
+    None -> ()
+  }
+}
+
+/// The edge gave no new key.
+refused[State<Node>]() {
+  match State.get().edge {
+    Some(edge) -> _keep(EdgeKeys.refused(edge.keys)),
+    None -> ()
+  }
+}
+
+/// A confirmation failed. Only an answer from the edge itself is a refusal; without one it may well
+/// have taken it.
+unconfirmed[State<Node>, Log](RpcError error, Instant now) {
+  match (State.get().edge, error.status) {
+    (Some(edge), Unavailable | DeadlineExceeded | Unknown | Cancelled) ->
+      _keep(EdgeKeys.unanswered(edge.keys, now)),
+    else -> {
+      Log.warning("the edge refused the new key: ${error.message}", [])
+      refused()
+    }
+  }
+}
+
+_keep[State<Node>](EdgeKeys keys) {
+  Node.changeEdge((edge) -> EdgeSide(...edge, keys))
+}
+
+_ask[State<Node>, Errands, OwnKeys](Option<Request> request) {
+  match request {
+    Some(NewKey) -> {
+      (own, kem) = OwnKeys.oneTime()
+      Node.begin(AskEdgeKey(own, kem))
+    },
+    Some(Confirmation(number)) -> Node.begin(ConfirmEdgeKey(number)),
+    None -> ()
+  }
+}

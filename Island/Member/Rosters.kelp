@@ -1,0 +1,91 @@
+/// The roster that a device goes by, and catching up when it missed some.
+
+import Island.Approval (Approved, CarriedNetwork)
+import Island.Chain
+import Island.Member.Node (Duty, Errand, Errands, Node, Way)
+import Island.Network
+import Island.NetworkChange
+import Island.Roster (Member)
+import Island.RosterMessage
+import Island.Wire
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+
+/// Takes the roster of a message, or reads the history when some are missing before it.
+hear[State<Node>, Errands, Log](Wire.SignedRoster message) {
+  version = match try(() -> RosterMessage.decode(message.roster)) {
+    Ok(roster) -> roster.version,
+    Err(_) -> 0
+  }
+  if version > Chain.versionOf(State.get().roster) && !_take(message) { catchUp(version) }
+}
+
+/// Reads the history when this version is newer than the roster in force.
+catchUp[State<Node>, Errands](UInt64 version) {
+  node = State.get()
+  if version > Chain.versionOf(node.roster) && !Node.isBusy(node, History) { _read(Straight) }
+}
+
+/// Takes the rosters of a history, oldest first, and reads on until there are no more.
+read[State<Node>, Errands, Log](Way way, Array<Wire.SignedRoster> rosters) {
+  taken = Functor.map(rosters, _take)
+  if !Array.isEmpty(taken) && Foldable.all(taken, (isTaken) -> isTaken) { _read(way) }
+}
+
+/// The history was not read. The edge has it too.
+failed[State<Node>, Errands, Log](Way way, String reason) {
+  if way == Straight && State.get().edge != None {
+    _read(ThroughEdge)
+  } else {
+    Log.warning("the roster was not read: ${reason}", [])
+  }
+}
+
+/// The members of the roster in force.
+Array<Member> members(Node node) {
+  match node.roster {
+    Some(approved) -> approved.signed.roster.members,
+    None -> []
+  }
+}
+
+/// Whether the roster in force has this device.
+Bool isMember(Node node) {
+  Foldable.any(members(node), (member) -> member.publicKey == node.settings.publicKey)
+}
+
+_read[State<Node>, Errands](Way way) {
+  Node.begin(ReadHistory(after = Chain.versionOf(State.get().roster), way))
+}
+
+// Whether the roster is in force now.
+Bool _take[State<Node>, Log](Wire.SignedRoster message) {
+  node = State.get()
+  before = Chain.versionOf(node.roster)
+  match try(() -> Chain.take(node.settings.trust, node.roster, message)) {
+    Ok(approved) -> {
+      version = approved.signed.roster.version
+      if version != before { Log.info("roster version ${version} accepted", []) }
+      State.update((current) ->
+        Node(...current, roster = Some(approved), moved = _movedTo(node, approved))
+      )
+      True
+    },
+    Err(reason) -> {
+      Log.debug("a roster does not follow the one in force: ${reason}", [])
+      False
+    }
+  }
+}
+
+// The descriptor that the roster names, when it says something else than the one of this device.
+Option<Bytes> _movedTo(Node node, Approved approved) {
+  match (node.settings.network, approved.network) {
+    (Some(own), Some(CarriedNetwork(bytes, ...))) -> match try(() -> Network.decode(bytes)) {
+      Ok(named) if !NetworkChange.isSame(own, named) -> Some(bytes),
+      else -> None
+    },
+    else -> None
+  }
+}

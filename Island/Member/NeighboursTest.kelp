@@ -1,0 +1,405 @@
+/// What a member and a machine promise about their neighbours, and about the streams and rosters
+/// that they learn of them by.
+
+import Island.Approval
+import Island.Calls (Delivery, Origin, Ticket, Told)
+import Island.Listing (Listing, Start)
+import Island.Member.Node (Duty, Errand, Report, Settings, Way)
+import Island.Member.Peers
+import Island.Member.Step
+import Island.Member.TestIsland
+import Island.Member.TestStory (Story)
+import Island.Pair (Offer)
+import Island.PairMessage
+import Island.Roster (Roster)
+import Island.Serving (Event)
+import Island.TestKeys
+import Island.Wire
+import Lib.Ip (Endpoint)
+import Lib.MlKem
+import Lib.Protobuf
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (PeerChange)
+import Lib.X25519
+import Std.Array
+import Std.Bytes
+import Std.Map
+import Std.Set
+import Std.Time
+
+// ---------------------------------------------------------------------------
+// Finding a neighbour
+
+aNeighbourIsDialledByTheLadderOfItsCandidates[Test, Go]() {
+  TestStory.settled([(beta, nearby)], () -> {
+    TestStory.answers(1, NeighbourKey(TestIsland.keyOf(beta)), beta)
+    dialled = Functor.map([(2, 11), (11, 21), (21, 31), (31, 151), (151, 152)], ((from, to)) -> {
+      TestStory.passes(from, to)
+      TestStory.endpoint(beta)
+    })
+    lan = Some(TestIsland.endpoint("192.168.7.22:51820"))
+    public = Some(TestIsland.endpoint("203.0.113.9:4000"))
+    far = Some(TestIsland.endpoint("172.17.0.1:51820"))
+    // Its address on this network, where home sees it, the rest, and a rest where home sees it.
+    Test.assertEqual([lan, public, far, public, lan], dialled)
+  })
+}
+
+aNeighbourIsReachedStraightOnlyAfterAHandshake[Test, Go]() {
+  linked(() -> {
+    Test.assert(TestStory.isDirect(beta))
+    // Three minutes without another, and its address is home's again.
+    TestStory.passes(4, 182)
+    Test.assert(TestStory.isDirect(beta))
+    TestStory.passes(182, 185)
+    Test.assert(!TestStory.isDirect(beta))
+  })
+}
+
+aNeighbourThatMovedIsReachedThroughHomeAtOnce[Test, Go]() {
+  linked(() -> {
+    TestStory.homeLists(5, [(beta, TestIsland.at("198.51.100.7:4000", ["192.168.9.8:51820"]))])
+    Test.assert(!TestStory.isDirect(beta))
+    // The handshake of before says nothing, a later one does.
+    TestStory.looks(6)
+    Test.assert(!TestStory.isDirect(beta))
+    TestStory.shakes(6, beta)
+    TestStory.looks(7)
+    Test.assert(TestStory.isDirect(beta))
+  })
+}
+
+aNeighbourThatStartedAgainIsPairedWithAgain[Test, Go]() {
+  linked(() -> {
+    again = Listing(...nearby, start = Some(Start(Bytes.fromArray([2]))))
+    TestStory.homeLists(5, [(beta, again)])
+    Test.assert(!TestStory.isDirect(beta))
+    Test.assert(TestStory.isBusy(NeighbourKey(TestIsland.keyOf(beta))))
+  })
+}
+
+aRoutersAddressIsNoMove[Test, Go]() {
+  linked(() -> {
+    TestStory.homeLists(
+      5,
+      [(beta, Listing(...nearby, seen = TestIsland.endpoint("192.168.7.1:4000")))]
+    )
+    Test.assert(TestStory.isDirect(beta))
+  })
+}
+
+whenThisDeviceMovedNoNeighbourIsReachedStraight[Test, Go]() {
+  linked(() -> {
+    own = (String address) -> (10, TestIsland.at("203.0.113.8:4000", [address]))
+    TestStory.homeLists(5, [(beta, nearby), own("192.168.7.21:51820")])
+    Test.assert(TestStory.isDirect(beta))
+    TestStory.homeLists(6, [(beta, nearby), own("192.168.9.4:51820")])
+    Test.assert(!TestStory.isDirect(beta))
+  })
+}
+
+aNeighbourWhomTheRosterRemovesIsGone[Test, Go]() {
+  linked(() -> {
+    first = TestKeys.found(State.get().node.roster).signed
+    second = Roster(
+      ...first.roster,
+      version = 2,
+      members = [TestIsland.admitted(10)],
+      previous = Some(Approval.digestOf(first))
+    )
+    TestStory.comesBack(5, Members, members(Some(TestIsland.signed(second)), []))
+    Test.assert(TestStory.peer(beta) == None)
+  })
+}
+
+peersOfAnEarlierRunAreRemovedAndTheHostsKept[Test, Go]() {
+  strangers = (Settings settings) -> TestStory.of(settings, () -> {
+    old = TestIsland.peer(beta, beta, "203.0.113.9:4000", "10.20.0.11/32")
+    State.update((story) -> Story(...story, peers = story.peers ++ [old]))
+    TestStory.looks(1)
+    Peers.strangers(State.get().node)
+  })
+  Test.assert(strangers(TestIsland.member(10)) == [RemovePeer(publicKey = TestIsland.keyOf(beta))])
+  keeping = Settings(
+    ...TestIsland.machine(),
+    fixed = Set.fromArray(Functor.map([TestIsland.home, TestIsland.edge, beta], TestIsland.keyOf))
+  )
+  Test.assert(strangers(keeping) == [])
+}
+
+// ---------------------------------------------------------------------------
+// Agreeing a key with a neighbour
+
+aFailedPairingWaitsForNewsOrAMinute[Test, Go]() {
+  pairing = NeighbourKey(TestIsland.keyOf(beta))
+  TestStory.settled([(beta, nearby)], () -> {
+    TestStory.comesBack(2, pairing, Failed(unavailable))
+    TestStory.passes(3, 62)
+    Test.assert(!TestStory.isBusy(pairing))
+    TestStory.looks(62)
+    Test.assert(TestStory.isBusy(pairing))
+    TestStory.comesBack(63, pairing, Failed(unavailable))
+    // The same again is no news, another address is.
+    TestStory.homeLists(64, [(beta, nearby)])
+    Test.assert(!TestStory.isBusy(pairing))
+    TestStory.homeLists(65, [(beta, TestIsland.at("198.51.100.7:4000", []))])
+    Test.assert(TestStory.isBusy(pairing))
+  })
+}
+
+aNeighboursKeyIsReplacedEveryTwoMinutesWhileTheLinkIsDirect[Test, Go]() {
+  pairing = NeighbourKey(TestIsland.keyOf(beta))
+  linked(() -> {
+    TestStory.passes(4, 122)
+    Test.assert(!TestStory.isBusy(pairing))
+    TestStory.passes(122, 124)
+    Test.assert(TestStory.isBusy(pairing))
+    before = TestStory.keyWith(beta)
+    TestStory.answers(124, pairing, beta)
+    // It is set on the live link, which goes on.
+    Test.assert(TestStory.keyWith(beta) != before && TestStory.isDirect(beta))
+    Test.assertEqual([], TestStory.restartsOf(beta, 4))
+  })
+}
+
+theOneWhoseKeyComesFirstMakesTheOffers[Test, Go]() {
+  TestStory.settled([(alpha, nearby)], () -> {
+    Test.assert(!TestStory.isBusy(NeighbourKey(TestIsland.keyOf(alpha))))
+    (offer, message) = offerOf(alpha, 2)
+    TestStory.comesBack(2, Members, members(None, [message]))
+    answering = Answering(TestIsland.keyOf(alpha))
+    Test.assert(TestStory.isBusy(answering) && TestStory.peer(alpha) != None)
+    Test.assertEqual(offer.from, TestIsland.keyOf(alpha))
+    // Shown again, as the edge does until the offer is over, it is not answered again.
+    TestStory.comesBack(3, answering, Done)
+    TestStory.comesBack(3, Members, members(None, [message]))
+    Test.assert(!TestStory.isBusy(answering))
+  })
+}
+
+anOldOfferOrAForgedOneIsNotTaken[Test, Go]() {
+  TestStory.settled([(alpha, nearby)], () -> {
+    (_, old) = offerOf(alpha, 2)
+    TestStory.comesBack(33, Members, members(None, [old]))
+    (_, good) = offerOf(alpha, 33)
+    forged = Wire.PairOffer(...good, proof = Empty.empty())
+    TestStory.comesBack(33, Members, members(None, [forged]))
+    Test.assert(TestStory.peer(alpha) == None)
+  })
+}
+
+anAnswerThatNeverLeftLeavesTheKeyAsItWas[Test, Go]() {
+  TestStory.settled([(alpha, nearby)], () -> {
+    (_, message) = offerOf(alpha, 2)
+    TestStory.comesBack(2, Members, members(None, [message]))
+    TestStory.comesBack(3, Answering(TestIsland.keyOf(alpha)), Failed(unavailable))
+    Test.assert(TestStory.peer(alpha) == None)
+  })
+}
+
+aMachineIsOfferedAKeyOnlyWhileHomeListsIt[Test, Go]() {
+  TestStory.settled([], () -> {
+    pairing = NeighbourKey(TestIsland.keyOf(2))
+    Test.assert(!TestStory.isBusy(pairing))
+    TestStory.homeLists(3, [(2, nearby)])
+    match TestStory.errand(pairing) {
+      // Straight to its address, never through the edge.
+      Some(PairWith(at, ...)) -> Test.assertEqual(Some(TestKeys.ip(2)), at),
+      else -> Test.assert(False)
+    }
+    TestStory.homeLists(4, [])
+    TestStory.answers(4, pairing, 2)
+    Test.assert(TestStory.peer(2) == None)
+  })
+}
+
+// ---------------------------------------------------------------------------
+// The machine
+
+aMachineTakesAMembersOfferAndDialsIt[Test, Go]() {
+  onMachine(TestIsland.machine(), () -> {
+    Test.assertEqual(None, refusal(asks(beta, 2)))
+    TestStory.homeLists(3, [(beta, nearby)])
+    Test.assertEqual(Some(TestIsland.endpoint("192.168.7.22:51820")), TestStory.endpoint(beta))
+  })
+}
+
+aMachineLeavesHomesPeerAlone[Test, Go]() {
+  onMachine(TestIsland.machine(), () -> {
+    before = TestStory.peer(TestIsland.home)
+    TestStory.passes(2, 400)
+    Test.assert(!TestStory.isBusy(HomeKey) && !TestStory.isBusy(Members))
+    Test.assert(TestStory.peer(TestIsland.home) == before)
+    Test.assertEqual([], TestStory.restartsOf(TestIsland.home, 0))
+  })
+}
+
+aMachineRefusesStrangersAndLimitedMembers[Test, Go]() {
+  onMachine(TestIsland.machine(), () ->
+    Test.assertEqual(Some(PermissionDenied), refusal(asks(alpha, 2)))
+  )
+  limited = Settings(...TestIsland.machine(), limited = Set.fromArray([TestKeys.ip(beta)]))
+  onMachine(limited, () -> {
+    Test.assertEqual(Some(PermissionDenied), refusal(asks(beta, 2)))
+    Test.assert(TestStory.peer(beta) == None)
+  })
+}
+
+// The machine of an island whose only member is `beta`.
+onMachine[Go, r](Settings settings, fn[State<Story>, r]() action) {
+  TestStory.of(settings, () -> {
+    TestStory.comesOnto(0, ["192.168.7.20"])
+    TestStory.homeLists(1, [])
+    TestStory.comesBack(1, History, HistoryCame([TestIsland.firstRoster([beta])]))
+    action()
+  })
+}
+
+Array<Told> asks[State<Story>, Go](Int device, Int second) {
+  (offer, _) = offerTo(device, 2, second)
+  request = Wire.MachinePairRequest(offer = Some(PairMessage.toRequest(offer)))
+  TestStory.happens(
+    second,
+    Called(
+      ticket = Ticket(1),
+      origin = Network(from = Endpoint(ip = TestKeys.ip(device), port = 4000), proof = ""),
+      method = TestKeys.found(Array.get(Step.machine, 0)),
+      request = Protobuf.encode(request)
+    )
+  )
+}
+
+Option<Status> refusal(Array<Told> told) {
+  match told {
+    [(_, Answered(Err(error)))] -> Some(error.status),
+    else -> None
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rosters and streams
+
+aNewerRosterIsReadTheMomentHomeNamesIt[Test, Go]() {
+  TestStory.settled([], () -> {
+    directory = TestIsland.directory(TestStory.at(3), 2, [])
+    TestStory.comesBack(3, Directory, DirectoryCame(TestIsland.fromHome(directory)))
+    Test.assertEqual(Some((1, Straight)), history())
+    TestStory.comesBack(4, History, Failed(unavailable))
+    Test.assertEqual(Some((1, ThroughEdge)), history())
+  })
+}
+
+Option<(UInt64, Way)> history[State<Story>]() {
+  match TestStory.errand(History) {
+    Some(ReadHistory(after, way)) -> Some((after, way)),
+    else -> None
+  }
+}
+
+aDeviceThatIsAdmittedPairsWithHomeAtOnce[Test, Go]() {
+  TestStory.of(TestIsland.member(10), () -> {
+    TestStory.comesOnto(0, ["192.168.7.21"])
+    TestStory.comesBack(0, Rejoining, Done)
+    TestStory.comesBack(1, HomeKey, Failed(unavailable))
+    TestStory.comesBack(1, HomeKey, Failed(unavailable))
+    Test.assert(!TestStory.isBusy(HomeKey))
+    TestStory.comesBack(2, Members, members(Some(TestIsland.firstRoster([10])), []))
+    Test.assert(TestStory.isBusy(HomeKey))
+  })
+}
+
+anOlderDirectoryFromTheEdgeSaysNothing[Test, Go]() {
+  linked(() -> {
+    old = TestIsland.directory(TestStory.at(0), 1, [(beta, TestIsland.at("198.51.100.7:4000", []))])
+    held = Wire.WatchMembersResponse(
+      neighbours = [],
+      roster = None,
+      offers = [],
+      directory = Some(TestIsland.fromHome(old))
+    )
+    TestStory.comesBack(5, Members, MembersCame(held))
+    Test.assert(TestStory.isDirect(beta))
+  })
+}
+
+aQuietStreamIsGivenUpAndOpenedAgain[Test, Go]() {
+  TestStory.settled([], () -> {
+    numberOf = () ->
+      Functor.map(Map.get(State.get().node.errands, Directory), (running) -> running.number)
+    first = numberOf()
+    TestStory.passes(2, 61)
+    Test.assertEqual(first, numberOf())
+    TestStory.looks(61)
+    Test.assert(numberOf() != None && numberOf() != first)
+  })
+}
+
+aStreamThatFailsWaitsForTheLinkOrHalfAMinute[Test, Go]() {
+  TestStory.settled([], () -> {
+    TestStory.comesBack(5, Directory, Failed(unavailable))
+    TestStory.passes(6, 35)
+    Test.assert(!TestStory.isBusy(Directory))
+    TestStory.looks(35)
+    Test.assert(TestStory.isBusy(Directory))
+    TestStory.comesBack(36, Directory, Failed(unavailable))
+    // Home came back at another address.
+    State.update((story) -> Story(
+      ...story,
+      peers = Functor.map(story.peers, (peer) ->
+        if peer.publicKey == TestIsland.keyOf(TestIsland.home) {
+          WireGuard.Peer(...peer, endpoint = Some(TestIsland.endpoint("203.0.113.4:51820")))
+        } else {
+          peer
+        }
+      )
+    ))
+    TestStory.looks(37)
+    Test.assert(TestStory.isBusy(Directory))
+  })
+}
+
+// ---------------------------------------------------------------------------
+
+// The neighbour that leaves the offers to device 10, and the one that makes them.
+Int beta = TestIsland.after(10)
+
+Int alpha = TestIsland.before(10)
+
+Listing nearby = TestIsland.at("203.0.113.9:4000", ["172.17.0.1:51820", "192.168.7.22:51820"])
+
+RpcError unavailable = RpcError(status = Unavailable, message = "nobody is there")
+
+// Member 10 with a direct link to `beta`.
+linked[Go, r](fn[State<Story>, r]() action) {
+  TestStory.settled([(beta, nearby)], () -> {
+    TestStory.answers(1, NeighbourKey(TestIsland.keyOf(beta)), beta)
+    TestStory.looks(2)
+    TestStory.shakes(3, beta)
+    TestStory.looks(3)
+    action()
+  })
+}
+
+Report members(Option<Wire.SignedRoster> roster, Array<Wire.PairOffer> offers) {
+  MembersCame(Wire.WatchMembersResponse(neighbours = [], roster, offers, directory = None))
+}
+
+(Offer, Wire.PairOffer) offerOf[Go](Int device, Int second) {
+  offerTo(device, 10, second)
+}
+
+(Offer, Wire.PairOffer) offerTo[Go](Int device, Int to, Int second) {
+  (_, kem) = MlKem.oneTime()
+  proofKey = TestKeys.found(Pair.proofKey(TestKeys.privateKey(device), TestIsland.keyOf(to)))
+  offer =
+    Pair.offer(proofKey, TestIsland.keyOf(device), TestIsland.keyOf(to), kem, TestStory.at(second))
+  request = PairMessage.toRequest(offer)
+  message = Wire.PairOffer(
+    offer = 5,
+    fromKey = X25519.format(offer.from),
+    kemPublicKey = request.kemPublicKey,
+    proof = request.proof,
+    issuedUnix = request.issuedUnix
+  )
+  (offer, message)
+}

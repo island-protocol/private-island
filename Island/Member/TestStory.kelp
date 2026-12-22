@@ -1,0 +1,188 @@
+/// Stories for the tests of a member: events happen to it at times of the test's choosing, and the
+/// WireGuard beneath it only remembers. Times are seconds after the start.
+
+import Island.Calls (Delivery, Ticket, Told)
+import Island.Listing (Listing)
+import Island.Member.Node (Duty, Errand, Errands, Node, OwnKeys, Report, Settings)
+import Island.Member.Peers
+import Island.Member.Step (News, NodeMethod)
+import Island.Member.TestIsland
+import Island.Serving (Event)
+import Island.TestKeys
+import Island.TestWireGuard
+import Island.Wire
+import Lib.Ip (Endpoint)
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.WireGuard (Peer, PeerChange)
+import Lib.X25519
+import Std.Array
+import Std.Log (Log)
+import Std.Map
+import Std.Time (Instant)
+
+/// A device in a story, its WireGuard, and which peers were started afresh, and when.
+type Story(Node node, Array<Peer> peers, Array<(Int, Int)> restarts)
+
+Instant start = Time.fromUnix(1795700000)
+
+Instant at(Int second) {
+  Time.add(start, Time.seconds(second))
+}
+
+/// Runs the action on a device that has only just started.
+a of[Go, r](Settings settings, a fn[State<Story>, r]() action) {
+  device = TestIsland.wireGuard(10)
+  story = Story(node = Node.start(settings, device, start), peers = device.peers, restarts = [])
+  (result, _) = runState(story, action)
+  result
+}
+
+/// Runs the action on member 10 of an island with these other members, which has started, is paired
+/// and has read the roster and the directory.
+a settled[Go, r](Array<(Int, Listing)> others, a fn[State<Story>, r]() action) {
+  of(TestIsland.member(10), () -> {
+    comesOnto(0, ["192.168.7.21"])
+    comesBack(0, Rejoining, Done)
+    answers(0, HomeKey, TestIsland.home)
+    shakes(1, TestIsland.home)
+    shakes(1, TestIsland.edge)
+    looks(1)
+    members = [10] ++ Functor.map(others, ((device, _)) -> device)
+    comesBack(
+      1,
+      Members,
+      MembersCame(Wire.WatchMembersResponse(
+        neighbours = [],
+        roster = Some(TestIsland.firstRoster(members)),
+        offers = [],
+        directory = None
+      ))
+    )
+    homeLists(1, others)
+    action()
+  })
+}
+
+/// The event happens, and WireGuard is changed as the device wants it.
+Array<Told> happens[State<Story>, Go](Int second, Event<News, NodeMethod> event) {
+  before = State.get()
+  (told, node) = match Step.step(before.node, at(second), event) {
+    Errands.begin(_, _) -> (),
+    Errands.cancel(_) -> (),
+    OwnKeys.oneTime() -> MlKem.oneTime(),
+    OwnKeys.secretFor(key) -> MlKem.encapsulate(key),
+    Log.write(_, _, _) -> ()
+  }
+  changes = Peers.between(before.node, node)
+  removed = Array.filterMap(changes, (change) -> match change {
+    RemovePeer(publicKey) -> _numberOf(publicKey),
+    SetPeer(...) -> None
+  })
+  State.update((_) -> Story(
+    node,
+    peers = TestWireGuard.changed(before.peers, changes),
+    restarts = before.restarts ++ Functor.map(removed, (device) -> (second, device))
+  ))
+  told
+}
+
+/// The device looks at its WireGuard.
+looks[State<Story>, Go](Int second) {
+  _ = happens(second, Happened(Looked(State.get().peers)))
+  ()
+}
+
+/// It looks once a second, from one time up to another.
+passes[State<Story>, Go](Int from, Int to) {
+  Foldable.forEach(Array.range(from, to), looks)
+}
+
+/// It is on a network with these addresses now.
+comesOnto[State<Story>, Go](Int second, Array<String> addresses) {
+  held = Functor.map(addresses, (text) -> TestKeys.found(Ip.parse(text)))
+  _ = happens(second, Happened(NetworkChanged(held)))
+  ()
+}
+
+/// The errand with this duty has something to say. Nothing happens when there is none.
+comesBack[State<Story>, Go](Int second, Duty duty, Report report) {
+  match Map.get(State.get().node.errands, duty) {
+    Some(running) -> {
+      _ = happens(second, Happened(Reported(number = running.number, report)))
+      ()
+    },
+    None -> ()
+  }
+}
+
+/// The other end takes the offer that is out for this duty.
+answers[State<Story>, Go](Int second, Duty duty, Int device) {
+  offer = match errand(duty) {
+    Some(PairWithHome(offer, ...)) | Some(PairWith(offer, ...)) -> offer,
+    else -> unreachable("no offer is out")
+  }
+  (response, _) = TestIsland.answerOf(device, offer)
+  comesBack(second, duty, AnswerCame(response))
+}
+
+/// Home's directory lists these devices.
+homeLists[State<Story>, Go](Int second, Array<(Int, Listing)> devices) {
+  directory = TestIsland.directory(at(second), 1, devices)
+  comesBack(second, Directory, DirectoryCame(TestIsland.fromHome(directory)))
+}
+
+/// WireGuard has a handshake with the device.
+shakes[State<Story>](Int second, Int device) {
+  State.update((story) -> Story(
+    ...story,
+    peers = Functor.map(story.peers, (peer) ->
+      if peer.publicKey == TestIsland.keyOf(device) {
+        Peer(...peer, handshake = Some(Time.add(at(second), Time.milliseconds(100))))
+      } else {
+        peer
+      }
+    )
+  ))
+}
+
+/// What the device is busy with for this duty.
+Option<Errand> errand[State<Story>](Duty duty) {
+  Functor.map(Map.get(State.get().node.errands, duty), (running) -> running.errand)
+}
+
+Bool isBusy[State<Story>](Duty duty) {
+  Node.isBusy(State.get().node, duty)
+}
+
+Option<Peer> peer[State<Story>](Int device) {
+  Foldable.find(State.get().peers, (one) -> one.publicKey == TestIsland.keyOf(device))
+}
+
+/// Where WireGuard looks for the device.
+Option<Endpoint> endpoint[State<Story>](Int device) {
+  Monad.flatMap(peer(device), (one) -> one.endpoint)
+}
+
+Option<Key> keyWith[State<Story>](Int device) {
+  Monad.flatMap(peer(device), (one) -> one.presharedKey)
+}
+
+/// Whether the device's address is reached straight.
+Bool isDirect[State<Story>](Int device) {
+  match peer(device) {
+    Some(one) -> one.allowed == [Ip.alone(TestKeys.ip(device))],
+    None -> False
+  }
+}
+
+/// When the peer was started afresh, from this time on.
+Array<Int> restartsOf[State<Story>](Int device, Int from) {
+  Array.filterMap(State.get().restarts, ((second, one)) ->
+    if one == device && second >= from { Some(second) } else { None }
+  )
+}
+
+Option<Int> _numberOf(X25519.PublicKey publicKey) {
+  Foldable.find(Array.range(1, 31), (device) -> TestIsland.keyOf(device) == publicKey)
+}

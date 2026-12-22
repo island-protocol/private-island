@@ -4,6 +4,7 @@
 /// readings into what changed between them. Nothing else looks at handshakes.
 
 import Lib.Ip (Endpoint)
+import Lib.WireGuard (Peer)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Map (Map)
@@ -41,6 +42,11 @@ type Life =
 
 /// WireGuard rejects a session that has gone this long without a handshake.
 Duration silence = Time.seconds(180)
+
+/// What WireGuard says of a peer that matters here.
+Reading readingOf(Peer peer) {
+  Reading(peer = peer.publicKey, endpoint = peer.endpoint, handshake = peer.handshake)
+}
 
 /// The transitions that a new reading of the whole interface shows, each reported once.
 (Array<Transition>, Links) read(Links links, Instant now, Array<Reading> readings) {
