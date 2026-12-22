@@ -102,9 +102,11 @@ is counted; "Kelp" is an estimate, to be replaced by real numbers.
 | Go inside the apps | 369 | 200 | one packet reader for the filter and the resolver |
 | New in `lib/`, for every Kelp program | | 1,050 | |
 
-The first module says to be careful: 100 lines against 42, or about 57 with the
-rules the Haskell keeps elsewhere. Pure rules do not shrink. The saving is in
-what surrounds them.
+**Counted so far:** the pure core is 1,621 lines, against about 1,660 for the
+Haskell it replaces, 139 of those the word list. So pure rules do not shrink, as
+expected; the saving has to come from what surrounds them, which is not written
+yet. The wrappers written so far are 626 lines. The message types, 327 lines, are
+generated.
 
 ## Libraries
 
@@ -112,9 +114,11 @@ Each is wrapped once as `Lib.*`, with Kelp types only.
 
 | Wrapper | Go package | Instead of | Why |
 |---|---|---|---|
-| `Crypto` | `crypto/mlkem`, `mldsa`, `ed25519`, `ecdh`, `hkdf`, `hmac`, `subtle` | circl for all | the standard library |
-| `Crypto`, sealing | `x/crypto/chacha20poly1305` | `crypto/hpke` | the protocol fixes the construction |
-| `Crypto`, old key files | `cloudflare/circl` | converting the files | below |
+| `Key`, `X25519`, `Ed25519`, `MlKem`, `MlDsa`, `Hash` | `crypto/...` | circl for all | the standard library, where it can |
+| `Key`, derivation | `x/crypto/hkdf` | `crypto/hkdf` | the standard one takes its info as text, and ours is keys |
+| `Sealing` | `x/crypto/chacha20poly1305` | `crypto/hpke` | the protocol fixes the construction |
+| `MlKem` and `MlDsa`, private keys on disk | `cloudflare/circl` | converting the files | below |
+| `Ip`, `Hex`, `Base64`, `Query` | `net/netip`, `encoding/...`, `net/url` | | the standard library |
 | `Protobuf` | `google.golang.org/protobuf`, `protowire` | `protoc-gen-go` structs | `protoc-gen-kelp` writes Kelp types with the field numbers, and derivation does the rest; no conversion code |
 | `Rpc` | `connectrpc.com/connect` | `grpc-go` | serves gRPC, gRPC-Web and Connect on `net/http`, as today's server does |
 | `Sqlite` | `modernc.org/sqlite` | `mattn/go-sqlite3` | no C, so one static binary |
@@ -135,8 +139,9 @@ keys circl made. Keys that live only in memory use the standard library.
 
 ## Secrets in memory
 
-Private and shared keys are opaque handles inside `Lib.Crypto`: no `Show`, no
-way to a `String`. Generation, encapsulation, derivation and signing run inside
+Private and shared keys are opaque, without `Show`. Their bytes leave only as a
+`Secret`, so `expose` marks each such place: writing a key file, and handing a key
+to the kernel. Generation, encapsulation, derivation and signing run inside
 Go 1.27's `runtime/secret` where the build turns it on
 (`GOEXPERIMENT=runtimesecret`, Linux on x86-64 and ARM); without it the same code
 runs without erasure. A handle is dropped as soon as the protocol allows; a
@@ -194,7 +199,8 @@ length. The JNI file stays in C.
 - **Vectors:** every value in `vectors.json`, byte for byte; `vectors-check`
   covers these tests too.
 - **Rules:** the meaning of every Hedgehog property and unit test.
-- **Differential:** the Haskell core and this one on the same random inputs.
+- **Differential:** the Haskell core and this one on the same random inputs
+  (`Differential/`): labels, addresses, candidates, ladders, links, access lines.
 - **Keys:** files written by OpenSSL are read here, and the reverse.
 - **In place:** a state directory goes from Haskell to Kelp and back.
 - **Machines:** today's NixOS tests, unchanged, with either server on either
@@ -205,7 +211,7 @@ length. The JNI file stays in C.
 
 ## Order
 
-1. The core and `Lib.Crypto`.
+1. The core and the crypto wrappers.
 2. `Protobuf`, `Rpc`, `Sqlite`, then the coordinator beside a Haskell agent.
 3. `WireGuard`, `Network`, `Firewall`, then the agent.
 4. `follow`, `machine`, SSH and the commands.
@@ -222,3 +228,12 @@ Each is a recommendation, open to a ruling.
   nothing, and the limit per source still counts it.
 - An address with leading zeros (`10.20.0.021`) is refused everywhere; today a
   roster refuses it and a configuration does not.
+
+## Questions about the protocol
+
+- **A limited member learns when every other device was last at home.** Home leaves
+  the others out of `seen` for it, but `heard` carries everybody's key and last
+  handshake, in the Haskell and, as it stands, here. The protocol says a limited
+  member is shown no neighbours on `WatchMembers`, and does not speak of `heard`.
+  I would leave them out there too; the apps would then show such a member no
+  "heard 20 s ago" for devices it cannot reach anyway.
