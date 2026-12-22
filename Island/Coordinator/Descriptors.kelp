@@ -6,13 +6,14 @@
 /// approval, as those are that members bring.
 
 import Island.Approval (CarriedNetwork)
-import Island.Coordinator.Edge (Deployment, Descriptors, Edge)
+import Island.Coordinator.Edge (Deployment, Descriptors, Edge, Settings)
 import Island.Deployment (DeploymentError)
 import Island.Network (Network)
 import Island.NetworkChange
 import Island.Roster (NetworkDigest)
 import Island.Wire (OfferNetworkRequest, OfferNetworkResponse)
 import Lib.Hex
+import Lib.MlKem
 import Lib.Rpc (RpcError, Status)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -94,6 +95,13 @@ approve[State<Edge>](CarriedNetwork network) {
   _change((descriptors) ->
     Descriptors(...descriptors, known = Map.insert(descriptors.known, digest, bytes), offered = [])
   )
+}
+
+/// Whether the edge can stand behind the descriptor: it names the edge's own keys and home's.
+Bool isOfThisEdge(Network network, Settings settings) {
+  network.edge.kem == MlKem.toBytes(MlKem.publicOf(settings.kem)) &&
+    network.edge.publicKey == settings.edgeKey &&
+    network.hub.publicKey == settings.hubKey
 }
 
 /// The operator's descriptor in a file. It is read whenever it is asked for, since the operator may

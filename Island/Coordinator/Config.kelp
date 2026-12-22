@@ -158,8 +158,8 @@ StoredKey _kemKey[Go, Fail<ConfigError>](String folder) {
     () -> {
       if File.info(path) == None {
         made = MlKem.stored()
-        File.createFolder(folder)
-        File.writeBytes(path, expose(MlKem.storedToBytes(made)))
+        File.createPrivateFolder(folder)
+        File.writePrivate(path, expose(MlKem.storedToBytes(made)))
         File.writeBytes("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)))
       }
       File.readBytes(path)

@@ -3,19 +3,6 @@ module github.com/island-protocol/kelp-island
 go 1.27
 
 require (
-	connectrpc.com/connect v1.21.1
-	github.com/cloudflare/circl v1.6.5
-	github.com/cosmos/go-bip39 v1.0.0
-	github.com/vishvananda/netlink v1.3.1
-	golang.org/x/crypto v0.62.0
-	golang.org/x/net v0.65.0
-	golang.org/x/sys v0.51.0
-	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
-	google.golang.org/protobuf v1.36.12
-	modernc.org/sqlite v1.64.0
-)
-
-require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -32,4 +19,17 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
+)
+
+require (
+	connectrpc.com/connect v1.21.1
+	github.com/cloudflare/circl v1.6.5
+	github.com/cosmos/go-bip39 v1.0.0
+	github.com/vishvananda/netlink v1.3.1
+	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
+	google.golang.org/protobuf v1.36.12
+	modernc.org/sqlite v1.64.0
 )

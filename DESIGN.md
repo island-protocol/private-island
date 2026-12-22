@@ -276,8 +276,6 @@ Each is a recommendation, open to a ruling.
 - The certificate for enrolment, made at the first start. Until then it needs one
   that exists, or enrolment without TLS.
 - Making its own tunnel, as `install` configures it. It refuses to start with one.
-- The check at the start that the network descriptor names the edge's own keys.
-- File modes: private files have the mode that the unit's `UMask` gives them.
 - The commands `install`, `locks`, `network`, `kem-keygen` and `offer-recovery`, the
   QR code of an invitation, and options in any order.
 - Private island's machine tests.

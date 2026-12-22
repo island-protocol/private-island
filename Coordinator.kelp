@@ -4,7 +4,7 @@
 ///     island-coordinator invite [--pin] [--address <address>]
 ///     island-coordinator revoke --public-key <key>
 
-import Island.Coordinator.Config
+import Island.Coordinator.Config (Config)
 import Island.Coordinator.Descriptors
 import Island.Code
 import Island.Coordinator.Edge (Deployment, Secrets, Settings)
@@ -18,6 +18,7 @@ import Lib.Rpc (Address, Connection, Options, RpcError, Security, SourcePort, Ta
 import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
 import Lib.WireGuard (WireGuard)
+import Std.File (FileError)
 import Std.Log (Log, LogLevel)
 import Std.Process
 import Std.Random (Random)
@@ -47,6 +48,7 @@ main[Go, Async]() {
 
 _run[Go, Async, Fail<Trouble>](String path) {
   config = _or(try(() -> Config.load(path)), Config.errorMessage)
+  _checkDescriptor(config)
   opened = try(() -> Sqlite.open(config.database, () -> {
     edge = _or(
       try(() -> {
@@ -59,6 +61,22 @@ _run[Go, Async, Fail<Trouble>](String path) {
     _or(try(() -> _handled(config.network, () -> Server.run(config, edge))), Server.errorMessage)
   }))
   _or(opened, Sqlite.errorMessage)
+}
+
+// A descriptor that is there and cannot be served stops the program: devices would join with keys
+// that nobody has. It may also be put in place later.
+_checkDescriptor[Go, Fail<Trouble>](Config config) {
+  there = Monad.flatMap(config.network, (path) ->
+    if _or(try(() -> File.info(path)), File.errorMessage) == None { None } else { Some(path) }
+  )
+  match there {
+    Some(path) -> match Log.run(LogInfo, () -> Descriptors.configuredIn(path)) {
+      Some(network) if Descriptors.isOfThisEdge(network, config.settings) -> (),
+      Some(_) -> fail(Trouble(words = "${path} names other keys than this edge has")),
+      None -> fail(Trouble(words = "${path} is no network descriptor"))
+    },
+    None -> ()
+  }
 }
 
 // The real world behind the server's effects.
