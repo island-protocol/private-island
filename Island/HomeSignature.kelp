@@ -1,0 +1,21 @@
+/// What home signs besides rosters: its directory, and its answers to pair offers. Both halves of the
+/// directory key, which the network descriptor pins, have to be right.
+
+import Island.LockKey (Signature)
+import Island.Network (DirectoryKey)
+import Lib.Ed25519
+import Lib.MlDsa
+import Std.Bytes (Bytes)
+
+type HomeSignature(Bytes ed25519, Bytes mlDsa)
+
+/// The two halves without the signer, whom everybody knows.
+HomeSignature of(Signature signature) {
+  HomeSignature(ed25519 = signature.ed25519, mlDsa = signature.mlDsa)
+}
+
+/// Whether home signed the message.
+Bool isSigned(DirectoryKey home, Bytes message, HomeSignature signature) {
+  Ed25519.isSigned(home.ed25519, message, signature.ed25519) &&
+    MlDsa.isSigned(home.mlDsa, message, signature.mlDsa)
+}

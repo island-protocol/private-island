@@ -1,0 +1,145 @@
+/// The keys of one's own link to the edge, for a member and for home alike.
+///
+/// The link gets a new key every two minutes. The edge agrees it first, and uses it from the moment
+/// it takes the confirmation. When that has no answer, nobody here knows which key the edge is on:
+/// the new one is used and the old one kept. A link that then stays silent is tried on every key the
+/// edge may hold, its base among them.
+
+import Island.EdgeLink
+import Island.Links
+import Lib.Key (Key)
+import Std.Array
+import Std.Time (Duration, Instant)
+
+type EdgeKeys(
+  /// The key that enrolment gave the link.
+  Key base,
+  /// The key in use, and since when.
+  Key key,
+  Instant since,
+  /// Other keys that the edge may be on, the likeliest first.
+  Array<Key> fallbacks,
+  /// When a new key was last asked for.
+  Instant asked,
+  Option<Rotation> rotation
+)
+
+/// A new key on its way.
+type Rotation =
+  | Asked
+  /// The edge knows the key and is asked to use it.
+  | Confirming(Agreed)
+  /// Nobody answered that. It is asked again when the link has news, and at the deadline.
+  | Unconfirmed(Agreed)
+
+type Agreed(UInt64 number, Key key, Instant deadline)
+
+/// What to ask the edge for.
+type Request = NewKey | Confirmation(UInt64 number)
+
+/// How long a key may wait to be confirmed.
+Duration patience = Time.minutes(1)
+
+/// A link that starts on this key. `fallbacks` are other keys that the edge may be on since the
+/// last run.
+EdgeKeys start(Key base, Key key, Array<Key> fallbacks, Instant now) {
+  EdgeKeys(base, key, since = now, fallbacks, asked = now, rotation = None)
+}
+
+/// What follows from a look at the link. `hasNews` says that it handshook or moved since the last.
+/// The key changes when the link was silent for too long on this one.
+(Option<Request>, EdgeKeys) look(
+  EdgeKeys keys,
+  Duration every,
+  Option<Instant> handshake,
+  Bool hasNews,
+  Instant now
+) {
+  proven = _proven(keys, handshake, now)
+  isDue = Links.isFresh(handshake, now) && Time.add(keys.asked, every) <= now
+  match proven.rotation {
+    None if isDue -> (Some(NewKey), EdgeKeys(...proven, asked = now, rotation = Some(Asked))),
+    Some(Unconfirmed(agreed)) if hasNews || agreed.deadline <= now -> (
+      Some(Confirmation(number = agreed.number)),
+      EdgeKeys(...proven, rotation = Some(Confirming(agreed)))
+    ),
+    else -> (None, proven)
+  }
+}
+
+/// The edge agreed a new key: this is the secret, and the number to confirm it by.
+(Option<Request>, EdgeKeys) agreed(EdgeKeys keys, UInt64 number, Key secret, Instant now) {
+  match keys.rotation {
+    Some(Asked) -> {
+      next = EdgeLink.rotated(keys.base, secret)
+      agreement = Agreed(number, key = next, deadline = Time.add(now, patience))
+      (Some(Confirmation(number)), EdgeKeys(...keys, rotation = Some(Confirming(agreement))))
+    },
+    else -> (None, keys)
+  }
+}
+
+/// The edge uses the new key, and so does this end.
+EdgeKeys confirmed(EdgeKeys keys, Instant now) {
+  match keys.rotation {
+    Some(Confirming(agreed)) -> _on(keys, agreed.key, [], now),
+    else -> keys
+  }
+}
+
+/// The edge has no new key to offer, or does not know the one to confirm.
+EdgeKeys refused(EdgeKeys keys) {
+  EdgeKeys(...keys, rotation = None)
+}
+
+/// Nobody answered the confirmation.
+EdgeKeys unanswered(EdgeKeys keys, Instant now) {
+  match keys.rotation {
+    Some(Confirming(agreed)) if agreed.deadline <= now -> _on(keys, agreed.key, [keys.key], now),
+    Some(Confirming(agreed)) -> EdgeKeys(...keys, rotation = Some(Unconfirmed(agreed))),
+    else -> keys
+  }
+}
+
+/// The edge put the link back on its base.
+EdgeKeys onBase(EdgeKeys keys, Instant now) {
+  _on(keys, keys.base, [], now)
+}
+
+/// Every key that the edge may be on, the likeliest first: what to keep for the next start.
+Array<Key> possible(EdgeKeys keys) {
+  next = match keys.rotation {
+    Some(Confirming(agreed)) | Some(Unconfirmed(agreed)) -> [agreed.key],
+    Some(Asked) | None -> []
+  }
+  _distinct(next ++ [keys.key] ++ keys.fallbacks)
+}
+
+EdgeKeys _on(EdgeKeys keys, Key key, Array<Key> fallbacks, Instant now) {
+  EdgeKeys(...keys, key, since = now, fallbacks, rotation = None)
+}
+
+// A handshake on the key in use proves it. Without one the next key gets its turn, and this one goes
+// to the end.
+EdgeKeys _proven(EdgeKeys keys, Option<Instant> handshake, Instant now) {
+  isProven = match handshake {
+    Some(at) -> at > keys.since,
+    None -> False
+  }
+  isOver = Time.add(keys.since, Links.silence) <= now && !Links.isFresh(handshake, now)
+  others = Array.filter(_distinct(keys.fallbacks ++ [keys.base]), (key) -> key != keys.key)
+  if isProven && !isOver {
+    EdgeKeys(...keys, fallbacks = [])
+  } else {
+    match others {
+      [next, ...rest] if isOver -> _on(keys, next, rest ++ [keys.key], now),
+      else -> keys
+    }
+  }
+}
+
+Array<Key> _distinct(Array<Key> keys) {
+  Foldable.fold(keys, [], (kept, key) ->
+    if Array.contains(kept, key) { kept } else { kept ++ [key] }
+  )
+}

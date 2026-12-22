@@ -1,0 +1,97 @@
+import Island.Directory (Directory, Heard, LogDrain, Seen, Service)
+import Island.DirectoryMessage
+import Island.HomeSignature
+import Island.Listing (Listing, Start)
+import Island.LockKey (Role)
+import Island.Network (DirectoryKey)
+import Island.Roster (RosterDigest)
+import Island.TestKeys (Signer)
+import Island.Wire
+import Lib.Ip (Endpoint, Prefix)
+import Std.Array
+import Std.Bytes
+import Std.Time (Instant)
+
+aDirectoryArrivesAsHomeSignedIt[Test, Go]() {
+  Test.assertEqual(Some(directory), read(home, now, signedBy(home)))
+}
+
+onlyHomesSignatureCounts[Test, Go]() {
+  Test.assertEqual(None, read(home, now, signedBy(TestKeys.signer(2, "other", Device))))
+}
+
+aChangedDirectoryIsRefused[Test, Go]() {
+  other = DirectoryMessage.encode(Directory(...directory, rosterVersion = 8))
+  Test.assertEqual(
+    None,
+    read(home, now, Wire.SignedDirectory(...signedBy(home), directory = other))
+  )
+}
+
+aDirectoryIsBelievedForFiveMinutes[Test, Go]() {
+  signed = signedBy(home)
+  Test.assert(read(home, Time.add(now, Time.seconds(299)), signed) != None)
+  Test.assertEqual(None, read(home, Time.add(now, Time.seconds(300)), signed))
+}
+
+aCandidateInsideTheIslandIsLeftOut[Test]() {
+  candidates = [endpoint("10.20.0.5:51820"), endpoint("192.168.7.5:51820")]
+  Test.assertEqual(
+    [endpoint("192.168.7.5:51820")],
+    DirectoryMessage.fromCandidates(island, Functor.map(candidates, DirectoryMessage.toCandidate))
+  )
+}
+
+Signer home = TestKeys.signer(1, "home", Device)
+
+Prefix island = TestKeys.found(Ip.parsePrefix("10.20.0.0/24"))
+
+Instant now = Time.fromUnix(1795700000)
+
+Directory directory = Directory(
+  issued = now,
+  seen = [
+    Seen(
+      publicKey = TestKeys.publicKey(10),
+      listing = Listing(
+        seen = endpoint("203.0.113.9:4000"),
+        candidates = [endpoint("192.168.7.21:51820")],
+        start = Some(Start(Bytes.fromArray([1, 2])))
+      )
+    ),
+    Seen(
+      publicKey = TestKeys.publicKey(11),
+      listing = Listing(seen = endpoint("[2001:db8::1]:51820"), candidates = [], start = None)
+    )
+  ],
+  heard = [
+    Heard(publicKey = TestKeys.publicKey(10), handshake = Some(Time.fromUnix(1795699990))),
+    Heard(publicKey = TestKeys.publicKey(12), handshake = None)
+  ],
+  rosterVersion = 7,
+  roster = Some(RosterDigest(Bytes.fromArray(Array.repeat(9, 32)))),
+  home = Some(endpoint("203.0.113.1:51820")),
+  homeCandidates = [endpoint("192.168.7.5:51820")],
+  homeName = "gateway",
+  services = [Service(address = TestKeys.ip(1), name = "notes", url = "https://notes.example")],
+  logDrain = Some(LogDrain(
+    url = "https://logs.example",
+    x25519 = Bytes.fromArray([1]),
+    kem = Bytes.fromArray([2])
+  ))
+)
+
+Wire.SignedDirectory signedBy[Go](Signer signer) {
+  bytes = DirectoryMessage.encode(directory)
+  signature = LockKey.sign(signer.signing, DirectoryMessage.signedBytes(bytes))
+  DirectoryMessage.toWire(bytes, HomeSignature.of(signature))
+}
+
+Option<Directory> read(Signer signer, Instant at, Wire.SignedDirectory signed) {
+  key = DirectoryKey(ed25519 = signer.key.ed25519, mlDsa = signer.key.mlDsa)
+  DirectoryMessage.verified(key, island, at, signed)
+}
+
+Endpoint endpoint(String text) {
+  TestKeys.found(Ip.parseEndpoint(text))
+}

@@ -1,0 +1,52 @@
+import Island.HomeSignature (HomeSignature)
+import Island.Pair (Answer, Offer)
+import Island.PairMessage
+import Island.TestKeys
+import Island.Wire
+import Lib.MlKem
+import Lib.X25519
+import Std.Bytes
+import Std.Time
+
+anOfferArrivesAsItWasMade[Test, Go]() {
+  offer = made()
+  Test.assert(PairMessage.fromRequest(offer.from, PairMessage.toRequest(offer)) == Some(offer))
+}
+
+anOfferArrivesThroughTheEdge[Test, Go]() {
+  offer = made()
+  request = PairMessage.toRequest(offer)
+  relayed = Wire.PairOffer(
+    offer = 5,
+    fromKey = X25519.format(offer.from),
+    kemPublicKey = request.kemPublicKey,
+    proof = request.proof,
+    issuedUnix = request.issuedUnix
+  )
+  Test.assert(PairMessage.relayedTo(offer.to, relayed) == Some(offer))
+}
+
+anOfferWithoutAKeyIsNone[Test, Go]() {
+  request = Wire.PairRequest(...PairMessage.toRequest(made()), kemPublicKey = Bytes.fromArray([1]))
+  Test.assert(PairMessage.fromRequest(TestKeys.publicKey(10), request) == None)
+}
+
+anAnswerArrivesWithHomesSignature[Test]() {
+  answer = Answer(ciphertext = Bytes.fromArray([1]), proof = Bytes.fromArray([2]))
+  signature = HomeSignature(ed25519 = Bytes.fromArray([3]), mlDsa = Bytes.fromArray([4]))
+  Test.assertEqual(
+    (answer, signature),
+    PairMessage.fromResponse(PairMessage.toResponse(answer, Some(signature)))
+  )
+}
+
+Offer made[Go]() {
+  (_, kem) = MlKem.oneTime()
+  Pair.offer(
+    TestKeys.sharedKey(1),
+    TestKeys.publicKey(10),
+    TestKeys.publicKey(11),
+    kem,
+    Time.fromUnix(1795700000)
+  )
+}

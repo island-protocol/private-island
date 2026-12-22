@@ -1,0 +1,97 @@
+/// Following the chain of rosters: where it starts, and what comes next.
+
+import Island.Approval (Approved, Refusal, SignedRoster, Trust)
+import Island.LockKey (LockKey)
+import Island.Network (Network)
+import Island.Pool (Pool)
+import Island.Roster (Policy, RosterDigest)
+import Island.RosterMessage (MessageError)
+import Island.Wire
+import Lib.Hex
+import Lib.Ip (Ip)
+import Lib.X25519 (PublicKey)
+import Std.Bytes
+import Std.Json (JsonError)
+import Std.Set
+
+/// Why a roster does not become the next of the chain.
+type NotTaken = Malformed(MessageError) | Refused(Refusal)
+
+/// What the operator of a machine without a network descriptor pins, `--trust`.
+type Pinned(Trust trust, Ip hubAddress, UInt16 hubPort)
+
+type PinnedError = NotJson(JsonError) | MalformedDigest
+
+type _Written(
+  Array<LockKey> lockKeys,
+  Option<UInt64> minRosterVersion,
+  Pool pool,
+  Array<PublicKey> reservedKeys,
+  Array<Ip> reservedAddresses,
+  Ip hubAddress,
+  UInt16 deliverPort,
+  Option<String> rosterDigest
+)
+
+/// Where the chain starts for a device that goes by this descriptor.
+Trust trustOf(Network network) {
+  Network(hub, edge, machines, ...) = network
+  machineKeys = Functor.map(machines, (machine) -> machine.publicKey)
+  machineAddresses = Functor.map(machines, (machine) -> machine.address)
+  Trust(
+    policy = Policy(
+      pool = network.pool,
+      reservedKeys = Set.fromArray([hub.publicKey, edge.publicKey] ++ machineKeys),
+      reservedAddresses = Set.fromArray([hub.address, edge.address] ++ machineAddresses),
+      floor = network.floor
+    ),
+    genesis = network.lockKeys,
+    pinned = network.firstRoster
+  )
+}
+
+/// Reads a trust file.
+Pinned parse[Fail<PinnedError>](String text) {
+  _Written written = mapError(() -> Json.decode(text), NotJson)
+  pinned = Functor.map(written.rosterDigest, (digest) -> match Hex.decode(digest) {
+    Some(bytes) if Bytes.length(bytes) == 32 -> RosterDigest(bytes),
+    else -> fail(MalformedDigest)
+  })
+  policy = Policy(
+    pool = written.pool,
+    reservedKeys = Set.fromArray(written.reservedKeys),
+    reservedAddresses = Set.fromArray(written.reservedAddresses),
+    floor = getOr(written.minRosterVersion, 0)
+  )
+  Pinned(
+    trust = Trust(policy, genesis = written.lockKeys, pinned),
+    hubAddress = written.hubAddress,
+    hubPort = written.deliverPort
+  )
+}
+
+String errorMessage(PinnedError error) {
+  match error {
+    NotJson(reason) -> "the trust file does not read: ${Json.errorMessage(reason)}",
+    MalformedDigest -> "the trust file's rosterDigest is not 64 hexadecimal digits"
+  }
+}
+
+/// The chain with the roster in the message at its end. The one that is there already changes nothing.
+Approved take[Fail<NotTaken>](Trust trust, Option<Approved> held, Wire.SignedRoster message) {
+  match held {
+    Some(approved) if approved.signed.bytes == message.roster -> approved,
+    else -> {
+      SignedRoster signed = mapError(() -> RosterMessage.fromWire(message), Malformed)
+      mapError(() -> Approval.approve(trust, held, signed), Refused)
+    }
+  }
+}
+
+/// The version at the end of the chain, 0 before the first.
+UInt64 versionOf(Option<Approved> held) {
+  match held {
+    Some(approved) -> approved.signed.roster.version,
+    None -> 0
+  }
+}

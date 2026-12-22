@@ -1,0 +1,53 @@
+/// Calls to the edge over the island. Each carries the proof that it comes from the owner of a link.
+
+import Island.EdgeLink
+import Lib.Ip (Ip)
+import Lib.Key (Key)
+import Lib.Protobuf (Message)
+import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Streaming, Target, Unary)
+import Std.Map
+import Std.Time (Clock, Duration, Instant)
+
+/// Where the edge serves the caller, and the base key of the caller's link.
+type EdgeAccess(Ip address, UInt16 port, Security security, Key base)
+
+/// How long a call may take.
+Duration patience = Time.seconds(15)
+
+/// Calls the method once.
+a ask[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
+  EdgeAccess edge,
+  Unary<q, a> method,
+  q request
+) {
+  options = _options(edge, method.path, Some(patience))
+  Rpc.connect(_target(edge), (connection) -> Rpc.call(connection, method, request, options))
+}
+
+/// Runs the action on each message of a stream until that ends. `Island.Watching` says when one that
+/// does not end is lost.
+watch[Go, Async, Fail<RpcError>, Message<q>, Message<a>, r](
+  EdgeAccess edge,
+  Streaming<q, a> method,
+  q request,
+  fn[Fail<RpcError>, r](a) action
+) {
+  options = _options(edge, method.path, None)
+  Rpc.connect(_target(edge), (connection) ->
+    Rpc.receive(connection, method, request, options, action)
+  )
+}
+
+Target _target(EdgeAccess edge) {
+  Target(
+    address = Host(host = Ip.format(edge.address), port = edge.port),
+    security = edge.security,
+    source = AnyPort
+  )
+}
+
+Options _options[Go](EdgeAccess edge, String path, Option<Duration> deadline) {
+  now = Time.runClock(() -> Clock.now())
+  proof = EdgeLink.callHeader(edge.base, path, now)
+  Options(deadline, headers = Map.fromArray([("island-call", proof)]), message = 1024 * 1024)
+}
