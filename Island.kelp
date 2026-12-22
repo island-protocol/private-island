@@ -4,6 +4,7 @@ import Island.Commands.CommandLine (Request)
 import Island.Commands.Join
 import Island.Commands.LockFolder
 import Island.Commands.NetworkCommand
+import Island.Commands.Operator
 import Island.Commands.RosterCommand
 import Island.Commands.Signing
 import Island.Journal
@@ -33,13 +34,13 @@ _answer[Go, Async, Fail<Trouble>](Request request) {
     TakePart(serving) -> Member.machine(serving),
     SignRoster(trust, signers, change) -> {
       home = Signing.pinnedIn(trust)
-      Signing.atTerminal(() ->
+      Operator.run(() ->
         Signing.callingHome(home, () -> RosterCommand.run(home.trust, signers, change))
       )
     },
     ChangeNetwork(trust, options, step) -> {
       home = Signing.pinnedIn(trust)
-      Signing.atTerminal(() ->
+      Operator.run(() ->
         Signing.callingHome(home, () -> NetworkCommand.run(home.trust, options, step))
       )
     },

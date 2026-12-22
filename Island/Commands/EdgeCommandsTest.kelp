@@ -1,0 +1,106 @@
+/// The edge operator's commands, against a coordinator behind its real socket.
+
+import Island.Commands.EdgeCommands (Question, Request)
+import Island.Commands.Join (Way)
+import Island.Commands.JoinTest (Running)
+import Island.Commands.LockFolder
+import Island.Commands.SigningTest
+import Island.InviteLink
+import Island.LockKey (Role)
+import Island.Network
+import Island.TestKeys
+import Island.Trouble (Trouble)
+import Lib.Base64
+import Lib.Flags
+import Lib.MlKem
+import Lib.X25519
+import Std.Array
+import Std.File (FileError)
+import Std.String
+
+anInvitationIsShownWithItsCode[Test, Go, Async]() {
+  JoinTest.withEdge(True, (edge) -> {
+    said = asking(edge, Invite(hasPin = True, address = Some(TestKeys.ip(15))))
+    match Functor.map(said, (lines) -> Functor.map(lines, (line) -> String.splitOnce(line, " "))) {
+      Ok([Some(("code", code)), Some(("pin", pin)), Some(("invite", text)), _]) -> {
+        Test.assertEqual((48, 4), (String.length(code), String.length(pin)))
+        link = TestKeys.found(InviteLink.parse(text))
+        joined = JoinTest.joined(edge, 11, Invited(link, networkFile = None))
+        Test.assertEqual(Ok(TestKeys.ip(15)), Functor.map(joined, (member) -> member.address))
+      },
+      else -> Test.assert(False)
+    }
+  })
+}
+
+aRecoveryKeyIsOfferedAndListed[Test, Go, Async]() {
+  JoinTest.withEdge(True, (edge) -> {
+    folder = "${edge.folder}/paper"
+    key = match try(() -> LockFolder.makeRecovery(folder, "paper")) {
+      Ok(made) -> made,
+      Err(Trouble(words)) -> unreachable(words)
+    }
+    fingerprint = LockKey.formatFingerprint(LockKey.fingerprintOf(key))
+    Test.assertEqual(Ok([]), asking(edge, ShowLocks))
+    Test.assertEqual(Ok([fingerprint]), asking(edge, OfferRecovery(folder)))
+    listed = Functor.map(asking(edge, ShowLocks), (lines) ->
+      Functor.map(lines, (line) -> Array.slice(String.split(line, "\t"), 0, 2))
+    )
+    Test.assertEqual(Ok([["paper", fingerprint]]), listed)
+  })
+}
+
+onlyADeviceThatJoinedIsRevoked[Test, Go, Async]() {
+  JoinTest.withEdge(False, (edge) -> {
+    unknown = Err(Trouble(words = "not found: no enrolled device has this key"))
+    device = Revoke(TestKeys.publicKey(11))
+    Test.assertEqual(unknown, asking(edge, device))
+    link = TestKeys.found(InviteLink.parse(JoinTest.invite(edge).text))
+    _ = JoinTest.joined(edge, 11, Invited(link, networkFile = None))
+    Test.assertEqual(Ok([]), asking(edge, device))
+    Test.assertEqual(unknown, asking(edge, device))
+  })
+}
+
+theKeyOfEnrolmentIsMadeOnce[Test, Go]() {
+  folder = (String parent) -> "${parent}/kem"
+  said = try(() -> File.temporary((parent) -> {
+    keygen = () -> {
+      (made, conversation) =
+        SigningTest.conversing([], () -> try(() -> EdgeCommands.kemKeygen(folder(parent))))
+      Test.assertEqual(Ok(()), made)
+      conversation.said
+    }
+    first = keygen()
+    Test.assertEqual(first, keygen())
+    Test.assertEqual(first, [Base64.encode(File.readBytes("${folder(parent)}/kem.pub"))])
+    Functor.map(first, (line) -> Monad.flatMap(Base64.decode(line), MlKem.parse) != None)
+  }))
+  Test.assertEqual(Ok([True]), said)
+}
+
+optionsComeInAnyOrder[Test]() {
+  asked = (String line) -> try(() -> Flags.parse(EdgeCommands.commandLine, String.words(line)))
+  invited = (String socket) ->
+    Ok(Ask(socket, question = Invite(hasPin = True, address = Some(TestKeys.ip(15)))))
+  Test.assertEqual(
+    [invited("/run/island/admin.sock"), invited("/s")],
+    Functor.map(
+      ["invite --address 10.20.0.15 --pin", "invite --pin --socket /s --address=10.20.0.15"],
+      asked
+    )
+  )
+  key = X25519.format(TestKeys.publicKey(11))
+  Test.assertEqual(
+    Ok(Ask(socket = "/s", question = Revoke(TestKeys.publicKey(11)))),
+    asked("revoke --public-key ${key} --socket /s")
+  )
+  Test.assertEqual(Ok(EdgeCommands.Run(configuration = "/c")), asked("run /c"))
+}
+
+Result<Trouble, Array<String>> asking[Go, Async](Running edge, Question question) {
+  (outcome, conversation) = SigningTest.conversing([], () ->
+    try(() -> EdgeCommands.ask("${edge.folder}/admin.sock", question))
+  )
+  Functor.map(outcome, (_) -> conversation.said)
+}

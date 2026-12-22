@@ -1,54 +1,44 @@
-/// `island-coordinator`: the edge's side of the island.
-///
-///     island-coordinator run <configuration>
-///     island-coordinator invite [--pin] [--address <address>]
-///     island-coordinator revoke --public-key <key>
+/// `island-coordinator`: the edge's side of the island. `Island.Commands.EdgeCommands` has its
+/// command line.
 
+import Island.Commands.EdgeCommands
+import Island.Commands.EdgeInstall
+import Island.Commands.Operator
 import Island.Coordinator.Config (Config)
 import Island.Coordinator.Descriptors
 import Island.Code
 import Island.Coordinator.Edge (Deployment, Secrets, Settings)
 import Island.Coordinator.Server
-import Island.Coordinator.Store (StoreError)
+import Island.Coordinator.Store
 import Linux.OwnInterface
 import Island.Journal
-import Island.Wire
+import Island.Trouble (Trouble)
+import Lib.Command
+import Lib.Flags
 import Lib.MlKem
 import Lib.Network
-import Lib.Rpc (Address, Connection, Options, RpcError, Security, SourcePort, Target)
 import Lib.Sealing
-import Lib.Sqlite (Sqlite, SqliteError)
+import Lib.Sqlite (Sqlite)
 import Lib.WireGuard (WireGuard)
-import Std.File (FileError)
+import Std.File
 import Std.Log (Log)
-import Std.Process
 import Std.Random (Random)
-import Std.String
 import Std.Time (Clock)
 
-/// Why the program cannot go on, in words for its operator.
-type Trouble(String words)
-
 main[Go, Async]() {
-  outcome = try(() -> match Process.arguments() {
-    ["run", path] -> _run(path),
-    ["invite", ...options] -> _invite(options),
-    ["revoke", "--public-key", key] -> _revoke(key),
-    else -> fail(Trouble(
-      words = "usage: island-coordinator run <configuration> | invite [--pin] [--address <address>] | revoke --public-key <key>"
-    ))
+  request = Flags.run(EdgeCommands.commandLine)
+  Trouble.runProgram(() -> match request {
+    EdgeCommands.Run(configuration) -> _run(configuration),
+    EdgeCommands.Ask(socket, question) -> Operator.run(() -> EdgeCommands.ask(socket, question)),
+    EdgeCommands.KemKeygen(folder) -> Operator.run(() -> EdgeCommands.kemKeygen(folder)),
+    EdgeCommands.DescribeNetwork(path) -> Operator.run(() -> EdgeCommands.describeNetwork(path)),
+    EdgeCommands.Install(installing) ->
+      Operator.run(() -> Command.run(() -> EdgeInstall.run(installing)))
   })
-  match outcome {
-    Ok(()) -> (),
-    Err(Trouble(words)) -> {
-      Process.printError(words)
-      Process.exit(1)
-    }
-  }
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
-  config = _or(try(() -> Config.load(path)), Config.errorMessage)
+  config = Trouble.orTrouble(try(() -> Config.load(path)), Config.errorMessage)
   _checkDescriptor(config)
   // The devices are all behind home, so home's peer carries the whole subnet.
   made = try(() -> Network.run(() -> WireGuard.run(() -> {
@@ -59,31 +49,38 @@ _run[Go, Async, Fail<Trouble>](String path) {
     Settings(hubAddress, prefix, ...) = config.settings
     OwnInterface.routeIsland(config.interface, hubAddress, prefix)
   })))
-  _or(made, OwnInterface.errorMessage)
+  Trouble.orTrouble(made, OwnInterface.errorMessage)
   opened = try(() -> Sqlite.open(config.database, () -> {
-    edge = _or(
+    edge = Trouble.orTrouble(
       try(() -> {
         Store.prepare()
         Store.load(config.settings)
       }),
       Store.errorMessage
     )
-    _or(try(() -> _handled(config.network, () -> Server.run(config, edge))), Server.errorMessage)
+    Trouble.orTrouble(
+      try(() -> _handled(config.network, () -> Server.run(config, edge))),
+      Server.errorMessage
+    )
   }))
-  _or(opened, Sqlite.errorMessage)
+  Trouble.orTrouble(opened, Sqlite.errorMessage)
 }
 
 // A descriptor that is there and cannot be served stops the program: devices would join with keys
 // that nobody has. It may also be put in place later.
 _checkDescriptor[Go, Fail<Trouble>](Config config) {
   there = Monad.flatMap(config.network, (path) ->
-    if _or(try(() -> File.info(path)), File.errorMessage) == None { None } else { Some(path) }
+    if Trouble.orTrouble(try(() -> File.info(path)), File.errorMessage) == None {
+      None
+    } else {
+      Some(path)
+    }
   )
   match there {
     Some(path) -> match Journal.run(() -> Descriptors.configuredIn(path)) {
       Some(network) if Descriptors.isOfThisEdge(network, config.settings) -> (),
-      Some(_) -> fail(Trouble(words = "${path} names other keys than this edge has")),
-      None -> fail(Trouble(words = "${path} is no network descriptor"))
+      Some(_) -> Trouble.trouble("${path} names other keys than this edge has"),
+      None -> Trouble.trouble("${path} is no network descriptor")
     },
     None -> ()
   }
@@ -101,44 +98,3 @@ a _handled[Go, r](
     Secrets.secretFor(key) -> MlKem.encapsulate(key)
   }))))
 }
-
-a _or[Fail<Trouble>](Result<e, a> result, String fn(e) wordsFor) {
-  match result {
-    Ok(value) -> value,
-    Err(error) -> fail(Trouble(words = wordsFor(error)))
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Commands to the coordinator that runs, over its own socket
-
-_invite[Go, Async, Fail<Trouble>](Array<String> options) {
-  request = match options {
-    [] -> Wire.InviteRequest(pin = False, address = "", slot = ""),
-    ["--pin"] -> Wire.InviteRequest(pin = True, address = "", slot = ""),
-    ["--address", address] -> Wire.InviteRequest(pin = False, address, slot = ""),
-    ["--pin", "--address", address] | ["--address", address, "--pin"] ->
-      Wire.InviteRequest(pin = True, address, slot = ""),
-    else -> fail(Trouble(words = "usage: island-coordinator invite [--pin] [--address <address>]"))
-  }
-  invitation = _asked((connection) -> Rpc.call(connection, Wire.islandInvite, request, _briefly))
-  Process.print("code ${invitation.code}")
-  Process.print("pin ${invitation.pin}")
-  if !String.isEmpty(invitation.text) { Process.print("invite ${invitation.text}") }
-}
-
-_revoke[Go, Async, Fail<Trouble>](String publicKey) {
-  _ = _asked((connection) ->
-    Rpc.call(connection, Wire.islandRevoke, Wire.RevokeRequest(publicKey), _briefly)
-  )
-  ()
-}
-
-a _asked[Go, Async, Fail<Trouble>](a fn[Go, Async, Fail<RpcError>](Connection) question) {
-  target =
-    Target(address = Socket("/run/island/admin.sock"), security = Plaintext, source = AnyPort)
-  _or(try(() -> Rpc.connect(target, question)), Rpc.errorMessage)
-}
-
-Options _briefly =
-  Options(deadline = Some(Time.seconds(15)), headers = Empty.empty(), message = 1024 * 1024)

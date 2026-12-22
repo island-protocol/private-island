@@ -7,6 +7,7 @@
 import Island.Approval (Approved, Refusal, SignedRoster, Trust)
 import Island.Chain (NotTaken, Pinned)
 import Island.Commands.LockFolder
+import Island.Commands.Operator (Operator)
 import Island.LockKey (SigningKey)
 import Island.Recovery
 import Island.Roster (Roster, RosterError)
@@ -15,9 +16,8 @@ import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Bip39 (PhraseError)
 import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Target)
-import Lib.Terminal
 import Std.File
-import Std.Process
+import Std.Json
 import Std.String
 import Std.Time
 
@@ -28,15 +28,6 @@ type Signer =
   /// The recovery key, whose words are typed.
   | InWords
 
-/// The person at the command line.
-effect Operator {
-  say(String line),
-  /// The next line of the input, `None` at its end.
-  Option<String> ask(String question),
-  /// The same, without showing what is typed.
-  Option<Secret<String>> askSecret(String question)
-}
-
 /// Home, where rosters are kept.
 effect Rosters {
   Result<RpcError, Wire.HistoryResponse> history(UInt64 after),
@@ -46,7 +37,9 @@ effect Rosters {
 /// Reads the file with what the machine trusts.
 Pinned pinnedIn[Go, Fail<Trouble>](String path) {
   text = Trouble.orTrouble(try(() -> File.read(path)), File.errorMessage)
-  Trouble.orTrouble(try(() -> Chain.parse(text)), Chain.errorMessage)
+  Trouble.orTrouble(try(() -> Chain.parse(text)), (error) ->
+    "the trust file does not read: ${Json.errorMessage(error)}"
+  )
 }
 
 /// The chain of rosters that home holds, verified from its start. `None` before the first.
@@ -122,21 +115,6 @@ String refusalMessage(Refusal refusal) {
   }
 }
 
-/// Handles `Operator` with the program's own input and output.
-a atTerminal[Go, Async, r](a fn[Operator, r]() action) {
-  match action() {
-    Operator.say(line) -> Process.print(line),
-    Operator.ask(question) -> {
-      _prompt(question)
-      Process.readLine()
-    },
-    Operator.askSecret(question) -> {
-      _prompt(question)
-      Terminal.readSecret()
-    }
-  }
-}
-
 /// Handles `Rosters` with calls to home.
 a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
   target = Target(
@@ -154,11 +132,6 @@ a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
       Rpc.call(connection, Wire.hubDeliver, Wire.DeliverRequest(roster = Some(roster)), options)
     ))
   }
-}
-
-// Whoever reads the output of a command does not need the questions.
-_prompt[Go](String question) {
-  Process.printError(question)
 }
 
 SigningKey _keyOf[Operator, Go, Fail<Trouble>](Signer signer) {

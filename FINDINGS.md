@@ -95,6 +95,11 @@ is `toJson(value, _)`, while a lambda takes `(_, request)`.
 through `testFiles` and the variable `KELP_TEST_FILES`, which outside the project's
 shell has to be set by hand.
 
+**A test cannot have a program beside it.** The tests of SSH run `ssh-keygen`, which
+Nix does not have in its sandbox. It comes as one of the `testFiles` now, and the test
+puts its path in the place of the name. Wished for: `testPrograms`, on the tests'
+search path.
+
 **A guard cannot use a function that was passed in.** With `byteAt` of type
 `Option<Byte> fn[r](Int)`, `Some(b) if isEnd(byteAt) -> ...` is refused, since a
 guard must be pure and `r` could be anything. That is right, and the note says what

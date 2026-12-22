@@ -2,7 +2,8 @@
 
 import Island.Approval (Approved, Refusal, Trust)
 import Island.Commands.LockFolder
-import Island.Commands.Signing (Operator, Rosters, Signer)
+import Island.Commands.Operator (Operator)
+import Island.Commands.Signing (Rosters, Signer)
 import Island.LockKey (Fingerprint, LockKey, Role)
 import Island.Name (Name)
 import Island.Roster (Member, Roster, RosterDigest)

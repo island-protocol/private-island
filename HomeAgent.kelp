@@ -1,8 +1,9 @@
-/// `island-agent`: home's side of the island, and its log drain.
-///
-///     island-agent run <configuration>
-///     island-agent drain <configuration>
+/// `island-agent`: home's side of the island, and its log drain. `Island.Commands.HomeCommands` has
+/// its command line.
 
+import Island.Commands.HomeCommands
+import Island.Commands.HomeInstall
+import Island.Commands.Operator
 import Island.Home.Config (Config)
 import Island.Home.Home (Secrets)
 import Island.Home.LogDrain
@@ -12,6 +13,8 @@ import Island.Home.Step (News)
 import Island.Home.Store
 import Island.Journal
 import Island.Trouble (Trouble)
+import Lib.Command
+import Lib.Flags
 import Lib.Http
 import Lib.Ip
 import Lib.Key
@@ -22,15 +25,16 @@ import Lib.X25519 (PrivateKey)
 import Linux.OwnInterface
 import Std.Array
 import Std.Log (Log)
-import Std.Process
 import Std.Task
 import Std.Time (Clock)
 
 main[Go, Async]() {
-  Trouble.runProgram(() -> match Process.arguments() {
-    ["run", path] -> _run(path),
-    ["drain", path] -> _drain(path),
-    else -> Trouble.trouble("usage: island-agent run <configuration> | drain <configuration>")
+  request = Flags.run(HomeCommands.commandLine)
+  Trouble.runProgram(() -> match request {
+    HomeCommands.Run(configuration) -> _run(configuration),
+    HomeCommands.Drain(configuration) -> _drain(configuration),
+    HomeCommands.Install(installing) ->
+      Operator.run(() -> Command.run(() -> HomeInstall.run(installing)))
   })
 }
 

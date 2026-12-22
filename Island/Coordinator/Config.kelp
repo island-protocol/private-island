@@ -46,18 +46,19 @@ type ConfigError =
   /// The file does not hold the key that it should.
   | NoKey(String path)
 
-type _Written(
+/// The file itself, which the NixOS module or `install` writes.
+type Written(
   String interface,
-  _Machine hub,
-  _Machine edge,
+  WrittenMachine hub,
+  WrittenMachine edge,
   String edgeHost,
   UInt16 edgePort,
-  Array<_Machine> machines,
+  Array<WrittenMachine> machines,
   Int prefix,
   Pool pool,
   String dns,
   UInt16 listen,
-  _Enrolment enrolment,
+  WrittenEnrolment enrolment,
   String database,
   Option<String> hubKeyFile,
   UInt16 agentListen,
@@ -71,15 +72,15 @@ type _Written(
   Option<Map<String, Ip>> limited
 )
 
-type _Machine(Ip address, PublicKey publicKey)
+type WrittenMachine(Ip address, PublicKey publicKey)
 
-type _Enrolment(Ip host, UInt16 port, Option<String> certificate, Option<String> key)
+type WrittenEnrolment(Ip host, UInt16 port, Option<String> certificate, Option<String> key)
 
 /// Reads the file and the keys. The key that enrolment is sealed to, and its certificate, are made at
 /// the first start.
 Config load[Go, Fail<ConfigError>](String path) {
   text = mapError(Unreadable, () -> File.read(path))
-  _Written written = mapError(NotJson, () -> Json.decode(text))
+  Written written = mapError(NotJson, () -> Json.decode(text))
   tls = match (written.enrolment.certificate, written.enrolment.key) {
     (Some(certificate), Some(key)) -> Some((certificate, key)),
     else -> None
@@ -109,7 +110,7 @@ String errorMessage(ConfigError error) {
   }
 }
 
-Settings _settings[Go, Fail<ConfigError>](_Written written) {
+Settings _settings[Go, Fail<ConfigError>](Written written) {
   fixed = [written.hub, written.edge] ++ written.machines
   policy = Policy(
     pool = written.pool,
@@ -121,7 +122,7 @@ Settings _settings[Go, Fail<ConfigError>](_Written written) {
     hubKey = written.hub.publicKey,
     hubAddress = written.hub.address,
     hubBase = Functor.map(written.hubKeyFile, _sharedKey),
-    kem = _kemKey(written.enrolmentKem),
+    kem = kemKey(written.enrolmentKem),
     edgeKey = written.edge.publicKey,
     edgeAddress = written.edge.address,
     host = written.edgeHost,
@@ -147,7 +148,8 @@ Key _sharedKey[Go, Fail<ConfigError>](String path) {
   orFail(Key.parse(secret(String.trim(text))), NoKey(path))
 }
 
-StoredKey _kemKey[Go, Fail<ConfigError>](String folder) {
+/// The key in the folder that enrolment is sealed to. It is made when it is missing.
+StoredKey kemKey[Go, Fail<ConfigError>](String folder) {
   path = "${folder}/kem.key"
   bytes = mapError(Unreadable, () -> {
     if File.info(path) == None {

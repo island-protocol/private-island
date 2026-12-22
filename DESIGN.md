@@ -76,6 +76,23 @@ are, and how the disk and the kernel follow the state.
 Nothing else is shared, so there are no locks, no retry loops and no "changed"
 flags. Tests send events and compare states; time is an argument.
 
+## Commands
+
+A command is a function around the pure rules, and a line of the program's own. What
+it does to the world goes through small effects: `Operator` says and asks, `Rosters`
+and `Enrolment` are the calls to home and to the edge, `Commands` runs `ssh-keygen` and
+`systemctl`. So a test plays the operator with a list of answers, and home with the
+real rules.
+
+- **The command line is a type** (`Lib.Flags`). Reading it gives a value,
+  `CommandLine.Request`, and nothing happens before the whole line is understood.
+- **`install` writes the type that `run` reads** (`Config.Written`), so the two cannot
+  drift apart.
+- **SSH is in two halves.** Home's owner decides about a certificate and enters it in
+  the ledger (`Island.Ssh.Certifying`, pure); a worker has `ssh-keygen` sign it
+  (`Island.Ssh.Authority`). A machine keeps its own certificates in rounds
+  (`Island.Ssh.Machine`).
+
 ## Programs
 
 | Program | State | Events | What follows |
@@ -331,10 +348,20 @@ Each is a recommendation, open to a ruling.
 - A member rejoins when its link to the edge falls silent, as private island's
   `docs/reactive.md` says.
 
+- The commands ask their questions on standard error, a line for each, so that standard
+  output has only the answer. The Haskell writes them to standard output.
+- A certificate is in the ledger before it is signed, not after. One that was never
+  signed then takes a serial, which harms nobody; one that was signed and not entered
+  could not be revoked.
+- A ledger that does not read stops home. The Haskell takes it for an empty one, and
+  would use serials again and revoke nobody.
+- The units of `install` get no core dumps and no swap. `--recovery-key` is still
+  taken there and has no effect; the Haskell checks its form and uses it no further.
+- `island roster show` needs no lock key.
+
 ## Missing in home
 
-- `Certify` and `Revoked`, which wait for `Island/Ssh`.
-- The command `install`.
+- `Certify` and `Revoked`, whose rules are in `Island/Ssh`.
 
 ## Missing in the member and the machine
 
@@ -344,11 +371,6 @@ Each is a recommendation, open to a ruling.
 - `island follow` with single pins (`--host` and the rest, no descriptor) cannot
   rejoin, as today: nobody told it where the edge is in public. The keys that the edge
   may hold are tried one after the other instead, three minutes each.
-
-## Missing in the coordinator
-
-- The commands `install`, `locks`, `network`, `kem-keygen` and `offer-recovery`, the
-  QR code of an invitation, and options in any order.
 
 ## Questions about the protocol
 

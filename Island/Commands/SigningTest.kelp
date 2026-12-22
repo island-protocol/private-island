@@ -7,7 +7,8 @@ import Island.Commands.JoinTest
 import Island.Commands.LockFolder
 import Island.Commands.NetworkCommand (Step)
 import Island.Commands.RosterCommand (Change)
-import Island.Commands.Signing (Operator, Rosters, Signer)
+import Island.Commands.Operator (Operator)
+import Island.Commands.Signing (Rosters, Signer)
 import Island.Coordinator.TestEdge
 import Island.Destination (Destination)
 import Island.LockKey (Fingerprint)
@@ -234,7 +235,8 @@ Outcome played[Go, State<Array<Wire.SignedRoster>>](
     Operator.say(line) ->
       State.update((before) -> Conversation(...before, said = before.said ++ [line])),
     Operator.ask(_) -> nextAnswer(),
-    Operator.askSecret(_) -> Functor.map(nextAnswer(), Prelude.secret)
+    Operator.askSecret(_) -> Functor.map(nextAnswer(), Prelude.secret),
+    Operator.askPerson(_) -> nextAnswer()
   })
 }
 

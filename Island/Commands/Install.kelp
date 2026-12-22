@@ -1,0 +1,219 @@
+/// What every `install` does on a machine without NixOS: the program goes to `/usr/local/bin`, its
+/// configuration to `/etc/island`, and a hardened systemd unit starts it.
+
+import Island.Commands.Operator (Operator)
+import Island.OwnTunnel (OwnPeer, OwnTunnel)
+import Island.Trouble (Trouble)
+import Lib.Command (CommandError, Commands)
+import Lib.Ip (Prefix)
+import Lib.Unix
+import Lib.X25519 (PrivateKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Process
+import Std.String
+
+type Unit(
+  /// The unit's name, without `.service`.
+  String name,
+  String description,
+  String binary,
+  String config,
+  /// Folders under `/var/lib` that only root may enter.
+  Array<String> stateFolders,
+  /// Of those, the paths that everybody may read.
+  Array<String> sharedFolders,
+  /// The folder under `/run`, and whether it outlives the program.
+  String runtimeFolder,
+  Bool keepsRuntime,
+  Array<String> capabilities,
+  Option<String> memoryMax
+)
+
+/// Installs the program that runs now as this unit, and starts it. A temporary unit is gone at the
+/// next boot.
+install[Operator, Commands, Go, Fail<Trouble>](Unit unit, String configuration, Bool isTemporary) {
+  _file(() -> {
+    File.createFolder(_folderOf(unit.config))
+    Unix.replace(unit.config, Bytes.fromString(configuration), 0o600)
+  })
+  placeProgram(unit.binary)
+  _file(() -> {
+    Foldable.forEach(unit.stateFolders, (folder) -> {
+      File.createFolder("/var/lib/${folder}")
+      Unix.setMode("/var/lib/${folder}", 0o700)
+    })
+    Foldable.forEach(unit.sharedFolders, (folder) -> Unix.setMode(folder, 0o755))
+  })
+  start(unit.name, unitText(unit, _found("chmod")), isTemporary)
+}
+
+/// Fails unless root runs the command.
+requireRoot[Go, Fail<Trouble>]() {
+  if Unix.effectiveUser() != 0 { Trouble.trouble("install must run as root") }
+}
+
+/// Copies the running program to the path, unless it runs from there.
+placeProgram[Go, Fail<Trouble>](String path) {
+  _file(() -> {
+    own = Unix.ownPath()
+    if own != path {
+      File.createFolder(_folderOf(path))
+      Unix.replace(path, File.readBytes(own), 0o755)
+    }
+  })
+}
+
+/// Writes the unit, enables it and starts it again.
+start[Commands, Go, Fail<Trouble>](String name, String text, Bool isTemporary) {
+  folder = if isTemporary { "/run/systemd/system" } else { "/etc/systemd/system" }
+  _file(() -> {
+    File.createFolder(folder)
+    Unix.replace("${folder}/${name}.service", Bytes.fromString(text), 0o644)
+  })
+  systemctl(["daemon-reload"])
+  systemctl(["enable"] ++ (if isTemporary { ["--runtime"] } else { [] }) ++ ["${name}.service"])
+  systemctl(["restart", "${name}.service"])
+}
+
+systemctl[Commands, Fail<Trouble>](Array<String> arguments) {
+  asked = Command.of("systemctl", arguments)
+  _ = Trouble.orTrouble(try(() -> Command.outputOf(asked)), Command.errorMessage)
+  ()
+}
+
+/// What a unit of the island may not do.
+Array<String> hardening = [
+  "ProtectSystem=strict",
+  "ProtectHome=true",
+  "PrivateTmp=true",
+  "PrivateDevices=true",
+  "NoNewPrivileges=true",
+  "UMask=0077",
+  "ProtectKernelTunables=true",
+  "ProtectKernelModules=true",
+  "ProtectKernelLogs=true",
+  "ProtectControlGroups=true",
+  "ProtectClock=true",
+  "ProtectHostname=true",
+  "ProtectProc=invisible",
+  "ProcSubset=pid",
+  "RestrictNamespaces=true",
+  "RestrictRealtime=true",
+  "RestrictSUIDSGID=true",
+  "LockPersonality=true",
+  "MemoryDenyWriteExecute=true",
+  "SystemCallArchitectures=native",
+  "SystemCallFilter=@system-service",
+  "SystemCallFilter=~@resources",
+  "TimeoutStopSec=10",
+  "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK",
+  // Keys that are in use stay in memory, not in a dump or on a disk.
+  "LimitCORE=0",
+  "MemorySwapMax=0"
+]
+
+/// The text of the unit. `chmod` is where that program is: systemd closes a state folder at every
+/// start, and the shared ones have to be opened again.
+String unitText(Unit unit, Option<String> chmod) {
+  capabilities = String.join(unit.capabilities, " ")
+  opened = match chmod {
+    Some(path) ->
+      Functor.map(unit.sharedFolders, (folder) -> "ExecStartPost=${path} 0755 ${folder}"),
+    None -> []
+  }
+  lines =
+    [
+      "[Unit]",
+      "Description=${unit.description}",
+      "Wants=network-online.target",
+      "After=network-online.target",
+      "",
+      "[Service]",
+      "ExecStart=${unit.binary} run ${unit.config}"
+    ] ++
+    hardening ++
+    [
+      "StateDirectory=${String.join(unit.stateFolders, " ")}",
+      "StateDirectoryMode=0700",
+      "RuntimeDirectory=${unit.runtimeFolder}",
+      "RuntimeDirectoryMode=0700"
+    ] ++
+    (if unit.keepsRuntime { ["RuntimeDirectoryPreserve=yes"] } else { [] }) ++
+    getOr(Functor.map(unit.memoryMax, (most) -> ["MemoryMax=${most}"]), []) ++
+    [
+      "AmbientCapabilities=${capabilities}",
+      "CapabilityBoundingSet=${capabilities}",
+      "Restart=always",
+      "RestartSec=5"
+    ] ++
+    opened ++
+    ["", "[Install]", "WantedBy=multi-user.target"]
+  String.join(Functor.map(lines, (line) -> "${line}\n"), "")
+}
+
+/// The value of an option that has to be there. Somebody at a terminal is asked for it.
+a needed[Operator, Fail<Trouble>](String option, Option<a> given, Option<a> fn(String) parse) {
+  match given {
+    Some(value) -> value,
+    None -> match Operator.askPerson("${option}: ") {
+      Some(answer) -> needed(option, parse(String.trim(answer)), parse),
+      None -> Trouble.trouble("--${option} is needed")
+    }
+  }
+}
+
+/// The tunnel that the program is to make itself, `None` when the host makes it. The private key is
+/// made when it is missing, and the operator is told its public half.
+Option<OwnTunnel> tunnel[Operator, Go, Fail<Trouble>](
+  Option<Prefix> address,
+  UInt16 listenPort,
+  String privateKeyFile,
+  Array<OwnPeer> peers
+) {
+  match address {
+    Some(own) -> {
+      Operator.say("public key ${X25519.publicOf(_privateKeyIn(privateKeyFile))}")
+      Some(OwnTunnel(
+        privateKeyFile,
+        listenPort,
+        address = Ip.address(own),
+        prefix = Ip.bits(own),
+        peers
+      ))
+    },
+    None -> None
+  }
+}
+
+PrivateKey _privateKeyIn[Go, Fail<Trouble>](String path) {
+  text = _file(() -> {
+    if File.info(path) == None {
+      made = X25519.formatPrivate(X25519.random())
+      File.createFolder(_folderOf(path))
+      File.writePrivate(path, Bytes.fromString("${expose(made)}\n"))
+    }
+    File.read(path)
+  })
+  orFail(
+    X25519.parsePrivate(secret(String.trim(text))),
+    Trouble(words = "${path} does not hold a WireGuard key")
+  )
+}
+
+// Where the search path has the program.
+Option<String> _found[Go](String program) {
+  folders = String.split(getOr(Process.variable("PATH"), ""), ":")
+  paths = Functor.map(folders, (folder) -> "${folder}/${program}")
+  Foldable.find(paths, (path) -> try(() -> File.info(path) != None) == Ok(True))
+}
+
+String _folderOf(String path) {
+  parts = String.split(path, "/")
+  String.join(Array.slice(parts, 0, Array.length(parts) - 1), "/")
+}
+
+a _file[Fail<Trouble>, r](a fn[Fail<FileError>, r]() action) {
+  Trouble.orTrouble(try(action), File.errorMessage)
+}

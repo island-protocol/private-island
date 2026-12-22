@@ -8,7 +8,7 @@ import Lib.Hex
 import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
 import Std.Bytes (Bytes)
-import Std.Json (FromJson, Json, JsonError)
+import Std.Json (FromJson, Json, JsonError, ToJson)
 import Std.Set (Set)
 
 type Roster(
@@ -96,6 +96,13 @@ _checkDistinct[Hash<k>, Fail<RosterError>](
 }
 
 /// Configurations write a digest as 64 hexadecimal digits.
+instance ToJson<RosterDigest> {
+  toJson(digest, options) {
+    RosterDigest(bytes) = digest
+    JsonString(Hex.encode(bytes))
+  }
+}
+
 instance FromJson<RosterDigest> {
   fromJson(value, options) {
     bytes = match value {

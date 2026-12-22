@@ -26,8 +26,13 @@
         main = {
           island-coordinator = "Coordinator";
           island-agent = "HomeAgent";
+          island = "Island";
         };
-        testFiles."vectors.json" = protocol.lib.vectors;
+        testFiles = pkgs: {
+          "vectors.json" = protocol.lib.vectors;
+          # Home certifies with it, and the tests do so for real.
+          "ssh-keygen" = pkgs.lib.getExe' pkgs.openssh "ssh-keygen";
+        };
       };
       # `nix build .#machineTests.<part>-<test>`. Not among the checks: they take
       # virtual machines and private island's Haskell, and CI runs them apart.

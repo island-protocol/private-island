@@ -3,6 +3,7 @@
 import Island.Code
 import Island.Commands.Join (Joining, Way)
 import Island.Commands.NetworkCommand (Step)
+import Island.Commands.Options (KeyOption)
 import Island.Commands.RosterCommand (Change)
 import Island.Commands.Signing (Signer)
 import Island.Destination (Destination)
@@ -16,11 +17,10 @@ import Island.Roster (Member)
 import Island.Ssh.ClientFiles
 import Island.Ssh.Machine (Keeping)
 import Lib.Base64
-import Lib.Flags (Argument, Command, Detail, FromFlag, Misuse)
+import Lib.Flags (Argument, Command, Detail, Misuse)
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key
 import Lib.MlKem
-import Lib.X25519 (PublicKey)
 import Std.String
 import Std.Time
 
@@ -42,13 +42,6 @@ Command<Request> island = Flags.group(
   "Join the island, follow its hub, sign its roster, and serve the desktop app.",
   [_join, _follow, _machine, _roster, _network, _lockKeygen, _ssh]
 )
-
-/// A public key as an option.
-type KeyOption(PublicKey)
-
-instance FromFlag<KeyOption> {
-  reading() { Flags.one("KEY", (text) -> Functor.map(X25519.parse(text), KeyOption)) }
-}
 
 type _Join(
   Option<Argument<String>> invitation,
