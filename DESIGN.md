@@ -115,7 +115,7 @@ Each is wrapped once as `Lib.*`, with Kelp types only.
 | `Crypto` | `crypto/mlkem`, `mldsa`, `ed25519`, `ecdh`, `hkdf`, `hmac`, `subtle` | circl for all | the standard library |
 | `Crypto`, sealing | `x/crypto/chacha20poly1305` | `crypto/hpke` | the protocol fixes the construction |
 | `Crypto`, old key files | `cloudflare/circl` | converting the files | below |
-| `Protobuf` | `google.golang.org/protobuf`, `dynamicpb` | `protoc-gen-go` structs | messages are Kelp types matched to the `.proto` by name; no conversion code |
+| `Protobuf` | `google.golang.org/protobuf`, `protowire` | `protoc-gen-go` structs | `protoc-gen-kelp` writes Kelp types with the field numbers, and derivation does the rest; no conversion code |
 | `Rpc` | `connectrpc.com/connect` | `grpc-go` | serves gRPC, gRPC-Web and Connect on `net/http`, as today's server does |
 | `Sqlite` | `modernc.org/sqlite` | `mattn/go-sqlite3` | no C, so one static binary |
 | `WireGuard` | `wgctrl` | the `wg` tool | WireGuard's own; last changed December 2024 |
@@ -129,8 +129,9 @@ Each is wrapped once as `Lib.*`, with Kelp types only.
 **Old key files.** OpenSSL wrote the edge's ML-KEM key (2,400 bytes) and the
 ML-DSA signing keys (4,032 bytes) in expanded form. Go's packages take only
 seeds, which cannot be recovered from it. circl has the expanded form, so
-existing keys keep working and going back stays possible; a test against files
-from OpenSSL comes first. Keys that live only in memory use the standard library.
+existing keys keep working and going back stays possible. Tried with OpenSSL
+3.5.9: circl reads its files and writes them back byte for byte, and OpenSSL uses
+keys circl made. Keys that live only in memory use the standard library.
 
 ## Secrets in memory
 

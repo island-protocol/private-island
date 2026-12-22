@@ -51,6 +51,20 @@ is on, and a wrapper has no way to import it conditionally. Wanted:
 `a Go.erasing[Go, r](a fn[Go, r]() action)`, which runs the action as it is where
 the experiment is off.
 
+**A file cannot be built into a program.** The first plan for Protocol Buffers
+needed the compiled `.proto` at run time. Generated types made it unnecessary, but
+a word list, a web page or a schema will need it. Wished for: a constant,
+`Bytes schema = File.embedded("schema.bin")`, read when the program is built.
+
+**Effects as a type argument cannot be written.** `type Route<r>(String path,
+String fn[Go, Async, r](String) answer)` works, also in `Array<Route<r>>` and with
+`Store` inferred for `r`. A signature cannot say it, so a function that returns
+routes needing `Store` has no type:
+
+```
+Array<Route<[Store]>> routes() { ... }     // E0100: expected a type, found "["
+```
+
 ## Compiler bugs
 
 **A type named like an effect crashes the compiler** (E0009, "row tail is not a
