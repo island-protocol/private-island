@@ -1,0 +1,159 @@
+/// Home as the island's SSH certificate authority, with the machine's own `ssh-keygen`.
+
+import Island.Name
+import Island.Ssh.Authority
+import Island.Ssh.Certifying (Order)
+import Island.Ssh.Keygen (KeygenError)
+import Island.Ssh.Ledger (Ledger)
+import Island.SshIdentity (Holder, NamedMachine)
+import Island.TestKeys
+import Island.Wire (CertificateKind)
+import Lib.Command (Command, CommandError, Commands, Output)
+import Lib.Ip (Endpoint)
+import Lib.Ssh (Kind)
+import Lib.Unix
+import Std.Array
+import Std.File (FileError)
+import Std.String
+import Std.Time (Clock, Instant)
+
+aDeviceIsCertifiedAsItsMember[Test, Go, Async]() {
+  within((folder) -> {
+    now = Time.runClock(() -> Clock.now())
+    (ordered, _) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
+    answer = Authority.sign("${folder}/ssh", TestKeys.found(ordered), ["server"])
+    certificate = TestKeys.found(Ssh.parseCertificate(answer.certificate))
+    Test.assertEqual(
+      (User, "laptop/1", ["laptop"], 1),
+      (certificate.kind, certificate.id, certificate.principals, certificate.serial)
+    )
+    Test.assertEqual(Some(certificate.authority), Ssh.parse(answer.authority))
+    Test.assertEqual((0o700, 0o600), (Unix.mode("${folder}/ssh"), Unix.mode("${folder}/ssh/ca")))
+  })
+}
+
+theListRevokesWhatItNames[Test, Go, Async]() {
+  within((folder) -> {
+    now = Time.runClock(() -> Clock.now())
+    (first, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
+    (second, _) = asks(ledger, 2, 1000, CertificateKindHost, now)
+    paths = Functor.map([first, second], (ordered) -> {
+      order = TestKeys.found(ordered)
+      path = "${folder}/${order.serial}-cert.pub"
+      File.write(path, Authority.sign("${folder}/ssh", order, []).certificate ++ "\n")
+      path
+    })
+    isRevoked = (Array<UInt64> serials) -> {
+      File.writeBytes("${folder}/list", Authority.list("${folder}/ssh", serials, []).krl)
+      Functor.map(paths, (path) -> Keygen.isRevoked("${folder}/list", path))
+    }
+    Test.assertEqual([[False, False], [True, False]], Functor.map([[], [1]], isRevoked))
+  })
+}
+
+onlyRootSpeaksForAMachine[Test]() {
+  isCertified = (Int number, UInt16 port, CertificateKind kind) -> {
+    (ordered, _) = asks(Empty.empty(), number, port, kind, monday)
+    Functor.map(ordered, (order) -> String.join(order.principals, " "))
+  }
+  Test.assertEqual(None, isCertified(2, 1024, CertificateKindUser))
+  Test.assertEqual(Some("server"), isCertified(2, 1023, CertificateKindUser))
+  Test.assertEqual(
+    Some("server server.island 10.20.0.2"),
+    isCertified(2, 1023, CertificateKindHost)
+  )
+  // A device is no host, and a stranger is nobody.
+  Test.assertEqual(None, isCertified(20, 1023, CertificateKindHost))
+  Test.assertEqual(None, isCertified(21, 1023, CertificateKindUser))
+}
+
+noSerialIsUsedTwice[Test]() {
+  serialOf = (Ledger ledger, Instant now) -> {
+    (ordered, after) = asks(ledger, 20, 50000, CertificateKindUser, now)
+    (Functor.map(ordered, (order) -> order.serial), after)
+  }
+  (first, one) = serialOf(Empty.empty(), monday)
+  (second, two) = serialOf(one, monday)
+  (third, three) = serialOf(two, Time.add(monday, Time.hours(24 * 30)))
+  // All have expired, and the number goes on.
+  (fourth, _) = serialOf(three, Time.add(monday, Time.hours(24 * 60)))
+  Test.assertEqual([Some(1), Some(2), Some(3), Some(4)], [first, second, third, fourth])
+}
+
+whoLeavesIsRevoked[Test]() {
+  (_, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, monday)
+  Test.assertEqual([], Ledger.revoked(ledger, holders, "island", monday))
+  Test.assertEqual([1], Ledger.revoked(ledger, [], "island", monday))
+}
+
+theLedgerIsReadAsTheHaskellWritesIt[Test]() {
+  (_, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, monday)
+  text = "[{\"serial\":1,\"holder\":\"${TestKeys.publicKey(20)}\",\"kind\":\"User\",\"principals\":[\"laptop\"],\"validBefore\":${Time.toUnix(monday) + 7 * 86400}}]"
+  Test.assertEqual(text, Ledger.format(ledger))
+  Test.assert(try(() -> Ledger.parse(text)) == Ok(ledger))
+}
+
+aCertificateForSomethingElseIsRefused[Test, Go, Async]() {
+  within((folder) -> {
+    now = Time.runClock(() -> Clock.now())
+    (ordered, _) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
+    order = TestKeys.found(ordered)
+    _ = Authority.prepare("${folder}/ssh")
+    // A tool that signs for another name than it was told.
+    signed = match try(() -> Keygen.sign("${folder}/ssh/ca", order)) {
+      Commands.run(command) -> Command.run(() -> Commands.run(Command(
+        ...command,
+        arguments =
+          Functor.map(command.arguments, (one) -> if one == "laptop" { "root" } else { one })
+      ))),
+      else result -> result
+    }
+    match signed {
+      Err(error) ->
+        Test.assertEqual(Keygen.errorMessage(WrongCertificate), Keygen.errorMessage(error)),
+      Ok(_) -> Test.assert(False)
+    }
+  })
+}
+
+Instant monday = Time.fromUnix(1_798_000_000)
+
+Array<Holder> holders = SshIdentity.holders(
+  [
+    NamedMachine(
+      key = TestKeys.publicKey(2),
+      name = TestKeys.found(Name.parseLabel("server")),
+      address = TestKeys.ip(2)
+    )
+  ],
+  [TestKeys.member(20, "Laptop")]
+)
+
+(Option<Order>, Ledger) asks(
+  Ledger ledger,
+  Int number,
+  UInt16 port,
+  CertificateKind kind,
+  Instant now
+) {
+  key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f a comment"
+  request = Wire.CertifyRequest(publicKey = key, kind)
+  Certifying.order(
+    ledger,
+    holders,
+    "island",
+    Endpoint(ip = TestKeys.ip(number), port),
+    request,
+    now
+  )
+}
+
+within[Test, Go, Async](
+  fn[Test, Go, Async, Commands, Fail<FileError>, Fail<KeygenError>](String) action
+) {
+  match try(() -> try(() -> Command.run(() -> File.temporary(action)))) {
+    Ok(Ok(())) -> (),
+    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Err(error) -> unreachable(Keygen.errorMessage(error))
+  }
+}
