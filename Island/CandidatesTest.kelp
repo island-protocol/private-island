@@ -1,0 +1,81 @@
+/// Which of the addresses a device reports are believed, as the protocol's SPEC.md states it under
+/// "Local candidates".
+
+import Island.Candidates
+import Island.TestKeys
+import Lib.Ip (Endpoint, Ip, Prefix)
+import Std.Array
+import Std.Set
+import Std.Test
+
+onlyLocalAddressesOutsideTheIslandAreBelieved[Test]() {
+  local = ["192.168.1.23", "10.1.2.3", "172.16.0.9", "169.254.7.7", "fd12:3456::1", "2001:db8::7"]
+  others = [
+    "172.32.0.9",
+    "fe80::1",
+    "203.0.113.4",
+    "127.0.0.1",
+    "10.20.0.21",
+    "100.64.0.1",
+    "224.0.0.1",
+    "ff02::1",
+    "::1"
+  ]
+  Test.assertEqual(at(local), Candidates.accepted(island, at(local)))
+  Test.assertEqual([], Candidates.accepted(island, at(others)))
+}
+
+aCandidateHasAPort[Test]() {
+  Test.assertEqual([], Candidates.accepted(island, [Endpoint(ip = ip("192.168.1.23"), port = 0)]))
+}
+
+aDeviceReportsEightAtMostAndEachOnce[Test]() {
+  Test.forAll((Array<Int> numbers) -> {
+    offered = Functor.map(
+      numbers,
+      (number) -> { Endpoint(ip = ip("192.168.1.${Num.abs(number % 20)}"), port = 51820) }
+    )
+    kept = Candidates.accepted(island, offered)
+    Test.assert(Array.length(kept) <= 8)
+    Test.assertEqual(kept, Set.toArray(Set.fromArray(kept)))
+    Test.assert(Foldable.all(kept, (candidate) -> Array.contains(offered, candidate)))
+  })
+}
+
+aDeviceOffersItsNetworksAndNeverTheIsland[Test]() {
+  addresses = Functor.map(["127.0.0.1", "10.20.0.2", "192.168.1.20", "fe80::2", "fd00::20"], ip)
+  Test.assertEqual(at(["192.168.1.20", "fd00::20"]), Candidates.held(island, 51820, addresses))
+}
+
+aPrivateSightingCountsOnlyWhenReported[Test]() {
+  reported = at(["192.168.1.47"])
+  usable = (String seen) -> Candidates.usableSighting(endpoint(seen), reported) != None
+  tried = Array.filter(
+    ["192.168.1.1", "192.168.1.47", "fd00::7", "203.0.113.9", "2001:db8::9"],
+    usable
+  )
+  Test.assertEqual(["192.168.1.47", "203.0.113.9", "2001:db8::9"], tried)
+  elsewhere = Endpoint(ip = ip("192.168.1.47"), port = 40000)
+  Test.assertEqual(None, Candidates.usableSighting(elsewhere, reported))
+}
+
+nearMeansOneNetwork[Test]() {
+  near = (String one, String other) -> Candidates.isNear(ip(one), ip(other))
+  Test.assert(near("192.168.1.2", "192.168.1.200") && near("fd00::2", "fd00::ffff:1"))
+  Test.assert(!near("192.168.1.2", "192.168.2.2") && !near("fd00::2", "fd00:0:0:1::2"))
+  Test.assert(!near("192.168.1.2", "fd00::2"))
+}
+
+Prefix island = TestKeys.found(Ip.parsePrefix("10.20.0.0/24"))
+
+Array<Endpoint> at(Array<String> addresses) {
+  Functor.map(addresses, endpoint)
+}
+
+Endpoint endpoint(String text) {
+  Endpoint(ip = ip(text), port = 51820)
+}
+
+Ip ip(String text) {
+  TestKeys.found(Ip.parse(text))
+}

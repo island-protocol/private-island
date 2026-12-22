@@ -81,6 +81,11 @@ routes needing `Store` has no type:
 Array<Route<[Store]>> routes() { ... }     // E0100: expected a type, found "["
 ```
 
+**`None` sorts after every `Some`.** The order follows the declaration,
+`Some(a) | None`, so `None < Some(1)` is false. Haskell and Rust have it the other
+way round, and "no handshake yet" reads as the earliest. A test found the mistake.
+Wished for: `None` first, or a sentence in the documentation of `Option`.
+
 ## Compiler bugs
 
 **A type named like an effect crashes the compiler** (E0009, "row tail is not a

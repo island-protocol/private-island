@@ -1,0 +1,123 @@
+/// When a link counts as alive, silent or gone, as docs/reactive.md states it for clock 1.
+
+import Island.Links (Change, Links, Reading, Transition)
+import Island.TestKeys
+import Lib.Ip (Endpoint)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Test
+import Std.Time (Instant)
+
+nothingNewIsNoNews[Test]() {
+  Test.forAll((Array<(Bool, Int)> peers) -> {
+    readings = Functor.map(Array.indexed(Array.slice(peers, 0, 6)), (entry) -> {
+      (index, (hasEndpoint, ago)) = entry
+      Reading(
+        peer = TestKeys.publicKey(index),
+        endpoint = if hasEndpoint { Some(home) } else { None },
+        handshake = Some(at(-(Num.abs(ago % 1000))))
+      )
+    })
+    (_, links) = Links.read(Empty.empty(), at(0), readings)
+    (transitions, _) = Links.read(links, at(0), readings)
+    Test.assertEqual([], transitions)
+  })
+}
+
+aHandshakeBringsALinkToLife[Test]() {
+  story = [(0, reading(None, None)), (500, reading(None, Some(499)))]
+  Test.assertEqual([[], [Handshook(at(499)), CameAlive]], told(story))
+}
+
+aLinkGoesSilentOnceAfterThreeMinutes[Test]() {
+  heard = reading(None, Some(0))
+  Test.assertEqual(
+    [[Handshook(at(0)), CameAlive], [], [WentSilent], []],
+    told([(1, heard), (179, heard), (180, heard), (181, heard)])
+  )
+}
+
+aNewPeerHasThreeMinutesForItsFirstHandshake[Test]() {
+  Foldable.forEach([None, Some(-5000)], (handshake) -> {
+    waiting = reading(None, handshake)
+    (_, links) = Links.read(Empty.empty(), at(0), [waiting])
+    (early, still) = Links.read(links, at(179), [waiting])
+    (late, _) = Links.read(still, at(180), [waiting])
+    Test.assertEqual(([], [WentSilent]), (changes(early), changes(late)))
+  })
+}
+
+aPeerAddedAgainHasTheThreeMinutesAgain[Test]() {
+  heard = reading(None, Some(0))
+  fresh = reading(None, None)
+  Test.assertEqual(
+    [[Handshook(at(0)), CameAlive], [], [], [WentSilent]],
+    told([(1, heard), (100, fresh), (279, fresh), (280, fresh)])
+  )
+}
+
+aMoveIsToldOnce[Test]() {
+  there = Endpoint(ip = TestKeys.ip(9), port = 40000)
+  story = [
+    (0, reading(Some(home), None)),
+    (1, reading(Some(there), None)),
+    (2, reading(Some(there), None))
+  ]
+  Test.assertEqual([[MovedTo(home)], [MovedTo(there)], []], told(story))
+}
+
+aPeerWithoutItsEndpointIsForgottenOnce[Test]() {
+  story = [
+    (0, reading(Some(home), Some(0))),
+    (1, reading(None, Some(0))),
+    (2, reading(None, Some(0)))
+  ]
+  Test.assertEqual([[MovedTo(home), Handshook(at(0)), CameAlive], [Forgotten], []], told(story))
+}
+
+aRemovedPeerIsForgottenOnce[Test]() {
+  (_, links) = Links.read(Empty.empty(), at(0), [reading(Some(home), None)])
+  (gone, without) = Links.read(links, at(1), [])
+  (after, _) = Links.read(without, at(2), [])
+  Test.assertEqual(([Forgotten], []), (changes(gone), changes(after)))
+}
+
+aLinkIsAliveWhileItsHandshakeIsFresh[Test]() {
+  (_, links) = Links.read(Empty.empty(), at(10), [reading(None, Some(0))])
+  (_, later) = Links.read(links, at(180), [reading(None, Some(0))])
+  Test.assertEqual((True, False), (Links.isAlive(links, peer), Links.isAlive(later, peer)))
+  Test.assert(!Links.isAlive(links, TestKeys.publicKey(2)))
+}
+
+onlyALifeSignOrAMoveEncouragesAnotherTry[Test]() {
+  all = [MovedTo(home), CameAlive, Handshook(at(0)), WentSilent, Forgotten]
+  Test.assertEqual([MovedTo(home), CameAlive], Array.filter(all, Links.isEncouraging))
+}
+
+// One peer, and what is told of it when it is read at these seconds.
+
+PublicKey peer = TestKeys.publicKey(1)
+
+Endpoint home = Endpoint(ip = TestKeys.ip(1), port = 51820)
+
+Instant at(Int seconds) {
+  Time.fromUnix(1795700000 + seconds)
+}
+
+Reading reading(Option<Endpoint> endpoint, Option<Int> handshake) {
+  Reading(peer, endpoint, handshake = Functor.map(handshake, at))
+}
+
+Array<Array<Change>> told(Array<(Int, Reading)> story) {
+  (all, _) = Foldable.fold(story, ([], Empty.empty()), (sofar, entry) -> {
+    (before, links) = sofar
+    (second, seen) = entry
+    (transitions, next) = Links.read(links, at(second), [seen])
+    (before ++ [changes(transitions)], next)
+  })
+  all
+}
+
+Array<Change> changes(Array<Transition> transitions) {
+  Functor.map(transitions, (transition) -> transition.change)
+}
