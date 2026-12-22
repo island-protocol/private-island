@@ -1,21 +1,13 @@
 # What Kelp made hard
 
-Written while rewriting island. Each entry has what was written and what should
-have been.
+Written while writing island in Kelp, for the language and its library to learn
+from. Each entry has what was written and what should have been. *The Haskell* is
+[private island](https://github.com/island-protocol/private-island)'s backend.
 
 ## Open
 
-**A Go buffer cannot be read in place.** `Go.Bytes` has no length and no access
-by position, only copies, which a packet filter cannot afford. Wanted:
-`Go.bytesGet` and `Go.bytesLength`.
-
 **Go cannot call Kelp.** Island's code inside wireguard-go needs it; the proposal
 is in `DESIGN.md`, "The Go inside the apps".
-
-**`runtime/secret` cannot be reached.** The package exists only when an experiment
-is on, and a wrapper has no way to import it conditionally. Wanted:
-`a Go.erasing[Go, r](a fn[Go, r]() action)`, which runs the action as it is where
-the experiment is off.
 
 **A file cannot be built into a program.** The first plan for Protocol Buffers
 needed the compiled `.proto` at run time. Generated types made it unnecessary, but
@@ -31,51 +23,32 @@ takes bytes. Wished for: `Go.bytesAsString`, usable only as an argument to Go.
 wrapper has a private helper that turns such an error into a crash with a reason.
 Wished for in `Std.Go`: `a Go.sure[r](String reason, a fn[Fail<Go.Error>, r]() action)`.
 
-**`kelp deps` gave advice that did not work.** It said `go get`, which leaves out
-what a module needs in turn; Go's own hint, `go mod tidy`, then dropped every
-requirement when run before `kelp deps`. Fixed on `s2-lib`: it says `go mod tidy`.
-
 **One missing Go package gives many errors.** Each use of the package adds its own
 "the type of this value is not known", which buries the first, useful one.
 
-**Effects as a type argument cannot be written.** `type Route<r>(String path,
-String fn[Go, Async, r](String) answer)` works, also in `Array<Route<r>>` and with
-`Store` inferred for `r`. A signature cannot say it, so a function that returns
-routes needing `Store` has no type:
+**A note sends the reader the wrong way.** A module that uses `Array.filterMap`
+without importing `Std.Array` is told "Array is a type, not a module: write
+filterMap", which does not compile either. Wished for: "import Std.Array first".
 
-```
-Array<Route<[Store]>> routes() { ... }     // E0100: expected a type, found "["
-```
+**A test cannot have a file of the project beside it.** Files from outside come
+through `testFiles` and the variable `KELP_TEST_FILES`, which outside the project's
+shell has to be set by hand.
 
-**A lambda cannot take a tuple apart in its parameters.** `Array.indexed`,
-`Map.toArray` and `Array.zip` give tuples, so every lambda over them starts with a
-line that only unpacks:
-
-```
-Functor.map(Array.indexed(limits), (entry) -> {      Functor.map(
-  (index, isLimited) = entry                           Array.indexed(limits),
-  Device(number = index, isLimited)                    ((index, isLimited)) -> Device(number = index, isLimited)
-})                                                   )
-```
-
-**`None` sorts after every `Some`.** The order follows the declaration,
-`Some(a) | None`, so `None < Some(1)` is false. Haskell and Rust have it the other
-way round, and "no handshake yet" reads as the earliest. A test found the mistake.
-Wished for: `None` first, or a sentence in the documentation of `Option`.
-
-## Compiler bugs
-
-**A type named like an effect crashes the compiler** (E0009, "row tail is not a
-variable"), after the right error. Fixed on `s2-testing`, by its commit message;
-not checked here.
-
-```
-type Test(Int size)
-decides[Test]() { () }
-```
+**A guard cannot use a function that was passed in.** With `byteAt` of type
+`Option<Byte> fn[r](Int)`, `Some(b) if isEnd(byteAt) -> ...` is refused, since a
+guard must be pure and `r` could be anything. That is right, and the note says what
+to do, but every reader that is given to a function meets it.
 
 ## Settled while writing
 
+- A Go buffer had no length and no access by position: `Go.bytesLength` and
+  `Go.bytesGet`.
+- Go's `runtime/secret` could not be reached: `Go.erasing`.
+- A function that returns routes needing an effect had no type: `Route<[Store]>`.
+- `None` sorted after every `Some`; it comes first now, as "no handshake yet" should.
+- A lambda takes a tuple apart in its parameters, `((index, item)) -> ...`. It could
+  before too, and nothing said so.
+- `kelp deps` named a command that left out what a module needs in turn.
 - A wrapper could not be pure: `Go.pure(reason, action)`.
 - An opaque type wrote its own `Eq`, six lines each: an instance without a body.
 - The formatter took patterns apart: its new layout made these files 100 lines

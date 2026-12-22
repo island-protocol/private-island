@@ -1,8 +1,14 @@
 # island in Kelp
 
-The backend of private island, designed from the protocol (its `SPEC.md`) and
-private island's `DESIGN.md` and `docs/reactive.md`, not from the Haskell. A Kelp server
-takes the place of a Haskell one on the same machine, and back.
+The backend of [private island](https://github.com/island-protocol/private-island),
+designed from [the protocol](https://github.com/island-protocol/island) (its
+`SPEC.md`) and from what private island adds to it (its `DESIGN.md` and
+`docs/reactive.md`), not from its code. A Kelp server takes the place of a
+Haskell one on the same machine, and back.
+
+In this document *the Haskell* and *today* mean private island's backend as it
+runs now, and *the apps* its apps for Android, macOS and Linux, which stay. *Home*
+is the machine the protocol calls the hub.
 
 ## How this code is written
 
@@ -67,7 +73,9 @@ coordinator's database), `Files` (state on disk, with modes), `Peers` (calls to
 other machines), `Tools` (`ssh-keygen`, `resolvectl`, `pkcheck`, `systemctl`),
 and `Clock`, `Random` and `Log` from the library.
 
-## The chains of docs/reactive.md
+## The chains of events
+
+Those of private island's `docs/reactive.md`, and what does the work here.
 
 | Chain | Here |
 |---|---|
@@ -82,10 +90,10 @@ and `Clock`, `Random` and `Log` from the library.
 
 ## Modules and size
 
-Lines of code without imports, comments, blanks, tests and generated code. "Now"
-is counted; "Kelp" is an estimate, to be replaced by real numbers.
+Lines of code without imports, comments, blanks, tests and generated code. The
+Haskell is counted; "Kelp" is an estimate, to be replaced by real numbers.
 
-| Part | Now | Kelp | What goes, and why |
+| Part | Haskell | Kelp | What goes, and why |
 |---|---|---|---|
 | Rules: addresses, invitations, rosters, network | 803 | 950 | nothing; named types and shorter lines make it longer |
 | Routes, sampler, news | 385 | 430 | the same |
@@ -100,13 +108,12 @@ is counted; "Kelp" is an estimate, to be replaced by real numbers.
 | Configuration, commands, install | 1,027 | 750 | flags repeated as records |
 | **Backend** | **8,618** | **5,455** | |
 | Go inside the apps | 369 | 200 | one packet reader for the filter and the resolver |
-| New in `lib/`, for every Kelp program | | 1,050 | |
+| New wrappers in Kelp's own `lib/` | | 1,050 | for every Kelp program |
 
-**Counted so far:** the pure core is 1,621 lines, against about 1,660 for the
-Haskell it replaces, 139 of those the word list. So pure rules do not shrink, as
-expected; the saving has to come from what surrounds them, which is not written
-yet. The wrappers written so far are 626 lines. The message types, 327 lines, are
-generated.
+**Counted so far:** the pure core is 1,610 lines, against about 1,660 for the
+Haskell it replaces, 139 of those the word list; the packet filter's rules are 51
+more. So pure rules do not shrink, as expected; the saving has to come from what
+surrounds them, which is not written yet. The message types are generated.
 
 ## Libraries
 
@@ -124,7 +131,7 @@ Each is wrapped once as `Lib.*`, with Kelp types only.
 | `Sqlite` | `modernc.org/sqlite` | `mattn/go-sqlite3` | no C, so one static binary |
 | `WireGuard` | `wgctrl` | the `wg` tool | WireGuard's own; last changed December 2024 |
 | `Network` | `vishvananda/netlink` | `mdlayher/netlink` | links, addresses, routes and their changes, ready made |
-| `Firewall` | `google/nftables` | the `nft` tool | no process, atomic batches |
+| `Firewall`, `PacketRules` | `google/nftables` | the `nft` tool | no process, atomic batches; the rules are values, for the kernel or for one packet |
 | `Bip39` | `cosmos/go-bip39` | `tyler-smith/go-bip39` | the original repository is gone |
 | `Ssh` | `x/crypto/ssh` | our parser | reads keys and certificates; `ssh-keygen` still signs, as the protocol says |
 | `Flags` | `spf13/pflag` | `kong`, `cobra` | needs no struct tags |
@@ -165,9 +172,10 @@ live process gets the keys in use, as with any WireGuard.
 The edge filter and the DNS divert run inside wireguard-go, per packet, on its
 buffers. Two things are needed.
 
-**One filter.** The rule is data: a list of tests (layer, offset, size, mask, is
-or is not, values). The apps evaluate it on each packet, and the servers turn the
-same list into nftables. A packet too short for a test is dropped. A trial in a
+**One filter.** The rules are data (`Island.EdgeFilter`, in the types of
+`Lib.PacketRules`): each is a list of tests of a number in the packet. The apps ask
+them about each packet, and the desktop helper gives the same list to nftables. A
+packet too short for a test is dropped. A trial in a
 development build allocates nothing and takes 240 to 400 ns a packet on an M-series
 Mac; the decision written out takes 38 to 98 ns, today's Go 4 ns. If the list
 is too slow on a phone in a release build, the app gets the written-out form,
@@ -190,20 +198,20 @@ Edge library[Go, Async]() { ... }
 `Guard`, `SetEdge` and `SetDns`. `library` runs once, on first use, in a scope
 that lives as long as the process, so shared state is made there and closed over.
 wireguard-go's own `main` calls `edge.Guard(tun)`. With `--c wg`, functions on
-text, numbers and `Bool` are also exported to C, as `wgSetEdge`. The filter also
-needs a buffer read in place: `Option<Byte> Go.bytesGet[Go](Go.Bytes, Int)` and a
-length. The JNI file stays in C.
+text, numbers and `Bool` are also exported to C, as `wgSetEdge`. The JNI file, by
+which Android calls the library, stays in C. The filter reads a packet where it
+lies, with `Go.bytesGet`.
 
 ## How it is checked
 
-- **Vectors:** every value in `vectors.json`, byte for byte; `vectors-check`
-  covers these tests too.
-- **Rules:** the meaning of every Hedgehog property and unit test.
+- **Vectors:** every value in the protocol's `vectors.json`, read from that file and
+  compared byte for byte. A vector that no test knows fails.
+- **Rules:** the meaning of every property and unit test that the Haskell has.
 - **Differential:** the Haskell core and this one on the same random inputs
   (`Differential/`): labels, addresses, candidates, ladders, links, access lines.
 - **Keys:** files written by OpenSSL are read here, and the reverse.
-- **In place:** a state directory goes from Haskell to Kelp and back.
-- **Machines:** today's NixOS tests, unchanged, with either server on either
+- **In place:** a server's state directory goes from Haskell to Kelp and back.
+- **Machines:** private island's NixOS tests, unchanged, with either server on either
   side, the hostile-edge test among them.
 - **Security:** constant-time comparison in one function; file modes asserted;
   limits on every input (a message 256 KiB, headers 16 KiB, 256 connections, 16
@@ -226,14 +234,17 @@ Each is a recommendation, open to a ruling.
 
 - A pin that is not four digits does not count as a wrong guess. It can match
   nothing, and the limit per source still counts it.
-- An address with leading zeros (`10.20.0.021`) is refused everywhere; today a
-  roster refuses it and a configuration does not.
+- An address with leading zeros (`10.20.0.021`) is refused everywhere; the Haskell
+  refuses it in a roster and takes it in a configuration.
+- A TCP packet from or to the edge whose header is cut off after the fields that the
+  filter tests passes it, as it does in the kernel; the apps drop it today. Whoever
+  receives such a packet drops it.
 
 ## Questions about the protocol
 
 - **A limited member learns when every other device was last at home.** Home leaves
   the others out of `seen` for it, but `heard` carries everybody's key and last
-  handshake, in the Haskell and, as it stands, here. The protocol says a limited
+  handshake, in the Haskell and, as it stands, in Kelp. The protocol says a limited
   member is shown no neighbours on `WatchMembers`, and does not speak of `heard`.
   I would leave them out there too; the apps would then show such a member no
   "heard 20 s ago" for devices it cannot reach anyway.
