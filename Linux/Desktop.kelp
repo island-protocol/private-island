@@ -1,24 +1,42 @@
-/// `island tunneld run`: the desktop helper on a Linux machine.
+/// `island tunneld`: the desktop helper on a Linux machine.
 
+import Island.Commands.Operator
+import Island.Desktop.Client
+import Island.Desktop.CommandLine (Request)
 import Island.Desktop.Config (Config)
 import Island.Desktop.Folder
 import Island.Desktop.Helper (Settings)
+import Island.Desktop.Install
+import Island.Desktop.Policy
 import Island.Desktop.Server
 import Island.Desktop.Step (Event)
 import Island.Desktop.Unguessable
 import Island.Journal
 import Island.Trouble (Trouble)
+import Lib.Command
 import Lib.DBus (BusError, Member, Value)
 import Lib.LocalSocket (SocketError)
 import Lib.Network (Interface, NetworkError)
 import Linux.DesktopSystem
 import Std.Array
 import Std.Log (Log)
+import Std.Process
 import Std.Task
 import Std.Time (Clock)
 
-/// Serves the app until the program is told to stop.
-run[Go, Async, Fail<Trouble>](Config config) {
+answer[Go, Async, Fail<Trouble>](Request request) {
+  match request {
+    Run(config) -> _run(config),
+    CommandLine.Install(binary, isTemporary) ->
+      Operator.run(() -> Command.run(() -> Install.run(binary, isTemporary))),
+    ShowPolicy -> Process.print(Policy.text),
+    Call(socket) -> Client.call(socket),
+    Watch(socket) -> Client.watch(socket)
+  }
+}
+
+// Serves the app until the program is told to stop.
+_run[Go, Async, Fail<Trouble>](Config config) {
   settings = Settings(forgetAfter = config.forgetAfter, zone = Time.localZone())
   sources = [(send) -> _watchNetwork(config.interface, send), _watchSleep]
   served = Journal.run(() -> Time.runClock(() -> Unguessable.run(() ->

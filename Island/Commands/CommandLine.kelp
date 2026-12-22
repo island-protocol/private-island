@@ -6,6 +6,7 @@ import Island.Commands.NetworkCommand (Step)
 import Island.Commands.Options (KeyOption)
 import Island.Commands.RosterCommand (Change)
 import Island.Commands.Signing (Signer)
+import Island.Desktop.CommandLine as Desktop
 import Island.Destination (Destination)
 import Island.Invitations (Attempt)
 import Island.InviteLink
@@ -36,11 +37,13 @@ type Request =
   | KeepSsh(Keeping)
   /// Writes the principals file of the access list in this file.
   | SshPrincipals(String path)
+  /// Something of the desktop app's helper.
+  | Tunneld(Desktop.Request)
 
 Command<Request> island = Flags.group(
   "island",
   "Join the island, follow its hub, sign its roster, and serve the desktop app.",
-  [_join, _follow, _machine, _roster, _network, _lockKeygen, _ssh]
+  [_join, _follow, _machine, _roster, _network, _lockKeygen, _ssh, Desktop.tunneld(Tunneld)]
 )
 
 type _Join(

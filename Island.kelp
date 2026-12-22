@@ -14,6 +14,7 @@ import Island.SshAccess (Access)
 import Island.Trouble (Trouble)
 import Lib.Command
 import Lib.Flags
+import Linux.Desktop
 import Linux.Member
 import Std.File
 import Std.Json
@@ -54,7 +55,8 @@ _answer[Go, Async, Fail<Trouble>](Request request) {
     },
     KeepSsh(keeping) ->
       Journal.run(() -> Time.runClock(() -> Command.run(() -> Machine.keep(keeping)))),
-    SshPrincipals(path) -> _printPrincipals(path)
+    SshPrincipals(path) -> _printPrincipals(path),
+    Tunneld(asked) -> Desktop.answer(asked)
   }
 }
 

@@ -1,0 +1,29 @@
+/// The options of `island tunneld`.
+
+import Island.Desktop.CommandLine (Request)
+import Island.Desktop.Config (Config)
+import Lib.Flags (Stopped)
+import Std.Time
+
+// As private island's NixOS module and its installed unit start it.
+theHelperStartsAsItsUnitsSay[Test, Go]() {
+  Test.assertEqual(Ok(Run(Config.usual)), read(["run", "--group", "island"]))
+  Test.assertEqual(
+    Ok(Run(Config(...Config.usual, interface = "island0", forgetAfter = Time.seconds(5)))),
+    read(["run", "--interface", "island0", "--group", "island", "--forget-after", "5"])
+  )
+}
+
+anOptionOfOldIsStillTaken[Test, Go]() {
+  Test.assertEqual(Ok(Run(Config.usual)), read(["run", "--pkcheck", "/usr/bin/pkcheck"]))
+}
+
+installStaysUnlessItIsForThisBoot[Test, Go]() {
+  binary = "/usr/local/bin/island"
+  Test.assertEqual(Ok(Install(binary, isTemporary = False)), read(["install"]))
+  Test.assertEqual(Ok(Install(binary, isTemporary = True)), read(["install", "--runtime"]))
+}
+
+Result<Stopped, Request> read[Go](Array<String> arguments) {
+  try(() -> Flags.parse(CommandLine.tunneld((request) -> request), arguments))
+}

@@ -1,0 +1,81 @@
+/// `island tunneld`, as it is written on the command line.
+
+import Island.Desktop.Config (Config)
+import Lib.Flags (Command, Detail)
+import Std.Time
+
+type Request =
+  | Run(Config)
+  /// A temporary installation is gone at the next boot.
+  | Install(String binary, Bool isTemporary)
+  | ShowPolicy
+  | Call(String socket)
+  | Watch(String socket)
+
+type _Run(
+  String socket,
+  String interface,
+  String state,
+  String group,
+  Int forgetAfter,
+  Option<String> pkcheck
+)
+
+type _Install(Bool runtime, String binary)
+
+type _Nothing
+
+type _Asked(String socket)
+
+/// The command, whose request becomes one of the program's.
+Command<a> tunneld(a fn(Request) of) {
+  Flags.group("tunneld", "The desktop app's tunnel helper.", [
+    Flags.command(
+      "run",
+      "Serve the app's tunnel, keys and lock key on a socket for one group.",
+      [
+        _socket,
+        Flags.withDefault("interface", Config.usual.interface, "The WireGuard interface it owns"),
+        Flags.withDefault("state", Config.usual.state, "The `FOLDER` that only root reads"),
+        Flags.withDefault("group", Config.usual.group, "The group that may use the socket"),
+        Flags.withDefault(
+          "forget-after",
+          "300",
+          "After how many `SECONDS` without a word from the app direct neighbours are dropped"
+        ),
+        Flags.about("pkcheck", "Taken and not used: polkit is asked over the system bus")
+      ],
+      (_Run(socket, group, interface, state, forgetAfter, ...)) ->
+        of(Run(Config(socket, group, interface, state, forgetAfter = Time.seconds(forgetAfter))))
+    ),
+    Flags.command(
+      "install",
+      "Install it as a systemd service, with the group, and add the calling user to that.",
+      [
+        Flags.about("runtime", "Only until the next boot"),
+        Flags.withDefault("binary", "/usr/local/bin/island", "The `FILE` where the program is kept")
+      ],
+      (_Install(runtime, binary)) -> of(Install(binary, isTemporary = runtime))
+    ),
+    Flags.command(
+      "policy",
+      "Print the polkit action that guards every signature by the lock key.",
+      [],
+      (_Nothing _) -> of(ShowPolicy)
+    ),
+    Flags.command(
+      "call",
+      "Send one JSON request from standard input and print the reply.",
+      [_socket],
+      (_Asked(socket)) -> of(Call(socket))
+    ),
+    Flags.command(
+      "watch",
+      "Print each piece of news from the helper, one JSON object a line.",
+      [_socket],
+      (_Asked(socket)) -> of(Watch(socket))
+    )
+  ])
+}
+
+Detail _socket = Flags.withDefault("socket", Config.usual.socket, "The helper's socket")
