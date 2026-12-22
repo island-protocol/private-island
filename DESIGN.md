@@ -181,26 +181,24 @@ Mac; the decision written out takes 38 to 98 ns, today's Go 4 ns. If the list
 is too slow on a phone in a release build, the app gets the written-out form,
 held equal to the list by a property.
 
-**A Kelp library.** The smallest addition found: next to `main`, an entry function
-`library`, whose result is a record of functions.
+**A Kelp library** is the handler of an effect, and the operations of the effect are
+what Go calls:
 
 ```
-type Edge(
-  Tun.Device fn[Go](Tun.Device) guard,
-  Bool fn[Go](String) setEdge,
-  Bool fn[Go](String, String) setDns
-)
-
-Edge library[Go, Async]() { ... }
+effect Edge {
+  /// Whether the address was one. The filter keeps the last good one.
+  Bool setEdge(String address),
+  /// The device with the filter around it.
+  Tun.Device guard(Tun.Device device)
+}
 ```
 
-`kelp build --library -o edge Edge.kelp` writes an ordinary Go package with
-`Guard`, `SetEdge` and `SetDns`. `library` runs once, on first use, in a scope
-that lives as long as the process, so shared state is made there and closed over.
-wireguard-go's own `main` calls `edge.Guard(tun)`. With `--c wg`, functions on
-text, numbers and `Bool` are also exported to C, as `wgSetEdge`. The JNI file, by
-which Android calls the library, stays in C. The filter reads a packet where it
-lies, with `Go.bytesGet`.
+Go sees an ordinary package with `SetEdge` and `Guard`, and wireguard-go's own
+`main` calls `edge.Guard(tun)`. What the operations share is kept as anywhere in
+Kelp, by `runState` around the handler, for as long as the process lives. The JNI
+file, by which Android calls the library, stays in C. The filter reads a packet
+where it lies, with `Go.bytesGet`. The resolver's setting, `setDns`, joins the
+effect with the resolver.
 
 ## How it is checked
 

@@ -6,8 +6,9 @@ from. Each entry has what was written and what should have been. *The Haskell* i
 
 ## Open
 
-**Go cannot call Kelp.** Island's code inside wireguard-go needs it; the proposal
-is in `DESIGN.md`, "The Go inside the apps".
+**Go cannot call Kelp.** Island's code inside wireguard-go needs it. Decided, and
+being built: a library is the handler of an effect, whose operations Go calls
+(`DESIGN.md`, "The Go inside the apps").
 
 **A file cannot be built into a program.** The first plan for Protocol Buffers
 needed the compiled `.proto` at run time. Generated types made it unnecessary, but
@@ -29,6 +30,10 @@ Wished for in `Std.Go`: `a Go.sure[r](String reason, a fn[Fail<Go.Error>, r]() a
 **A note sends the reader the wrong way.** A module that uses `Array.filterMap`
 without importing `Std.Array` is told "Array is a type, not a module: write
 filterMap", which does not compile either. Wished for: "import Std.Array first".
+
+**An import list cannot go on in the next line.** Five names from one module make a
+line too long, and a line break inside the parentheses is a syntax error, "unclosed
+(". The module had to be written before each name instead.
 
 **A test cannot have a file of the project beside it.** Files from outside come
 through `testFiles` and the variable `KELP_TEST_FILES`, which outside the project's
