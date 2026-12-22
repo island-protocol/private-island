@@ -102,11 +102,11 @@ aCertificateForSomethingElseIsRefused[Test, Go, Async]() {
     _ = Authority.prepare("${folder}/ssh")
     // A tool that signs for another name than it was told.
     signed = match try(() -> Keygen.sign("${folder}/ssh/ca", order)) {
-      Commands.run(command) -> Command.run(() -> Commands.run(Command(
+      Commands.run(command) -> Commands.run(Command(
         ...command,
         arguments =
           Functor.map(command.arguments, (one) -> if one == "laptop" { "root" } else { one })
-      ))),
+      )),
       else result -> result
     }
     match signed {
