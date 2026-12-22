@@ -20,7 +20,7 @@ import Std.Time (Duration, Instant)
 Duration renewal = Time.minutes(2)
 
 /// How long home waits after the edge did not take a directory, when nothing gives a reason to try.
-Duration retry = Time.seconds(30)
+Duration beforeAnotherTry = Time.seconds(30)
 
 /// Does what follows from a message of the stream.
 heard[State<Home>, Secrets, Jobs, Log](Wire.WatchPeersResponse message, Instant now) {
@@ -121,7 +121,7 @@ published[State<Home>]() {
 notPublished[State<Home>, Log](String reason, Instant now) {
   Log.info("the directory was not published: ${reason}", [])
   Publishing(published = last, sending, ...) = State.get().publishing
-  failed = Functor.map(sending, (directory) -> (directory, Time.add(now, retry)))
+  failed = Functor.map(sending, (directory) -> (directory, Time.add(now, beforeAnotherTry)))
   _setPublishing(Publishing(published = last, sending = None, failed))
 }
 

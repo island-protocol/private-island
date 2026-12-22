@@ -22,7 +22,7 @@ import Std.Time (Duration)
 Duration silence = Time.seconds(75)
 
 /// How long a service may take to say home's address.
-Duration patience = Time.seconds(10)
+Duration perService = Time.seconds(10)
 
 /// Does a job and sends what comes of it.
 perform[Go, Async, Http, Log](
@@ -142,7 +142,7 @@ Option<Ip> _addressFrom[Go, Async, Http](String source) {
 
 Option<String> _fetched[Async, Http](String url) {
   request = Http.Request(method = Http.Get, url, headers = Empty.empty(), body = Empty.empty())
-  match Task.timeout(patience, () -> Http.send(request)) {
+  match Task.timeout(perService, () -> Http.send(request)) {
     Some(Ok(response)) if response.status == 200 -> String.fromBytes(response.body),
     else -> None
   }

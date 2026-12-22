@@ -102,6 +102,12 @@ to do, but every reader that is given to a function meets it.
 
 ## Compiler bugs
 
+**A constant takes the value of its namesake.** Under Nix, where each module is
+compiled by itself, a constant has the value of one with the same name in a module
+that is imported. `kelp test` is right, so only CI showed it: home waited a minute,
+the `retry` of another module, where its own said 30 seconds. Two of home's
+constants have longer names because of it.
+
 **A private variant type breaks builds one module at a time.** A type such as
 `type _Letter = _Happened(Event event) | _TimeToLook` compiles with `kelp build` and
 `kelp test`, and not under Nix: Go does not export names that begin with `_`, and
