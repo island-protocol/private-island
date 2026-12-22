@@ -1,7 +1,7 @@
 # island in Kelp
 
-The backend of private island, designed from the protocol (its `SPEC.md`, and
-`DESIGN.md` and `docs/reactive.md` here), not from the Haskell. A Kelp server
+The backend of private island, designed from the protocol (its `SPEC.md`) and
+private island's `DESIGN.md` and `docs/reactive.md`, not from the Haskell. A Kelp server
 takes the place of a Haskell one on the same machine, and back.
 
 ## How this code is written
