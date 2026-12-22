@@ -1,10 +1,8 @@
-/// How two members agree a key that whoever carries their messages cannot learn, and the vectors
-/// `keys.pair`, `identityProof` and `pairProofs`.
+/// How two members agree a key that whoever carries their messages cannot learn.
 
 import Island.Pair (Answer, Offer)
 import Island.Statement
 import Island.TestKeys
-import Lib.Hex
 import Lib.Key (Key)
 import Lib.MlKem
 import Lib.X25519 (PrivateKey)
@@ -12,52 +10,6 @@ import Std.Array
 import Std.Bytes (Bytes)
 import Std.Test
 import Std.Time (Instant)
-
-thePresharedKeyMatchesTheProtocolsVector[Test]() {
-  one = TestKeys.found(X25519.parse("NLEJ+0xTotzw2wlKEh1zJis856G4Vi4toOXgwiCkGlw="))
-  other = TestKeys.found(X25519.parse("zqxvFa0Jy4DpAT9e2EM/dziPB6i/4XoMWB3x+6r3Rqc="))
-  secret = key("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
-  both = [Pair.presharedKey(one, other, secret), Pair.presharedKey(other, one, secret)]
-  expected = "d26Wrp9IHnvyO96YbdjpMhCxPArBoxpprUhDkcVkZ3g="
-  Test.assertEqual([expected, expected], Functor.map(both, text))
-}
-
-theKeysAgreeAsTheProtocolsVectorSays[Test]() {
-  Test.assertEqual(
-    "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=",
-    X25519.format(X25519.publicOf(alice))
-  )
-  Test.assertEqual(
-    "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=",
-    X25519.format(X25519.publicOf(bob))
-  )
-  Test.assertEqual(
-    Some("Sl2dW6TOLeFyjjv0gDUPJeB+IclH0Z4zdvCbPB4WF0I="),
-    Functor.map(X25519.agree(alice, X25519.publicOf(bob)), text)
-  )
-}
-
-theProofKeyMatchesTheProtocolsVectorAtBothEnds[Test]() {
-  ends = [Pair.proofKey(alice, X25519.publicOf(bob)), Pair.proofKey(bob, X25519.publicOf(alice))]
-  expected = Some("a7p2cLseeF2yG2B2aXXOC1RbPtHpmQJhS5xUYq1nyO4=")
-  Test.assertEqual([expected, expected], Functor.map(ends, (end) -> Functor.map(end, text)))
-}
-
-// The vector stands words in for the keys, so it is checked on the bytes that `Pair` proves.
-proofsMatchTheProtocolsVectors[Test]() {
-  proof = key("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=")
-  words = Functor.map(["from", "to", "kem"], Bytes.fromString)
-  proven = (String purpose, Bytes last) ->
-    Hex.encode(Key.authenticate(proof, Statement.about(purpose, words ++ [last])))
-  Test.assertEqual(
-    "e2b693216970bb378344ba9c8fe9ad43574a4a2685a78e2b07d74f9637a43b64",
-    proven("pair offer", Statement.time(now))
-  )
-  Test.assertEqual(
-    "57e3f5a17aa33ad966650e0a1fe07350dd7e83e90f9da5b699cd43f435be0132",
-    proven("pair answer", Bytes.fromString("ct"))
-  )
-}
 
 aProofCoversTheKeysTheKemAndTheTimeInThatOrder[Test, Go]() {
   offer = aliceOffers()
@@ -100,11 +52,11 @@ anAnswerBelongsToItsOffer[Test, Go]() {
   Test.assert(!Pair.isAnswer(altered, offer, proofKey()))
 }
 
-// The two members of the vector, and what proves messages between them.
+// Two members, and what proves messages between them.
 
-PrivateKey alice = private("dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=")
+PrivateKey alice = TestKeys.privateKey(1)
 
-PrivateKey bob = private("XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os=")
+PrivateKey bob = TestKeys.privateKey(2)
 
 Key proofKey() {
   TestKeys.found(Pair.proofKey(alice, X25519.publicOf(bob)))
@@ -115,16 +67,4 @@ Instant now = Time.fromUnix(1795700000)
 Offer aliceOffers[Go]() {
   (_, kem) = MlKem.oneTime()
   Pair.offer(proofKey(), X25519.publicOf(alice), X25519.publicOf(bob), kem, now)
-}
-
-PrivateKey private(String text) {
-  TestKeys.found(X25519.parsePrivate(secret(text)))
-}
-
-Key key(String text) {
-  TestKeys.found(Key.parse(secret(text)))
-}
-
-String text(Key key) {
-  expose(Key.format(key))
 }

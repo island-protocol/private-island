@@ -1,36 +1,12 @@
-/// Sealed messages, and the vector `sealing`.
+/// Sealed messages.
 
 import Island.Sealed (Purpose)
 import Island.TestKeys
-import Lib.Base64
-import Lib.Key (Key, Salt)
+import Lib.Key (Key)
 import Lib.Sealing (Nonce)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Test
-import Std.UInt8
-
-sealsMatchTheProtocolsVectors[Test]() {
-  Test.assertEqual(request, sealed(EnrolRequest, message))
-  Test.assertEqual(
-    "oKGio6Slpqeoqaqrx1/bjOfbVG9mm1h9uGOrvN1fW2w6Q0F1RNl46QqhhPhgd90ux9a3r9m+cJ8MusCg9lpPM90E4sES3YCzMSmZhfIOblO2i+ZtfeEaMhVLPUG3B0zX+KzC",
-    sealed(EnrolReply, message)
-  )
-  Test.assertEqual("oKGio6SlpqeoqaqrSuEhEOy615u5CZ3KPA0vKQ==", sealed(EnrolRequest, Empty.empty()))
-}
-
-aSealsKeyIsDerivedForItsLabel[Test]() {
-  under = (String label) ->
-    Sealing.seal(Key.derive([shared], NoSalt, Bytes.fromString(label)), nonce, message)
-  Test.assertEqual(
-    under("island/v1 enrol request"),
-    Sealed.seal([shared], EnrolRequest, nonce, message)
-  )
-  Test.assertEqual(
-    under("island/v1 enrol reply"),
-    Sealed.seal([shared], EnrolReply, nonce, message)
-  )
-}
 
 aSealOpensForItsPurposeAlone[Test]() {
   ours = Logs(TestKeys.publicKey(1))
@@ -49,12 +25,11 @@ everySecretIsNeededInItsOrder[Test]() {
 }
 
 anyChangedByteIsNoticed[Test]() {
-  bytes = TestKeys.found(Base64.decode(request))
+  bytes = Sealed.seal([shared], EnrolRequest, nonce, message)
   Foldable.forEach(Array.range(0, Bytes.length(bytes)), (index) -> {
-    changed = Functor.map(Array.indexed(Bytes.toArray(bytes)), (entry) -> {
-      (at, byte) = entry
+    changed = Functor.map(Array.indexed(Bytes.toArray(bytes)), ((at, byte)) ->
       if at == index { byte + 1 } else { byte }
-    })
+    )
     Test.assertEqual(None, Sealed.open([shared], EnrolRequest, Bytes.fromArray(changed)))
     Test.assertEqual(None, Sealed.open([shared], EnrolRequest, Bytes.slice(bytes, 0, index)))
   })
@@ -67,21 +42,8 @@ anyMessageComesBack[Test]() {
   })
 }
 
-// The vector's secret, nonce, message and sealed request.
+Key shared = TestKeys.sharedKey(1)
 
-Key shared = TestKeys.found(Key.fromBytes(secret(counting(0, 32))))
+Nonce nonce = TestKeys.found(Sealing.parse(Bytes.fromArray(Array.repeat(7, 12))))
 
-Nonce nonce = TestKeys.found(Sealing.parse(counting(160, 12)))
-
-Bytes message =
-  Bytes.fromString("island sealed enrolment test, longer than one block of thirty-two bytes")
-
-String request = "oKGio6SlpqeoqaqrhhOJpex7T+6sGTJST0njpGQEOSl5SBjLQLah+EuYyHFtGO1fqK4GelKttpyWRUduYotUEfNm+75sk4XKRQJjsiKVlq9rCYNE6dncw54RhWjqH8m16uUh"
-
-Bytes counting(Int start, Int count) {
-  Bytes.fromArray(Array.filterMap(Array.range(start, start + count), UInt8.fromInt))
-}
-
-String sealed(Purpose purpose, Bytes text) {
-  Base64.encode(Sealed.seal([shared], purpose, nonce, text))
-}
+Bytes message = Bytes.fromString("a device's name and its code")

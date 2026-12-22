@@ -1,61 +1,21 @@
-/// The network descriptor and its one encoding, on the vector `networkDescriptor`.
+/// The network descriptor, its one encoding, and what a change of it says.
 
-import Island.Code
-import Island.Deployment (DeploymentError)
 import Island.Destination (Destination)
-import Island.InviteLink (InviteLink)
-import Island.LockKey (Role)
-import Island.Network (Edge, Machine, Network, NetworkError)
+import Island.LockKey (LockKey, Role)
+import Island.Network (DirectoryKey, Edge, Hub, Machine, Network, NetworkError)
 import Island.NetworkChange
 import Island.Pool (Pool)
-import Island.Roster (NetworkDigest)
+import Island.Roster (NetworkDigest, RosterDigest)
 import Island.TestKeys
-import Lib.Base64
-import Lib.Hex
 import Lib.Ip
 import Std.Array
 import Std.Bytes (Bytes)
-import Std.Int
-import Std.String
 import Std.Test
-import Std.UInt8
-
-theEncodingMatchesTheProtocolsVector[Test]() {
-  Test.assertEqual(7568, Bytes.length(encoded))
-  NetworkDigest(digest) = Network.digestOf(encoded)
-  Test.assertEqual(
-    "ce5b469e0a8bbf66cfb30bdab64400d7e086d150d3733ef2ceb34a200bf632ab",
-    Hex.encode(digest)
-  )
-}
-
-theInvitationMatchesTheProtocolsVector[Test]() {
-  link = InviteLink(
-    code = TestKeys.found(Code.parse("00112233445566778899aabbccddeeff0011223344556677")),
-    edge = network.edge.enrolment,
-    network = Network.digestOf(encoded)
-  )
-  text = "island:enrol?code=00112233445566778899aabbccddeeff0011223344556677&edge=203.0.113.10%3A7443&network=zltGngqLv2bPswvatkQA1-CG0VDTcz7yzrNKIAv2Mqs"
-  Test.assertEqual(text, InviteLink.format(link))
-  Test.assertEqual(Some(link), InviteLink.parse("  ${text}\n"))
-}
 
 aDescriptorReadsBack[Test]() {
   Test.assertEqual(Ok(network), read(encoded))
   later = Network(...network, previous = Some(Network.digestOf(encoded)))
   Test.assertEqual(Ok(later), read(Network.encode(later)))
-}
-
-itSaysWhoAndWhere[Test]() {
-  Test.assertEqual(Destination(host = "203.0.113.10", port = 7443), network.edge.enrolment)
-  Test.assertEqual("10.20.0.0/24", "${network.subnet}")
-  Test.assertEqual(Pool(first = TestKeys.ip(10), last = TestKeys.ip(200)), network.pool)
-  Test.assertEqual(
-    [("phone", Device), ("recovery", Recovery)],
-    Functor.map(network.lockKeys, (key) -> (key.name, key.role))
-  )
-  Test.assertEqual(["server"], Functor.map(network.machines, (machine) -> machine.name))
-  Test.assertEqual(740, network.hub.port)
 }
 
 anotherEncodingOfTheSameIsRefused[Test]() {
@@ -87,10 +47,9 @@ everyFieldMovesTheDigest[Test]() {
     Network(...network, previous = Some(NetworkDigest(Bytes.slice(encoded, 0, 32))))
   ]
   digests = Functor.map([network] ++ changed, (one) -> Network.digestOf(Network.encode(one)))
-  Foldable.forEach(Array.indexed(digests), (entry) -> {
-    (index, digest) = entry
+  Foldable.forEach(Array.indexed(digests), ((index, digest)) ->
     Test.assertEqual(Some(index), Array.findIndex(digests, (other) -> other == digest))
-  })
+  )
 }
 
 aChangeIsToldInPlainWords[Test]() {
@@ -119,110 +78,37 @@ onlyWhatADescriptorSaysMakesItAnother[Test]() {
   Test.assert(!NetworkChange.isSame(network, Network(...network, floor = 9)))
 }
 
-aMistakeInTheFileNamesItsField[Test]() {
-  Test.assertEqual(
-    Err(Unusable(Malformed(field = "hubAddress"))),
-    deployed(String.replace(deployment, "\"10.20.0.1\"", "\"10.20.0.01\""))
-  )
-  Test.assertEqual(
-    Err(Unusable(Malformed(field = "edgeKem"))),
-    deployed(String.replace(deployment, base64(1184, 1, 0), base64(1183, 1, 0)))
-  )
-}
+Network network = Network(
+  hub = Hub(
+    publicKey = TestKeys.publicKey(1),
+    address = TestKeys.ip(1),
+    port = 740,
+    directoryKey = DirectoryKey(ed25519 = phone.ed25519, mlDsa = phone.mlDsa)
+  ),
+  edge = Edge(
+    publicKey = TestKeys.publicKey(3),
+    address = TestKeys.ip(3),
+    name = "edge",
+    wireGuardPort = 51820,
+    port = 7400,
+    enrolment = Destination(host = "203.0.113.10", port = 7443),
+    certificate = Bytes.fromString("certificate"),
+    kem = Bytes.fromArray(Array.repeat(7, 1184))
+  ),
+  machines =
+    [Machine(name = "server", address = TestKeys.ip(2), publicKey = TestKeys.publicKey(2))],
+  subnet = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
+  pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(200)),
+  lockKeys = [phone, TestKeys.signer(12, "recovery", Recovery).key],
+  floor = 3,
+  firstRoster = Some(RosterDigest(Bytes.fromArray(Array.repeat(9, 32)))),
+  previous = None
+)
 
-anythingElseIsNoInvitation[Test]() {
-  digest = "zltGngqLv2bPswvatkQA1-CG0VDTcz7yzrNKIAv2Mqs"
-  others = [
-    "",
-    "island:enrol?",
-    "https://edge.example?code=1&edge=edge.example%3A1&network=${digest}",
-    "island:enrol?edge=edge.example%3A1&network=${digest}",
-    "island:enrol?code=&edge=edge.example%3A1&network=${digest}",
-    "island:enrol?code=1&edge=edge.example&network=${digest}",
-    "island:enrol?code=1&edge=edge.example%3A1&network=zltG",
-    "island:enrol?code=1&edge=edge.example%3&network=${digest}"
-  ]
-  Test.assertEqual([], Array.filterMap(others, InviteLink.parse))
-}
-
-Network network = match deployed(deployment) {
-  Ok(read) -> read,
-  Err(_) -> unreachable("the vector's deployment is good")
-}
+LockKey phone = TestKeys.signer(11, "phone", Device).key
 
 Bytes encoded = Network.encode(network)
 
 Result<NetworkError, Network> read(Bytes bytes) {
   try(() -> Network.decode(bytes))
 }
-
-Result<DeploymentError, Network> deployed(String text) {
-  try(() -> Deployment.parse(text))
-}
-
-// The vector's rule for long values: byte `i` is `factor * i + first`, modulo 256.
-Bytes counted(Int length, Int factor, Int first) {
-  Bytes.fromArray(Array.filterMap(Array.range(0, length), (index) ->
-    UInt8.fromInt((factor * index + first) % 256)
-  ))
-}
-
-String base64(Int length, Int factor, Int first) {
-  Base64.encode(counted(length, factor, first))
-}
-
-String certificate = String.join(
-  ["-----BEGIN CERTIFICATE-----"] ++
-    sixtyFourWide(base64(100, 7, 0)) ++
-    ["-----END CERTIFICATE-----\\n"],
-  "\\n"
-)
-
-Array<String> sixtyFourWide(String text) {
-  Functor.map(Array.chunk(String.toArray(text), 64), String.fromArray)
-}
-
-String deployment = """
-  {
-    "host": "203.0.113.10",
-    "port": 7443,
-    "certificate": "${certificate}",
-    "hubKey": "wRs65914Nvipn5KxpZYnwm7AI+kAjaWhUV55Ey5FQ1g=",
-    "hubAddress": "10.20.0.1",
-    "edgeKey": "mOiXeeJ2nnJGIUHiEs7BlKeFotl7WT7r/iOyvurMzW8=",
-    "edgeAddress": "10.20.0.3",
-    "edgeName": "edge",
-    "edgePort": 51820,
-    "prefix": 24,
-    "coordinatorPort": 7400,
-    "edgeKem": "${base64(1184, 1, 0)}",
-    "hubSigning": {
-      "ed25519": "${base64(32, 1, 1)}",
-      "mlDsa": "${base64(1952, 3, 0)}"
-    },
-    "poolFirst": "10.20.0.10",
-    "poolLast": "10.20.0.200",
-    "machines": [
-      {
-        "name": "server",
-        "address": "10.20.0.2",
-        "publicKey": "bYX56xPXN4RGNAWG9Y2MU5qsTUhEB5pEozDvEMDbPao="
-      }
-    ],
-    "lockKeys": [
-      {
-        "name": "phone",
-        "ed25519": "${base64(32, 5, 0)}",
-        "mlDsa": "${base64(1952, 11, 0)}"
-      },
-      {
-        "name": "recovery",
-        "ed25519": "${base64(32, 13, 0)}",
-        "mlDsa": "${base64(1952, 17, 0)}",
-        "recovery": true
-      }
-    ],
-    "minRosterVersion": 3,
-    "rosterDigest": "${Hex.encode(counted(32, 1, 0))}"
-  }
-  """

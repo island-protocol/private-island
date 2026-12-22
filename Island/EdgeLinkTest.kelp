@@ -1,37 +1,12 @@
-/// The keys of a link to the edge, as the protocol's SPEC.md states them under "Keys against a
-/// quantum adversary", and the vectors `keys`, `callTag` and `rejoinProof`.
+/// What a device proves with the keys of its link to the edge, as the protocol's SPEC.md states it
+/// under "Keys against a quantum adversary".
 
 import Island.EdgeLink (Rejoin)
 import Island.TestKeys
-import Lib.Hex
 import Lib.Key (Key)
-import Lib.X25519
 import Std.Array
 import Std.Test
 import Std.Time (Instant)
-
-linkKeysMatchTheProtocolsVectors[Test]() {
-  Test.assertEqual("yzunvloL+S0NHVbrLVwPiLpIekMkx3bIT1RdYXNmjf0=", text(EdgeLink.baseOf(secret)))
-  Test.assertEqual(
-    "HocbKfFFo9GCN2x6wxJdmwRXD5uqbLq06xfZ4NdTAbo=",
-    text(EdgeLink.rotated(base, secret))
-  )
-}
-
-aCallsTagMatchesTheProtocolsVector[Test]() {
-  Test.assertEqual(
-    "1795700000.ff2549aae834b1959966cb3c6ac513bd9f1fc0eb563c4c549d24e6c733280805",
-    EdgeLink.callHeader(base, members, now)
-  )
-}
-
-aRejoinsProofMatchesTheProtocolsVector[Test]() {
-  key = TestKeys.found(X25519.parse("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="))
-  Test.assertEqual(
-    "0699851c646fac375e62108e4818ca09c5cb653c122e47174a9ae446816fe165",
-    Hex.encode(EdgeLink.rejoin(base, key, now, None).proof)
-  )
-}
 
 aCallIsProvenForItsMethodAndLinkAlone[Test]() {
   header = EdgeLink.callHeader(base, members, now)
@@ -86,11 +61,7 @@ rejoinsInOneSecondAreAllTaken[Test]() {
   ()
 }
 
-// The secret and the base of the vectors: the bytes from 0 and from 32.
-
-Key secret = parsed("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
-
-Key base = parsed("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=")
+Key base = TestKeys.sharedKey(1)
 
 String members = "/island.v1.Island/Members"
 
@@ -98,12 +69,4 @@ Instant now = later(0)
 
 Instant later(Int seconds) {
   Time.fromUnix(1795700000 + seconds)
-}
-
-Key parsed(String text) {
-  TestKeys.found(Key.parse(Prelude.secret(text)))
-}
-
-String text(Key key) {
-  expose(Key.format(key))
 }

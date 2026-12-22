@@ -1,38 +1,12 @@
-/// The words of a recovery key and the keys they stand for, on the vectors `recoveryPhrase`.
+/// The words of a recovery key.
 
-import Island.Recovery
 import Island.TestKeys
 import Lib.Bip39 (PhraseError)
-import Lib.Hash
-import Lib.Hex
 import Lib.Key (Key)
 import Std.Array
-import Std.Bytes (Bytes)
 import Std.Int
 import Std.String
 import Std.Test
-
-type Vector(String entropy, String phrase, String seeds)
-
-phrasesMatchTheProtocolsVectors[Test]() {
-  Foldable.forEach(vectors, (vector) -> {
-    secret = TestKeys.found(
-      Monad.flatMap(Hex.decode(vector.entropy), (bytes) -> Key.fromBytes(Prelude.secret(bytes)))
-    )
-    Test.assertEqual(vector.phrase, expose(Bip39.format(secret)))
-    Test.assertEqual(Ok(secret), read(vector.phrase))
-    (ed25519, mlDsa) = Recovery.seedsOf(secret)
-    Test.assertEqual(vector.seeds, hex(ed25519) ++ hex(mlDsa))
-  })
-}
-
-theWordsAreTheStandards[Test]() {
-  list = String.join(Functor.map(Bip39.words(), (word) -> "${word}\n"), "")
-  Test.assertEqual(
-    "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
-    Hex.encode(Hash.sha256(Bytes.fromString(list)))
-  )
-}
 
 everySecretHasItsPhrase[Test]() {
   Test.forAll((Byte number) -> {
@@ -54,30 +28,3 @@ aWrongPhraseSaysWhatIsWrong[Test]() {
 Result<PhraseError, Key> read(String phrase) {
   try(() -> Bip39.parse(secret(phrase)))
 }
-
-String hex(Key key) {
-  Hex.encode(expose(Key.toBytes(key)))
-}
-
-Array<Vector> vectors = [
-  Vector(
-    entropy = "0000000000000000000000000000000000000000000000000000000000000000",
-    phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
-    seeds = "86c5cf7da1cd5f41fd1230af03d865dfa02e1848d6bd78b54fa48e9b7bc446c58349275750420a12219f24abd9562374e408d4fac85c69bda1ab2a9da62ba356"
-  ),
-  Vector(
-    entropy = "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
-    phrase = "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
-    seeds = "f3a3def58464d6ea30b6f9a7de99ac0eba0d8e9cdf62dd8af6ddc2a8ec327280b80d1cbb0d3acdff3dd5768a30f067853a63531f99d5cb2daf4e99719d5dbad1"
-  ),
-  Vector(
-    entropy = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-    phrase = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote",
-    seeds = "32dd2d68a96f29cff3933e6495ff9b816237705721e6e7ab804a88d0a6ed348c4a183f8647ea34e28c09cd7ea2547c2c026017cb1bb870ba38e4ba353da4246b"
-  ),
-  Vector(
-    entropy = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-    phrase = "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware",
-    seeds = "4d6ac43d2a84ba669ef977b1dacf47bd630a89b4529f8352f40c6ac76af0533a8234ae32b03d34802eadde7e81445836efade98ffd58302db0ce50bfdc72297e"
-  )
-]

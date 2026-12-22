@@ -1,0 +1,19 @@
+/// The text of an invitation.
+
+import Island.InviteLink
+import Std.Array
+
+anythingElseIsNoInvitation[Test]() {
+  digest = "zltGngqLv2bPswvatkQA1-CG0VDTcz7yzrNKIAv2Mqs"
+  others = [
+    "",
+    "island:enrol?",
+    "https://edge.example?code=1&edge=edge.example%3A1&network=${digest}",
+    "island:enrol?edge=edge.example%3A1&network=${digest}",
+    "island:enrol?code=&edge=edge.example%3A1&network=${digest}",
+    "island:enrol?code=1&edge=edge.example&network=${digest}",
+    "island:enrol?code=1&edge=edge.example%3A1&network=zltG",
+    "island:enrol?code=1&edge=edge.example%3&network=${digest}"
+  ]
+  Test.assertEqual([], Array.filterMap(others, InviteLink.parse))
+}
