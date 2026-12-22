@@ -6,6 +6,7 @@ import Island.Directory (LogDrain)
 import Island.EdgeCall (EdgeAccess)
 import Island.Home.Config (Config, Drain)
 import Island.Home.Home (Home, Job, Secrets)
+import Island.Home.Pairing
 import Island.Home.Peers
 import Island.Home.Served (HomeMethod)
 import Island.Home.Step (News, Outcome)
@@ -117,6 +118,7 @@ Option<LogDrain> _drainKeys[Go](Drain drain) {
   Outcome(home, told, jobs = wanted) = Step.step(before, started, Clock.now(), event)
   mapError(() -> Store.save(config.places, before, home), NotStored)
   isInLine = _change(config.interface, Peers.between(before, home))
+  settled = if isInLine && Pairing.isPlacing(home) { _placed(config.interface, home) } else { home }
   Foldable.forEach(wanted, (job) -> {
     _ = Chan.send(jobs, job)
     ()
@@ -125,7 +127,16 @@ Option<LogDrain> _drainKeys[Go](Drain drain) {
     Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
     else -> (ticket, delivery)
   })
-  (honest, home)
+  (honest, settled)
+}
+
+// Nobody is told of a new key before this has read the interface.
+Home _placed[WireGuard](String interface, Home home) {
+  match WireGuard.read(interface) {
+    Ok(device) -> Pairing.placed(home, device.peers),
+    // The next event tries again.
+    Err(_) -> home
+  }
 }
 
 (Array<Told>, Home) _look[Following](Running running, Home before) {

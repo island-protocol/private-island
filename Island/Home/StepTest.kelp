@@ -2,6 +2,7 @@
 
 import Island.Home.Directories
 import Island.Home.Home (Home, Job, PairKeys)
+import Island.Home.Pairing
 import Island.Home.Peers
 import Island.Home.Step (News, Outcome)
 import Island.Home.TestHome (Person)
@@ -91,21 +92,18 @@ aKeyThatNoHandshakeFollowsGoesBackAfterThreeMinutes[Test, Go]() {
   Test.assert(late == before)
 }
 
-aHandshakeProvesTheNewKeyUnlessItMayBeOnTheOldOne[Test, Go]() {
-  (first, later) = TestHome.with([ada], () -> {
+aHandshakeProvesTheNewKeyUnlessItWasMadeBeforeTheKernelHadIt[Test, Go]() {
+  (early, later) = TestHome.with([ada], () -> {
     (request, _) = offerOf(ada, 5)
     _ = TestHome.calls(5, ada.address, 2, Wire.hubPair.path, request)
-    look = (Int at, Int handshake) -> {
-      peers = [TestHome.peer(ada.publicKey, Some(handshake))]
-      _ = TestHome.happens(at, TestHome.looked(peers))
-      TestHome.keysOf(ada)
-    }
-    // The kernel may have had the old key when this one was made.
-    first = look(7, 6)
-    _ = look(8, 6)
-    (first, look(127, 126))
+    peersAt = (Int handshake) -> [TestHome.peer(ada.publicKey, Some(handshake))]
+    State.update((home) -> Pairing.placed(home, peersAt(6)))
+    _ = TestHome.happens(7, TestHome.looked(peersAt(6)))
+    early = TestHome.keysOf(ada)
+    _ = TestHome.happens(8, TestHome.looked(peersAt(7)))
+    (early, TestHome.keysOf(ada))
   })
-  Test.assert(first.trial != None && first.proven == None)
+  Test.assert(early.trial != None && early.proven == None)
   Test.assert(later.trial == None && later.proven == Some(later.current))
 }
 
