@@ -10,7 +10,7 @@ import Island.Pair
 import Island.PairMessage
 import Island.RosterMessage
 import Island.TestKeys
-import Island.Wire
+import Island.Wire (CertificateKind)
 import Lib.Ip
 import Lib.Key (Key)
 import Lib.MlKem
@@ -192,6 +192,58 @@ theEdgeLearnsNoLocalAddressAndNoLastHandshake[Test, Go]() {
   Test.assertEqual("gateway", own.hubName)
   Test.assertEqual([[]], Functor.map(published.seen, (one) -> one.listing.candidates))
   Test.assertEqual(([], [], []), (published.heard, published.homeCandidates, published.services))
+}
+
+onlyRootSpeaksForAMachineAndNobodyForAStranger[Test, Go]() {
+  key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK"
+  request = Wire.CertifyRequest(publicKey = key, kind = CertificateKindUser)
+  path = Wire.hubCertify.path
+  (orders, refusals, serials) = TestHome.with([ada], () -> {
+    edge = TestHome.settings.edge.address
+    asked = [
+      TestHome.callsFrom(1, ada.address, 40000, 1, path, request),
+      TestHome.callsFrom(1, edge, 40000, 2, path, request),
+      TestHome.callsFrom(1, edge, 1023, 3, path, request),
+      TestHome.callsFrom(1, TestHome.stranger, 1023, 4, path, request)
+    ]
+    orders = Monad.flatMap(asked, (outcome) -> Array.filterMap(outcome.jobs, (job) -> match job {
+      SignCertificate(order, ...) -> Some(order),
+      else -> None
+    }))
+    refused = Functor.map(Array.indexed(asked), ((index, outcome)) ->
+      TestHome.refusal(outcome, index + 1) != None
+    )
+    (
+      Functor.map(orders, (order) -> order.principals),
+      refused,
+      Functor.map(orders, (order) -> order.serial)
+    )
+  })
+  Test.assertEqual([["ada"], ["edge"]], orders)
+  Test.assertEqual([False, True, False, True], refusals)
+  Test.assertEqual([1, 2], serials)
+}
+
+aRemovedMembersCertificateIsRevoked[Test, Go]() {
+  key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK"
+  request = Wire.CertifyRequest(publicKey = key, kind = CertificateKindUser)
+  lists = TestHome.with([ada, bob], () -> {
+    ask = (Int second) -> {
+      outcome =
+        TestHome.calls(second, bob.address, second, Wire.hubRevoked.path, Wire.RevokedRequest)
+      Array.filterMap(outcome.jobs, (job) -> match job {
+        ListRevoked(wanted, ...) -> Some(wanted.serials),
+        else -> None
+      })
+    }
+    _ = TestHome.calls(1, ada.address, 1, Wire.hubCertify.path, request)
+    before = ask(2)
+    roster = TestHome.nextRoster(TestKeys.found(State.get().approved).signed, [bob])
+    path = Wire.hubDeliver.path
+    _ = TestHome.calls(3, TestHome.stranger, 3, path, TestHome.delivering(roster))
+    [before, ask(4)]
+  })
+  Test.assertEqual([[[]], [[1]]], lists)
 }
 
 aLimitedMemberIsToldOfItsServicesAndOfNobody[Test, Go]() {

@@ -13,7 +13,9 @@ import Island.Home.Step (News)
 import Island.Home.Store
 import Island.Journal
 import Island.Trouble (Trouble)
-import Lib.Command
+import Island.Ssh.Authority
+import Island.Ssh.Keygen
+import Lib.Command (Commands)
 import Lib.Flags
 import Lib.Http
 import Lib.Ip
@@ -56,6 +58,7 @@ _run[Go, Async, Fail<Trouble>](String path) {
     inUse = Monad.flatMap(edge, (peer) -> peer.presharedKey)
     loaded = try(() -> Store.load(config.places, settings, config.edgeBase, inUse, Clock.now()))
     home = Trouble.orTrouble(loaded, Store.errorMessage)
+    _prepareAuthority(Store.sshFolder(config.places))
     network = (send) -> _watchNetwork(config.interface, send)
     Trouble.orTrouble(try(() -> Server.run(config, home, network)), Server.errorMessage)
   })
@@ -71,15 +74,24 @@ _drain[Go, Async, Fail<Trouble>](String path) {
 // The real world behind the server's effects.
 a _handled[Go, Async, r](
   SigningKey signing,
-  a fn[Secrets, WireGuard, Http.Http, Clock, Log, r]() action
+  a fn[Secrets, WireGuard, Http.Http, Commands, Clock, Log, r]() action
 ) {
-  Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> Http.run(_answerLimit, () ->
-    match action() {
+  Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> Command.run(() ->
+    Http.run(_answerLimit, () -> match action() {
       Secrets.unguessable() -> Key.random(),
       Secrets.secretFor(key) -> MlKem.encapsulate(key),
       Secrets.sign(message) -> Signing.sign(signing, message)
-    }
+    })
   ))))
+}
+
+// Home does without certificates when `ssh-keygen` does not run, and says so.
+_prepareAuthority[Go, Commands, Log](String folder) {
+  match try(() -> Authority.prepare(folder)) {
+    Ok(_) -> (),
+    Err(error) ->
+      Log.error("the SSH certificate authority is not ready: ${Keygen.errorMessage(error)}", [])
+  }
 }
 
 // The host may still be making the interface when the agent starts.

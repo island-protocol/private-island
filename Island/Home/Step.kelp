@@ -3,9 +3,10 @@
 
 import Island.Calls (Call, Callers, Origin, Ticket, Told)
 import Island.Directory (LogDrain)
+import Island.Home.Certificates
 import Island.Home.Dialling
 import Island.Home.Directories
-import Island.Home.Home (Home, Job, Jobs, PairKeys, Secrets)
+import Island.Home.Home (Home, Job, Jobs, PairKeys, Revocation, Secrets)
 import Island.Home.Identity
 import Island.Home.Pairing
 import Island.Home.PublicAddress
@@ -48,6 +49,8 @@ type News =
   | Published
   | NotPublished(String reason)
   | AddressAnswered(Array<Option<Ip>>)
+  | CertificateSigned(Ticket ticket, String id, Result<String, Wire.CertifyResponse> outcome)
+  | RevokedListed(Ticket ticket, Revocation wanted, Result<String, Wire.RevokedResponse> outcome)
 
 /// What follows from an event.
 type Outcome(Home home, Array<Told> told, Array<Job> jobs)
@@ -79,7 +82,7 @@ _follow[State<Home>, Callers, Jobs, Secrets, Log](
   TheEdge.publish(now)
 }
 
-_hear[State<Home>, Jobs, Secrets, Log](News news, Instant started, Instant now) {
+_hear[State<Home>, Callers, Jobs, Secrets, Log](News news, Instant started, Instant now) {
   match news {
     Started -> {
       Home.settleMembers()
@@ -109,7 +112,9 @@ _hear[State<Home>, Jobs, Secrets, Log](News news, Instant started, Instant now) 
     HandedOver -> State.update((home) -> Home(...home, isHandingOver = False)),
     Published -> TheEdge.published(),
     NotPublished(reason) -> TheEdge.notPublished(reason, now),
-    AddressAnswered(answers) -> PublicAddress.answered(answers, now)
+    AddressAnswered(answers) -> PublicAddress.answered(answers, now),
+    CertificateSigned(ticket, id, outcome) -> Certificates.signed(ticket, id, outcome),
+    RevokedListed(ticket, wanted, outcome) -> Certificates.listed(ticket, wanted, outcome)
   }
 }
 
@@ -124,7 +129,7 @@ _look[State<Home>, Jobs, Log](Device device, Instant started, Instant now) {
   PublicAddress.askWhenDue(now)
 }
 
-_answer[State<Home>, Callers, Secrets, Log](
+_answer[State<Home>, Callers, Jobs, Secrets, Log](
   Ticket ticket,
   Origin origin,
   HomeMethod method,

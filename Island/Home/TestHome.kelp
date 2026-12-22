@@ -139,8 +139,20 @@ Outcome calls[Message<q>, State<Home>, Go](
   String path,
   q request
 ) {
+  callsFrom(second, from, 40000, ticket, path, request)
+}
+
+/// The same from this port.
+Outcome callsFrom[Message<q>, State<Home>, Go](
+  Int second,
+  Ip from,
+  UInt16 port,
+  Int ticket,
+  String path,
+  q request
+) {
   method = TestKeys.found(Foldable.find(Served.hub, (one) -> one.path == path))
-  origin = Network(from = Endpoint(ip = from, port = 40000), proof = "")
+  origin = Network(from = Endpoint(ip = from, port), proof = "")
   bytes = Protobuf.encode(request)
   _step(second, Called(ticket = Ticket(ticket), origin, method, request = bytes))
 }

@@ -13,6 +13,7 @@ import Island.Home.Step (News, Outcome)
 import Island.Home.Store
 import Island.Home.Workers
 import Island.Serving (Event)
+import Lib.Command (Commands)
 import Lib.Http (Http)
 import Lib.Rpc (Listen, RpcError, Security, Status)
 import Lib.WireGuard (DeviceChange, PeerChange, WireGuard)
@@ -38,7 +39,7 @@ type Following = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<ServerError>]
 
 /// Serves the island until the program is told to stop. `network` says what changes in the machine's
 /// own network.
-run[Following, Http](Config config, Home home, fn[Go, Async](fn[Async](News)) network) {
+run[Following, Http, Commands](Config config, Home home, fn[Go, Async](fn[Async](News)) network) {
   running = Running(config, started = Clock.now(), jobs = Chan.make(64))
   mapError(NotStored, () -> Store.tell(config.places, home))
   (_, begun) = _follow(running, home, Happened(Started))
@@ -52,9 +53,13 @@ run[Following, Http](Config config, Home home, fn[Go, Async](fn[Async](News)) ne
     // WireGuard announces nothing about handshakes, so its interface is read once a second.
     Serving.every(Time.seconds(1), TimeToLook),
     (send) -> network((news) -> send(Heard(news))),
-    (send) -> _work(running.jobs, (job) ->
-      Workers.perform(edge, config.addressSources, (news) -> send(Heard(news)), job)
-    ),
+    (send) -> _work(running.jobs, (job) -> Workers.perform(
+      edge,
+      config.addressSources,
+      Store.sshFolder(config.places),
+      (news) -> send(Heard(news)),
+      job
+    )),
     (send) -> match config.drain {
       Some(drain) -> _watchDrain(drain, None, (news) -> send(Heard(news))),
       None -> ()

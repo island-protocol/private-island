@@ -2,8 +2,9 @@
 /// answers it.
 
 import Island.Calls (Call)
+import Island.Home.Certificates
 import Island.Home.Directories
-import Island.Home.Home (Home, Secrets)
+import Island.Home.Home (Home, Jobs, Secrets)
 import Island.Home.Identity (Identity, Standing)
 import Island.Home.Pairing (SignedAnswer, Way)
 import Island.Home.Rosters
@@ -14,7 +15,7 @@ import Lib.Rpc (RpcError, Status)
 import Std.Log (Log)
 
 /// What deciding about a call takes.
-type Deciding = [State<Home>, Secrets, Log]
+type Deciding = [State<Home>, Jobs, Secrets, Log]
 
 type HomeMethod = Method<Identity, Standing, Deciding>
 
@@ -25,7 +26,10 @@ Array<HomeMethod> hub = [
   Methods.unary(Wire.hubHistory, _everybody, (_, request) -> Rosters.history(request)),
   Methods.unary(Wire.hubPair, [AsMember], _pair),
   Methods.unary(Wire.hubDirectory, [AsMember, AsMachine], Directories.directory),
-  Methods.stream(Wire.hubWatchDirectory, [AsMember, AsMachine], Directories.watch)
+  Methods.stream(Wire.hubWatchDirectory, [AsMember, AsMachine], Directories.watch),
+  // These two know their callers by the same rule and one more: the port.
+  Methods.later(Wire.hubCertify, _everybody, Certificates.certify),
+  Methods.later(Wire.hubRevoked, _everybody, (call, _) -> Certificates.revoked(call))
 ]
 
 Array<Standing> _everybody = [AsMember, AsMachine, AsAnother]
