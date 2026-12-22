@@ -74,6 +74,16 @@ type NetworkError =
   /// It says the same as another encoding, which is the one that counts.
   | NotCanonical
 
+String errorMessage(NetworkError error) {
+  match error {
+    Unreadable -> "not a network descriptor",
+    UnknownVersion(version) ->
+      "the network descriptor has version ${version}, which is not known here",
+    Malformed(field) -> "the network descriptor's ${field} does not read",
+    NotCanonical -> "the network descriptor is not in its one encoding"
+  }
+}
+
 /// Reads a descriptor in its one encoding.
 Network decode[Fail<NetworkError>](Bytes bytes) {
   Wire.Network wire = mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Unreadable)

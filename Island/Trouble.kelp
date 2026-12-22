@@ -1,0 +1,28 @@
+/// Why a program or a command cannot go on, in words for whoever started it.
+
+import Std.Process
+
+type Trouble(String words)
+
+a trouble[Fail<Trouble>](String words) {
+  fail(Trouble(words))
+}
+
+/// The value, or the trouble that its error is.
+a orTrouble[Fail<Trouble>](Result<e, a> result, String fn(e) wordsFor) {
+  match result {
+    Ok(value) -> value,
+    Err(error) -> trouble(wordsFor(error))
+  }
+}
+
+/// Runs a whole program. Trouble goes to standard error, and the program ends with status 1.
+runProgram[Go, r](fn[Fail<Trouble>, r]() program) {
+  match try(program) {
+    Ok(()) -> (),
+    Err(Trouble(words)) -> {
+      Process.printError(words)
+      Process.exit(1)
+    }
+  }
+}

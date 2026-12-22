@@ -48,6 +48,13 @@ Network parse[Fail<DeploymentError>](String text) {
   mapError(() -> Network.fromWire(_toWire(deployment)), Unusable)
 }
 
+String errorMessage(DeploymentError error) {
+  match error {
+    NotJson(reason) -> "the network descriptor does not read: ${Json.errorMessage(reason)}",
+    Unusable(reason) -> Network.errorMessage(reason)
+  }
+}
+
 Wire.Network _toWire[Fail<NetworkError>](_Deployment deployment) {
   Wire.Network(
     version = Network.version,

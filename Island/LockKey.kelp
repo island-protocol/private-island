@@ -5,6 +5,7 @@ import Island.Wire
 import Lib.Base64
 import Lib.Ed25519
 import Lib.Hash
+import Lib.Hex
 import Lib.Key (Key)
 import Lib.MlDsa
 import Std.Bytes (Bytes)
@@ -36,6 +37,26 @@ opaque type SigningKey(Ed25519.PrivateKey ed25519, MlDsa.PrivateKey mlDsa, Finge
   (SigningKey(ed25519, mlDsa, fingerprint = fingerprintOf(key)), key)
 }
 
+/// A new lock key for a device.
+(SigningKey, LockKey) random[Go](String name) {
+  fromSeeds((Key.random(), Key.random()), name, Device)
+}
+
+/// The Ed25519 half and the ML-DSA half, as their files hold them.
+(Secret<Bytes>, Secret<Bytes>) privateHalves(SigningKey key) {
+  (Ed25519.privateToBytes(key.ed25519), MlDsa.privateToBytes(key.mlDsa))
+}
+
+/// What signs for the lock key, from its private halves. `None` when they do not read, or are
+/// another key's.
+Option<SigningKey> parseSigning(LockKey key, Secret<Bytes> ed25519, Secret<Bytes> mlDsa) {
+  match (Functor.map(Key.fromBytes(ed25519), Ed25519.fromSeed), MlDsa.parsePrivate(mlDsa)) {
+    (Some(edPrivate), Some(dsaPrivate)) if Ed25519.publicOf(edPrivate) == key.ed25519 ->
+      Some(SigningKey(ed25519 = edPrivate, mlDsa = dsaPrivate, fingerprint = fingerprintOf(key))),
+    else -> None
+  }
+}
+
 Signature sign[Go](SigningKey key, Bytes message) {
   Signature(
     signer = key.fingerprint,
@@ -46,6 +67,19 @@ Signature sign[Go](SigningKey key, Bytes message) {
 
 Fingerprint fingerprintOf(LockKey key) {
   Fingerprint(Hash.sha256(Ed25519.toBytes(key.ed25519) ++ MlDsa.toBytes(key.mlDsa)))
+}
+
+/// The fingerprint in hexadecimal, as commands print and take it.
+String formatFingerprint(Fingerprint fingerprint) {
+  Fingerprint(bytes) = fingerprint
+  Hex.encode(bytes)
+}
+
+Option<Fingerprint> parseFingerprint(String text) {
+  match Hex.decode(text) {
+    Some(bytes) if Bytes.length(bytes) == 32 -> Some(Fingerprint(bytes)),
+    else -> None
+  }
 }
 
 Wire.LockKey toWire(LockKey key) {
