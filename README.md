@@ -16,7 +16,8 @@ private island.
 | Comparison with the Haskell core on random inputs | written, in `Differential/` |
 | The filter for packets from and to the edge | its rules are written; nothing puts them in place yet |
 | The coordinator on the edge | runs in a test, over real sockets and a real database but without a kernel's WireGuard; not finished |
-| The server for home, the desktop helper, the command line | designed, not written |
+| The desktop helper, `island tunneld` | written; private island's machine test passes with it |
+| The server for home, the command line | designed, not written |
 | The Go code inside the apps | designed, not written |
 
 - [`DESIGN.md`](DESIGN.md): how the code is written, the shape of the programs, and what is still open.

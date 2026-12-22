@@ -190,14 +190,14 @@ of the coordinator, without what a library takes over.
 | Member and machine | 994 | 1,692 | 1,690 | |
 | What home and a member share | in the two above | 408 | 410 | |
 | SSH | 439 | 494 | 490 | the certificate parser |
-| Desktop helper | 1,090 | 163 | 1,210 | JSON written by hand, for as many lines elsewhere |
+| Desktop helper | 1,090 | 1,884 | 1,880 | JSON written by hand; what each request means has a type instead |
 | Configuration, commands, install | 1,027 | 1,990 | 1,990 | |
-| **Backend** | **8,829** | **9,528** | **10,810** | |
+| **Backend** | **8,829** | **11,249** | **11,480** | |
 | Go inside the apps | 369 | 0 | 200 | one packet reader for the filter and the resolver |
 
 The wrappers in Kelp's own `lib/` are not counted: every Kelp program shares them.
 
-**So the backend comes to about 21 % more lines, not to 40 % fewer** as the
+**So the backend comes to about 30 % more lines, not to 40 % fewer** as the
 first estimate had it, and what goes is what libraries do. The member, the machine and
 home came to more than one and a half times the Haskell's lines: each call to another machine is a value with
 its report here, where the Haskell just calls. The coordinator, the first
