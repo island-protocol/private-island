@@ -1,0 +1,260 @@
+/// `island roster` and `island network`, with a home that takes what the rules allow and an operator
+/// whose answers are written down before.
+
+import Island.Approval (Approved, Trust)
+import Island.Chain
+import Island.Commands.JoinTest
+import Island.Commands.LockFolder
+import Island.Commands.NetworkCommand (Step)
+import Island.Commands.RosterCommand (Change)
+import Island.Commands.Signing (Operator, Rosters, Signer)
+import Island.Coordinator.TestEdge
+import Island.Destination (Destination)
+import Island.LockKey (Fingerprint)
+import Island.Network (Edge, Network)
+import Island.Roster (Member)
+import Island.RosterMessage
+import Island.TestKeys
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Rpc (RpcError, Status)
+import Std.Array
+import Std.File (FileError)
+import Std.String
+
+aDeviceIsAdmittedAndRenamed[Test, Go]() {
+  onIsland((island) -> {
+    said = roster(island, ["yes"], [InFolder(island.phone)], Some(Admit(newcomer)))
+    Test.assertEqual(Ok("the hub took roster version 1"), Functor.map(said, lastOf))
+    renamed = Rename(publicKey = newcomer.publicKey, name = TestKeys.name("slate"))
+    again = roster(island, ["yes"], [InFolder(island.phone)], Some(renamed))
+    Test.assertEqual(
+      Ok(["this change:", "  member tablet is renamed slate", "the hub took roster version 2"]),
+      Functor.map(again, (lines) -> Array.slice(lines, 5, 8))
+    )
+    shown = roster(island, [], [], None)
+    Test.assertEqual(
+      Ok(Some("  member slate 10.20.0.11 ${newcomer.publicKey}")),
+      Functor.map(shown, (lines) -> Array.get(lines, 2))
+    )
+  })
+}
+
+nothingIsSignedWithoutAYes[Test, Go]() {
+  onIsland((island) -> {
+    refused = roster(island, ["no"], [InFolder(island.phone)], Some(Admit(newcomer)))
+    Test.assertEqual(Err(Trouble(words = "not signed")), refused)
+    Test.assertEqual(0, Array.length(State.get()))
+  })
+}
+
+aStrangersKeySignsNothing[Test, Go]() {
+  onIsland((island) -> Test.assertEqual(
+    Err(Trouble(words = "this key is not trusted by the roster the hub holds")),
+    roster(island, ["yes"], [InFolder(island.stranger)], Some(Admit(newcomer)))
+  ))
+}
+
+anotherLockKeyTakesTwo[Test, Go]() {
+  onIsland((island) -> {
+    change = Some(TrustLock(folder = island.recovery, isRecovery = True))
+    alone = roster(island, ["yes"], [InFolder(island.phone)], change)
+    Test.assertEqual(
+      Err(Trouble(words = "this change needs a second trusted lock key, or the recovery key")),
+      alone
+    )
+    both = [InFolder(island.phone), InFolder(island.laptop)]
+    Test.assertEqual(
+      Ok("the hub took roster version 1"),
+      Functor.map(roster(island, ["yes"], both, change), lastOf)
+    )
+    // From now on the words are enough, typed after the yes.
+    words = File.read("${island.recovery}/phrase")
+    Test.assertEqual(
+      Ok("the hub took roster version 2"),
+      Functor.map(roster(island, ["yes", words], [InWords], Some(Admit(newcomer))), lastOf)
+    )
+    Test.assertEqual(
+      Err(Trouble(words = "a recovery phrase has 24 words, not 2")),
+      roster(island, ["yes", "two words"], [InWords], Some(Remove(newcomer.publicKey)))
+    )
+  })
+}
+
+aNetworkSignedOnceIsSavedForAnother[Test, Go]() {
+  onIsland((island) -> {
+    _ = roster(island, ["yes"], [InFolder(island.phone)], Some(Admit(newcomer)))
+    settings = TestEdge.settings()
+    first =
+      JoinTest.networkOf(settings, Destination(host = "edge.example", port = 7443), Empty.empty())
+    moved = Network(
+      ...first,
+      edge = Edge(...first.edge, enrolment = Destination(host = "other.example", port = 7443))
+    )
+    File.writeBytes("${island.folder}/first", Network.encode(first))
+    File.writeBytes("${island.folder}/moved", Network.encode(moved))
+    from = Some("${island.folder}/first")
+    proposal = "${island.folder}/proposal"
+    change = (Array<Signer> signers, Option<String> out, Step step) ->
+      network(island, NetworkCommand.Options(signers, from, out), step)
+
+    unsaved = change([InFolder(island.phone)], None, Propose(path = "${island.folder}/moved"))
+    Test.assertEqual(
+      Err(Trouble(
+        words = "this change needs a second trusted lock key or the recovery key: add one, or save the proposal with --out"
+      )),
+      unsaved
+    )
+    saved =
+      change([InFolder(island.phone)], Some(proposal), Propose(path = "${island.folder}/moved"))
+    Test.assertEqual(
+      Ok(True),
+      Functor.map(saved, (lines) ->
+        String.startsWith(lastOf(lines), "signed once and saved to ${proposal}")
+      )
+    )
+    taken = change([InFolder(island.laptop)], None, Approve(path = proposal))
+    Test.assertEqual(
+      Ok(Some("  Moves the edge's enrolment to other.example:7443")),
+      Functor.map(taken, (lines) -> Array.get(lines, 4))
+    )
+    Test.assertEqual(
+      Ok(True),
+      Functor.map(taken, (lines) ->
+        String.startsWith(lastOf(lines), "the hub took roster version 2, which names")
+      )
+    )
+    // The history carries it now, and the same again changes nothing.
+    Test.assertEqual(
+      Err(Trouble(words = "this descriptor changes nothing")),
+      change([InFolder(island.phone)], None, Propose(path = "${island.folder}/moved"))
+    )
+  })
+}
+
+// ---------------------------------------------------------------------------
+
+/// Folders with lock keys. The island trusts the phone's and the laptop's.
+type Island(
+  String folder,
+  Trust trust,
+  String phone,
+  String laptop,
+  String stranger,
+  String recovery
+)
+
+Member newcomer = Member(
+  name = TestKeys.name("tablet"),
+  publicKey = TestKeys.publicKey(11),
+  address = TestKeys.ip(11),
+  approvedBy = Fingerprint(Empty.empty())
+)
+
+String lastOf(Array<String> lines) {
+  getOr(Array.last(lines), "")
+}
+
+type Outcome = Result<Trouble, Array<String>>
+
+// What home has taken so far is the state.
+onIsland[Test, Go](
+  fn[Test, Go, State<Array<Wire.SignedRoster>>, Fail<FileError>, Fail<Trouble>](Island) action
+) {
+  outcome = try(() -> try(() -> File.temporary((folder) -> {
+    phone = LockFolder.make("${folder}/phone", "phone")
+    laptop = LockFolder.make("${folder}/laptop", "laptop")
+    _ = LockFolder.make("${folder}/stranger", "stranger")
+    _ = LockFolder.makeRecovery("${folder}/recovery", "paper")
+    island = Island(
+      folder,
+      trust = Trust(...TestEdge.trust, genesis = [phone, laptop]),
+      phone = "${folder}/phone",
+      laptop = "${folder}/laptop",
+      stranger = "${folder}/stranger",
+      recovery = "${folder}/recovery"
+    )
+    _ = runState([], () -> action(island))
+    ()
+  })))
+  match outcome {
+    Ok(Ok(())) -> (),
+    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Err(Trouble(words)) -> unreachable(words)
+  }
+}
+
+Outcome roster[Go, State<Array<Wire.SignedRoster>>](
+  Island island,
+  Array<String> answers,
+  Array<Signer> signers,
+  Option<Change> change
+) {
+  played(island, answers, () -> RosterCommand.run(island.trust, signers, change))
+}
+
+Outcome network[Go, State<Array<Wire.SignedRoster>>](
+  Island island,
+  NetworkCommand.Options options,
+  Step step
+) {
+  played(island, ["yes"], () -> NetworkCommand.run(island.trust, options, step))
+}
+
+type Conversation(Array<String> said, Array<String> answers)
+
+Outcome played[Go, State<Array<Wire.SignedRoster>>](
+  Island island,
+  Array<String> answers,
+  fn[Go, Operator, Rosters, Fail<Trouble>]() command
+) {
+  (outcome, conversation) = conversing(answers, () -> try(() -> match command() {
+    Rosters.history(after) -> {
+      all = State.get()
+      // Two at a time, to see that the rest is asked for.
+      Ok(Wire.HistoryResponse(
+        rosters = Array.slice(Array.filter(all, (one) -> versionOf(one) > after), 0, 2)
+      ))
+    },
+    Rosters.deliver(signed) -> {
+      held = Foldable.fold(State.get(), None, (before, one) -> taken(island.trust, before, one))
+      if taken(island.trust, held, signed) == held {
+        Err(RpcError(status = FailedPrecondition, message = "the roster was refused"))
+      } else {
+        State.update((all) -> all ++ [signed])
+        Ok(Wire.DeliverResponse)
+      }
+    }
+  }))
+  Functor.map(outcome, (_) -> conversation.said)
+}
+
+(a, Conversation) conversing[r](Array<String> answers, a fn[Operator, r]() action) {
+  runState(Conversation(said = [], answers), () -> match action() {
+    Operator.say(line) ->
+      State.update((before) -> Conversation(...before, said = before.said ++ [line])),
+    Operator.ask(_) -> nextAnswer(),
+    Operator.askSecret(_) -> Functor.map(nextAnswer(), Prelude.secret)
+  })
+}
+
+Option<String> nextAnswer[State<Conversation>]() {
+  State.modify((before) -> match before.answers {
+    [first, ...rest] -> (Some(first), Conversation(...before, answers = rest)),
+    [] -> (None, before)
+  })
+}
+
+Option<Approved> taken(Trust trust, Option<Approved> held, Wire.SignedRoster signed) {
+  match try(() -> Chain.take(trust, held, signed)) {
+    Ok(approved) -> Some(approved),
+    Err(_) -> held
+  }
+}
+
+UInt64 versionOf(Wire.SignedRoster signed) {
+  match try(() -> RosterMessage.decode(signed.roster)) {
+    Ok(roster) -> roster.version,
+    Err(_) -> 0
+  }
+}

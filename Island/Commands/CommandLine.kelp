@@ -2,25 +2,45 @@
 
 import Island.Code
 import Island.Commands.Join (Joining, Way)
+import Island.Commands.NetworkCommand (Step)
+import Island.Commands.RosterCommand (Change)
+import Island.Commands.Signing (Signer)
 import Island.Destination (Destination)
 import Island.Invitations (Attempt)
 import Island.InviteLink
-import Island.Name
+import Island.LockKey (Fingerprint)
+import Island.Member.Program (Following, Pins, Serving)
+import Island.Name (Name)
 import Island.Pin
+import Island.Roster (Member)
+import Island.Ssh.ClientFiles
+import Island.Ssh.Machine (Keeping)
 import Lib.Base64
-import Lib.Flags (Argument, Command, FromFlag, Misuse)
+import Lib.Flags (Argument, Command, Detail, FromFlag, Misuse)
+import Lib.Ip (Endpoint, Ip)
+import Lib.Key
 import Lib.MlKem
 import Lib.X25519 (PublicKey)
+import Std.String
+import Std.Time
 
 type Request =
   | Join(Joining)
+  | Follow(Following)
+  | TakePart(Serving)
+  /// The first is the trust file. No change shows the roster.
+  | SignRoster(String trust, Array<Signer> signers, Option<Change> change)
+  | ChangeNetwork(String trust, NetworkCommand.Options options, Step step)
   /// Makes a lock key in a folder.
   | LockKeygen(String folder, String name, Bool isRecovery)
+  | KeepSsh(Keeping)
+  /// Writes the principals file of the access list in this file.
+  | SshPrincipals(String path)
 
 Command<Request> island = Flags.group(
   "island",
   "Join the island, follow its hub, sign its roster, and serve the desktop app.",
-  [_join, _lockKeygen]
+  [_join, _follow, _machine, _roster, _network, _lockKeygen, _ssh]
 )
 
 /// A public key as an option.
@@ -91,6 +111,254 @@ Command<Request> _lockKeygen = Flags.command(
   ],
   (_LockKeygen(out, name, recovery)) -> LockKeygen(folder = out, name, isRecovery = recovery)
 )
+
+type _Follow(
+  Option<String> network,
+  Option<Ip> host,
+  Option<UInt16> port,
+  Option<KeyOption> hubKey,
+  Option<KeyOption> edgeKey,
+  Option<String> hubSigning,
+  Option<String> trust,
+  String interface,
+  Secret<String> edgeBase,
+  Int rotateEvery
+)
+
+Command<Request> _follow = Flags.command(
+  "follow",
+  "Move the hub peer to wherever the coordinator says it is.",
+  [
+    Flags.about("network", "The network `FILE` that `island join` wrote"),
+    Flags.about("host", "Without a network file: the edge's island `ADDRESS`"),
+    Flags.about("port", "Where the edge serves members"),
+    Flags.about("hub-key", "The hub's WireGuard `KEY`"),
+    Flags.about("edge-key", "The edge's WireGuard `KEY`"),
+    Flags.about("hub-signing", "The `FOLDER` with the public half of the hub's signing key"),
+    Flags.about("trust", "The trust `FILE`"),
+    Flags.about("interface", "The WireGuard interface"),
+    Flags.about("edge-base", "The `KEY` that joining gave the link to the edge"),
+    Flags.withDefault("rotate-every", "120", "How many `SECONDS` a key is used")
+  ],
+  (_Follow follow) -> {
+    _Follow(network, host, port, hubKey, edgeKey, hubSigning, trust, interface, ...) = follow
+    pins = match (network, host, port, hubKey, edgeKey, hubSigning, trust) {
+      (Some(path), None, None, None, None, None, None) -> Described(path),
+      (
+        None,
+        Some(edge),
+        Some(number),
+        Some(KeyOption(hub)),
+        Some(KeyOption(edgeOwn)),
+        Some(folder),
+        Some(file)
+      ) -> Given(
+        host = edge,
+        port = number,
+        hubKey = hub,
+        edgeKey = edgeOwn,
+        hubSigning = folder,
+        trust = file
+      ),
+      else -> fail(Misuse(
+        reason = "either --network or --host, --port, --hub-key, --edge-key, --hub-signing and --trust are needed"
+      ))
+    }
+    base = orFail(Key.parse(follow.edgeBase), Misuse(reason = "--edge-base takes a key in base64"))
+    Follow(
+      Following(pins, interface, edgeBase = base, rotateEvery = Time.seconds(follow.rotateEvery))
+    )
+  }
+)
+
+type _Machine(String network, String interface, Array<KeyOption> keep, Array<Ip> limited)
+
+Command<Request> _machine = Flags.command(
+  "machine",
+  "Take part in direct links as a machine that its host configures.",
+  [
+    Flags.about("network", "The network `FILE`, as `island join` saves it or in the app's form"),
+    Flags.about("interface", "The machine's own WireGuard interface, set up by the host"),
+    Flags.about("keep", "The `KEY` of a peer that the host configures, which is never removed"),
+    Flags.about("limited", "The `ADDRESS` of a member that pairs only with the hub")
+  ],
+  (_Machine(network, interface, keep, limited)) -> {
+    keys = Functor.map(keep, (one) -> {
+      KeyOption(publicKey) = one
+      publicKey
+    })
+    TakePart(Serving(network, interface, keep = keys, limited))
+  }
+)
+
+type _Signers(String trust, Array<String> lock, Bool phrase)
+
+Array<Detail> _signerDetails = [
+  Flags.about(
+    "trust",
+    "The trust `FILE`: pinned lock keys, floor, pool, reserved keys and addresses, the hub's address"
+  ),
+  Flags.about("lock", "The `FOLDER` with a lock key to sign with"),
+  Flags.about("phrase", "Sign as the recovery key, from its 24 words on standard input")
+]
+
+Array<Signer> _signersOf(Array<String> folders, Bool hasPhrase) {
+  Functor.map(folders, InFolder) ++ (if hasPhrase { [InWords] } else { [] })
+}
+
+type _Admit(KeyOption publicKey, String name, Ip address)
+
+type _Remove(KeyOption publicKey)
+
+type _TrustLock(String key, Bool recovery)
+
+type _UntrustLock(String fingerprint)
+
+type _Rename(KeyOption publicKey, String name)
+
+type _Nothing
+
+Command<Request> _roster = Flags.sharing(
+  "roster",
+  "Read the roster from the hub, verify it, and sign a change to it.",
+  _signerDetails,
+  [
+    Flags.command("show", "Show the verified roster.", [], (_Nothing _) -> None),
+    Flags.command("approve", "Admit a device.", [], (_Admit(publicKey, name, address)) -> {
+      KeyOption(key) = publicKey
+      // Which lock key approves it shows in the signature.
+      Some(Admit(Member(
+        name = _name(name),
+        publicKey = key,
+        address,
+        approvedBy = Fingerprint(Empty.empty())
+      )))
+    }),
+    Flags.command("remove", "Remove a member.", [], (_Remove(publicKey = KeyOption(key))) ->
+      Some(Remove(key))
+    ),
+    Flags.command(
+      "trust-lock",
+      "Trust a lock key.",
+      [
+        Flags.about("key", "The `FOLDER` with its public half"),
+        Flags.about("recovery", "Trust it as the recovery key")
+      ],
+      (_TrustLock(key, recovery)) -> Some(TrustLock(folder = key, isRecovery = recovery))
+    ),
+    Flags.command("untrust-lock", "Stop trusting a lock key.", [], (_UntrustLock(fingerprint)) -> {
+      read = LockKey.parseFingerprint(String.toLower(fingerprint))
+      Some(UntrustLock(orFail(read, Misuse(reason = "--fingerprint takes 64 hexadecimal digits"))))
+    }),
+    Flags.command(
+      "rename",
+      "Rename a member, and the lock key that carries its name.",
+      [],
+      (_Rename(publicKey, name)) -> {
+        KeyOption(key) = publicKey
+        Some(Rename(publicKey = key, name = _name(name)))
+      }
+    )
+  ],
+  (_Signers(trust, lock, phrase), change) ->
+    SignRoster(trust, signers = _signersOf(lock, phrase), change)
+)
+
+type _NetworkOptions(
+  String trust,
+  Array<String> lock,
+  Bool phrase,
+  Option<String> from,
+  Option<String> out
+)
+
+type _Propose(String network)
+
+type _Approve(String proposal)
+
+Command<Request> _network = Flags.sharing(
+  "network",
+  "Propose or approve a new network descriptor, which two lock keys or the recovery key sign.",
+  _signerDetails ++
+    [
+      Flags.about(
+        "from",
+        "The `FILE` of the descriptor in force, when the hub's history does not carry it"
+      ),
+      Flags.about("out", "The `FILE` for a change signed once, for a second lock key to approve")
+    ],
+  [
+    Flags.command("show", "Show which descriptor the roster names.", [], (_Nothing _) -> Show),
+    Flags.command(
+      "propose",
+      "Sign a roster that names a new descriptor.",
+      [Flags.about("network", "The `FILE` of the new descriptor")],
+      (_Propose(network)) -> Propose(path = network)
+    ),
+    Flags.command(
+      "approve",
+      "Sign a proposed descriptor too.",
+      [Flags.about("proposal", "The `FILE` that `propose --out` saved")],
+      (_Approve(proposal)) -> Approve(path = proposal)
+    )
+  ],
+  (options, step) -> {
+    _NetworkOptions(trust, lock, phrase, from, out) = options
+    signers = _signersOf(lock, phrase)
+    ChangeNetwork(trust, options = NetworkCommand.Options(signers, from, out), step)
+  }
+)
+
+type _KeepSsh(
+  Ip hub,
+  UInt16 port,
+  String state,
+  Option<String> hostKey,
+  Array<String> user,
+  Int every
+)
+
+type _Principals(Argument<String> access)
+
+Command<Request> _ssh = Flags.group("ssh", "SSH by island identity.", [
+  Flags.command(
+    "run",
+    "Keep this machine's SSH certificates, the authority and the revocation list from the hub.",
+    [
+      Flags.about("hub", "The hub's island `ADDRESS`"),
+      Flags.withDefault("port", "740", "The hub's port"),
+      Flags.withDefault("state", "/var/lib/island-ssh", "The `FOLDER` where all is kept"),
+      Flags.about(
+        "host-key",
+        "The `FILE` of the host's private key; the .pub beside it is certified"
+      ),
+      Flags.about("user", "A local `USER` who gets a key, certified as this machine"),
+      Flags.withDefault("every", "10", "How many `SECONDS` between rounds")
+    ],
+    (_KeepSsh(hub, port, state, hostKey, user, every)) -> KeepSsh(Keeping(
+      home = Endpoint(ip = hub, port),
+      state,
+      hostKey,
+      users = Functor.map(user, (name) ->
+        orFail(ClientFiles.parseUser(name), Misuse(reason = "not a user name: ${name}"))
+      ),
+      every = Time.seconds(every)
+    ))
+  ),
+  Flags.command(
+    "principals",
+    "Print the principals file of one user, as sshd reads it.",
+    [Flags.about("access", "The `ACCESS` file: a JSON list of principal, command and from")],
+    (_Principals(access = Argument(path))) -> SshPrincipals(path)
+  )
+])
+
+Name _name[Fail<Misuse>](String text) {
+  orFail(
+    Name.parse(text),
+    Misuse(reason = "--name takes at most 64 printable ASCII characters, with a letter or a digit")
+  )
+}
 
 Way _wayOf[Fail<Misuse>](_Join join) {
   _Join(invitation, invite, host, port, edgeKem, code, pin, network, ...) = join

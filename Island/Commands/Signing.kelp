@@ -1,0 +1,205 @@
+/// Signing a roster by hand, on a machine that reaches home: read the chain of rosters from home and
+/// verify it, show what would change, ask, sign, and bring the result to home.
+///
+/// The machine needs no tunnel of its own, only lock keys, so this is also the way back in when
+/// every device is lost.
+
+import Island.Approval (Approved, Refusal, SignedRoster, Trust)
+import Island.Chain (NotTaken, Pinned)
+import Island.Commands.LockFolder
+import Island.LockKey (SigningKey)
+import Island.Recovery
+import Island.Roster (Roster, RosterError)
+import Island.RosterMessage
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Bip39 (PhraseError)
+import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Target)
+import Lib.Terminal
+import Std.File
+import Std.Process
+import Std.String
+import Std.Time
+
+/// What signs.
+type Signer =
+  /// The lock key in this folder.
+  | InFolder(String)
+  /// The recovery key, whose words are typed.
+  | InWords
+
+/// The person at the command line.
+effect Operator {
+  say(String line),
+  /// The next line of the input, `None` at its end.
+  Option<String> ask(String question),
+  /// The same, without showing what is typed.
+  Option<Secret<String>> askSecret(String question)
+}
+
+/// Home, where rosters are kept.
+effect Rosters {
+  Result<RpcError, Wire.HistoryResponse> history(UInt64 after),
+  Result<RpcError, Wire.DeliverResponse> deliver(Wire.SignedRoster roster)
+}
+
+/// Reads the file with what the machine trusts.
+Pinned pinnedIn[Go, Fail<Trouble>](String path) {
+  text = Trouble.orTrouble(try(() -> File.read(path)), File.errorMessage)
+  Trouble.orTrouble(try(() -> Chain.parse(text)), Chain.errorMessage)
+}
+
+/// The chain of rosters that home holds, verified from its start. `None` before the first.
+Option<Approved> chain[Rosters, Fail<Trouble>](Trust trust) {
+  _chainAfter(trust, None)
+}
+
+// Home gives a part of the history at a time.
+Option<Approved> _chainAfter[Rosters, Fail<Trouble>](Trust trust, Option<Approved> held) {
+  answer = Trouble.orTrouble(Rosters.history(Chain.versionOf(held)), Rpc.errorMessage)
+  match answer.rosters {
+    [] -> held,
+    else rosters -> {
+      latest = Foldable.fold(rosters, held, (before, roster) ->
+        Some(Trouble.orTrouble(try(() -> Chain.take(trust, before, roster)), _notTaken))
+      )
+      if Chain.versionOf(latest) > Chain.versionOf(held) {
+        _chainAfter(trust, latest)
+      } else {
+        latest
+      }
+    }
+  }
+}
+
+/// Asks whether to sign what was shown.
+confirm[Operator, Fail<Trouble>]() {
+  answer = Operator.ask("type yes to sign it: ")
+  if Functor.map(answer, String.trim) != Some("yes") { Trouble.trouble("not signed") }
+}
+
+/// The roster with a signature by each.
+SignedRoster sign[Operator, Go, Fail<Trouble>](Roster roster, Array<Signer> signers) {
+  bytes = RosterMessage.encode(roster)
+  message = Approval.signedBytes(bytes)
+  match Functor.map(signers, (signer) -> LockKey.sign(_keyOf(signer), message)) {
+    [signature, ...countersignatures] ->
+      SignedRoster(bytes, roster, signature, countersignatures, carried = None),
+    [] -> Trouble.trouble("sign with --lock or --phrase")
+  }
+}
+
+/// More signatures under those that are there.
+SignedRoster countersign[Operator, Go, Fail<Trouble>](SignedRoster signed, Array<Signer> signers) {
+  message = Approval.signedBytes(signed.bytes)
+  added = Functor.map(signers, (signer) -> LockKey.sign(_keyOf(signer), message))
+  SignedRoster(...signed, countersignatures = signed.countersignatures ++ added)
+}
+
+/// Whether home would take the roster: the chain with it at the end, and otherwise why not.
+Result<Refusal, Approved> judge(Trust trust, Option<Approved> held, SignedRoster signed) {
+  try(() -> Approval.approve(trust, held, signed))
+}
+
+deliver[Rosters, Fail<Trouble>](SignedRoster signed) {
+  _ = Trouble.orTrouble(Rosters.deliver(RosterMessage.toWire(signed)), Rpc.errorMessage)
+  ()
+}
+
+String refusalMessage(Refusal refusal) {
+  match refusal {
+    NeedsSecondSignature -> "this change needs a second trusted lock key, or the recovery key",
+    UnknownSigner(...) -> "this key is not trusted by the roster the hub holds",
+    BadSignature(...) -> "the roster would be refused: a signature is wrong",
+    TooManySignatures ->
+      "the roster would be refused: it has more signatures than there are lock keys",
+    NotPinned -> "the roster would be refused: it is not the one that the trust file pins",
+    NotChained -> "the roster would be refused: it does not follow the one that the hub holds",
+    BreaksRule(error) -> "the roster would be refused: ${_ruleMessage(error)}",
+    NetworkMissing -> "the roster would be refused: it does not bring its network descriptor",
+    NetworkNotChained ->
+      "the roster would be refused: its network descriptor does not follow the one in force"
+  }
+}
+
+/// Handles `Operator` with the program's own input and output.
+a atTerminal[Go, Async, r](a fn[Operator, r]() action) {
+  match action() {
+    Operator.say(line) -> Process.print(line),
+    Operator.ask(question) -> {
+      _prompt(question)
+      Process.readLine()
+    },
+    Operator.askSecret(question) -> {
+      _prompt(question)
+      Terminal.readSecret()
+    }
+  }
+}
+
+/// Handles `Rosters` with calls to home.
+a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
+  target = Target(
+    address = Host(host = "${home.hubAddress}", port = home.hubPort),
+    security = Plaintext,
+    source = AnyPort
+  )
+  options =
+    Options(deadline = Some(Time.seconds(15)), headers = Empty.empty(), message = 4 * 1024 * 1024)
+  match action() {
+    Rosters.history(after) -> try(() -> Rpc.connect(target, (connection) ->
+      Rpc.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), options)
+    )),
+    Rosters.deliver(roster) -> try(() -> Rpc.connect(target, (connection) ->
+      Rpc.call(connection, Wire.hubDeliver, Wire.DeliverRequest(roster = Some(roster)), options)
+    ))
+  }
+}
+
+// Whoever reads the output of a command does not need the questions.
+_prompt[Go](String question) {
+  Process.printError(question)
+}
+
+SigningKey _keyOf[Operator, Go, Fail<Trouble>](Signer signer) {
+  match signer {
+    InFolder(folder) -> LockFolder.readSigning(folder),
+    InWords -> {
+      typed = orFail(
+        Operator.askSecret("type the 24 words of the recovery phrase: "),
+        Trouble(words = "no recovery phrase was typed")
+      )
+      words = Trouble.orTrouble(try(() -> Bip39.parse(typed)), _phraseMessage)
+      (signing, _) = Recovery.keyOf(words, "recovery")
+      signing
+    }
+  }
+}
+
+String _notTaken(NotTaken error) {
+  match error {
+    Malformed(_) -> "the hub holds a roster that does not read",
+    Refused(refusal) ->
+      "the hub's rosters do not follow from the pinned lock keys: ${refusalMessage(refusal)}"
+  }
+}
+
+String _phraseMessage(PhraseError error) {
+  match error {
+    WrongLength(words) -> "a recovery phrase has 24 words, not ${words}",
+    UnknownWord(word) -> "\"${word}\" is not a word of the recovery phrase list",
+    WrongChecksum -> "these words are not a recovery phrase; check them for a typo"
+  }
+}
+
+String _ruleMessage(RosterError error) {
+  match error {
+    WrongVersion(version) -> "version ${version} is not the next one",
+    NoDeviceKey -> "it has no lock key of a device",
+    OutsidePool(name, address) -> "${name} is at ${address}, outside the pool",
+    Reserved(name) -> "${name} has the key or the address of the hub, the edge or a machine",
+    SharedKey(publicKey) -> "two members have the key ${publicKey}",
+    SharedAddress(address) -> "two members have the address ${address}",
+    SharedLabel(label) -> "two members are called ${label}"
+  }
+}

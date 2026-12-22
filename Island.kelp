@@ -3,25 +3,66 @@
 import Island.Commands.CommandLine (Request)
 import Island.Commands.Join
 import Island.Commands.LockFolder
+import Island.Commands.NetworkCommand
+import Island.Commands.RosterCommand
+import Island.Commands.Signing
+import Island.Journal
 import Island.LockKey
+import Island.Ssh.Machine
+import Island.SshAccess (Access)
 import Island.Trouble (Trouble)
+import Lib.Command
 import Lib.Flags
+import Linux.Member
+import Std.File
+import Std.Json
 import Std.Process
+import Std.String
+import Std.Time
 
 main[Go, Async]() {
   request = Flags.run(CommandLine.island)
-  Trouble.runProgram(() -> match request {
-    CommandLine.Join(joining) -> {
-      membership = Join.run(() -> Join.join(joining))
-      Process.print(expose(Join.format(membership)))
+  Trouble.runProgram(() -> _answer(request))
+}
+
+_answer[Go, Async, Fail<Trouble>](Request request) {
+  match request {
+    CommandLine.Join(joining) ->
+      Process.print(expose(Join.format(Join.run(() -> Join.join(joining))))),
+    Follow(following) -> Member.follow(following),
+    TakePart(serving) -> Member.machine(serving),
+    SignRoster(trust, signers, change) -> {
+      home = Signing.pinnedIn(trust)
+      Signing.atTerminal(() ->
+        Signing.callingHome(home, () -> RosterCommand.run(home.trust, signers, change))
+      )
     },
-    CommandLine.LockKeygen(folder, name, isRecovery) -> {
+    ChangeNetwork(trust, options, step) -> {
+      home = Signing.pinnedIn(trust)
+      Signing.atTerminal(() ->
+        Signing.callingHome(home, () -> NetworkCommand.run(home.trust, options, step))
+      )
+    },
+    LockKeygen(folder, name, isRecovery) -> {
       key = if isRecovery {
         LockFolder.makeRecovery(folder, name)
       } else {
         LockFolder.make(folder, name)
       }
       Process.print(LockKey.formatFingerprint(LockKey.fingerprintOf(key)))
-    }
-  })
+    },
+    KeepSsh(keeping) ->
+      Journal.run(() -> Time.runClock(() -> Command.run(() -> Machine.keep(keeping)))),
+    SshPrincipals(path) -> _printPrincipals(path)
+  }
+}
+
+_printPrincipals[Go, Fail<Trouble>](String path) {
+  text = Trouble.orTrouble(try(() -> File.read(path)), File.errorMessage)
+  Array<Access> accesses = Trouble.orTrouble(try(() -> Json.decode(text)), (error) ->
+    "${path} does not read: ${Json.errorMessage(error)}"
+  )
+  lines = Trouble.orTrouble(try(() -> SshAccess.format(accesses)), SshAccess.errorMessage)
+  // Printing ends the last line by itself.
+  if !String.isEmpty(lines) { Process.print(String.trim(lines)) }
 }

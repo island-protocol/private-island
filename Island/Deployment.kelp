@@ -2,11 +2,13 @@
 /// too. Keys are base64, digests hexadecimal, and the certificate is a PEM file's text.
 
 import Island.Network (Network, NetworkError)
+import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
 import Lib.Hex
 import Std.Array
 import Std.Bytes (Bytes)
+import Std.File
 import Std.Json (JsonError)
 import Std.String
 
@@ -46,6 +48,18 @@ type _LockKey(String name, String ed25519, String mlDsa, Option<Bool> recovery)
 Network parse[Fail<DeploymentError>](String text) {
   _Deployment deployment = mapError(NotJson, () -> Json.decode(text))
   mapError(Unusable, () -> Network.fromWire(_toWire(deployment)))
+}
+
+/// The network in a file, as its operator writes it or as `island join` saves it.
+Network load[Go, Fail<Trouble>](String path) {
+  bytes = Trouble.orTrouble(try(() -> File.readBytes(path)), File.errorMessage)
+  match try(() -> Network.decode(bytes)) {
+    Ok(network) -> network,
+    Err(_) -> {
+      text = orFail(String.fromBytes(bytes), Trouble(words = "${path} is no network descriptor"))
+      Trouble.orTrouble(try(() -> parse(text)), (error) -> "${path}: ${errorMessage(error)}")
+    }
+  }
 }
 
 String errorMessage(DeploymentError error) {

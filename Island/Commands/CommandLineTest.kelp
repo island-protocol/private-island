@@ -2,14 +2,21 @@
 
 import Island.Commands.CommandLine (Request)
 import Island.Commands.Join (Joining, Way)
+import Island.Commands.RosterCommand (Change)
+import Island.Commands.Signing (Signer)
 import Island.InviteLink
+import Island.Member.Program (Following, Pins)
+import Island.Ssh.ClientFiles
+import Island.Ssh.Machine (Keeping)
 import Island.TestKeys
 import Lib.Base64
 import Lib.Flags (Stopped)
+import Lib.Key
 import Lib.MlKem
 import Lib.X25519
 import Std.Array
 import Std.String
+import Std.Time
 
 anInvitationIsAnArgumentOrAnOption[Test]() {
   Foldable.forEach([[invitation], ["--invite", invitation]], (written) ->
@@ -57,6 +64,56 @@ anUnclearJoinIsRefused[Test]() {
     refused(["join", invitation, "--code", "c"] ++ own)
   )
   Test.assertEqual("--public-key is needed", refused(["join", invitation, "--name", "x"]))
+}
+
+aChangeToTheRosterNamesItsSignersFirst[Test]() {
+  key = X25519.format(TestKeys.publicKey(10))
+  signers = ["roster", "--trust", "/t", "--lock", "/a", "--phrase", "--lock", "/b"]
+  match asked(
+    signers ++ ["approve", "--public-key", key, "--name", "x", "--address", "10.20.0.10"]
+  ) {
+    Ok(SignRoster(trust = "/t", signers = given, change = Some(Admit(member)))) -> {
+      Test.assertEqual([InFolder("/a"), InFolder("/b"), InWords], given)
+      Test.assertEqual(TestKeys.ip(10), member.address)
+    },
+    else -> Test.assert(False)
+  }
+  match asked(["roster", "--trust", "/t", "show"]) {
+    Ok(SignRoster(signers = [], change = None, ...)) -> (),
+    else -> Test.assert(False)
+  }
+}
+
+aMemberFollowsAFileOrPinsByHand[Test]() {
+  base = expose(Key.format(TestKeys.sharedKey(3)))
+  common = ["--interface", "island", "--edge-base", base, "--rotate-every", "10"]
+  match asked(["follow", "--network", "/n"] ++ common) {
+    Ok(Follow(Following(pins = Described(path), rotateEvery, ...))) ->
+      Test.assertEqual(("/n", Time.seconds(10)), (path, rotateEvery)),
+    else -> Test.assert(False)
+  }
+  // The key is not repeated where a journal would keep it.
+  Test.assertEqual(
+    "--edge-base takes a key in base64",
+    refused(["follow", "--network", "/n", "--interface", "island", "--edge-base", "hunter2"])
+  )
+}
+
+aMachineKeepsItsCertificatesHere[Test]() {
+  match asked(["ssh", "run", "--hub", "10.20.0.1", "--user", "alice", "--user", "root"]) {
+    Ok(KeepSsh(Keeping(home, state, hostKey, users, every))) -> {
+      Test.assertEqual(
+        ("10.20.0.1:740", "/var/lib/island-ssh", None, Time.seconds(10)),
+        ("${home}", state, hostKey, every)
+      )
+      Test.assertEqual(["alice", "root"], Functor.map(users, ClientFiles.nameOf))
+    },
+    else -> Test.assert(False)
+  }
+  Test.assertEqual(
+    "not a user name: ../x",
+    refused(["ssh", "run", "--hub", "10.20.0.1", "--user", "../x"])
+  )
 }
 
 helpNamesTheCommands[Test]() {
