@@ -3,24 +3,15 @@
 /// An invitation lives ten minutes and admits one device. Its long code always works. A pin works
 /// only when the invitation was made with one, and five wrong pins close it.
 
+import Island.Code (Code, Token)
 import Island.Pin (Pin)
-import Island.Statement
-import Lib.Hash
 import Lib.Ip (Ip)
 import Std.Array
-import Std.Bytes (Bytes)
 import Std.Random (Random)
 import Std.Time (Duration, Instant)
 
 /// An invitation to make.
 type Invitation(Code code, Option<Pin> pin, Place place)
-
-/// The long code that a QR code carries. It has no `Show`: whoever knows it may join.
-opaque type Code(String text)
-
-/// What the edge knows a code by. A device shows it to prove that it holds the code, which it does
-/// not send.
-type Token(Bytes)
 
 /// Where the device that joins will live on the island.
 type Place = FirstFree | Reserved(Ip)
@@ -44,14 +35,6 @@ Int guesses = 5
 
 Int mostOpen = 16
 
-Code codeOf(String text) {
-  Code(text)
-}
-
-Token tokenOf(Code code) {
-  Token(Hash.sha256(Statement.about("network request", [Bytes.fromString(code.text)])))
-}
-
 Invitations open[Fail<NotOpened>](Invitations invitations, Instant now, Invitation invitation) {
   Invitation(code, pin, place) = invitation
   current = _live(invitations, now)
@@ -64,7 +47,7 @@ Invitations open[Fail<NotOpened>](Invitations invitations, Instant now, Invitati
     Some(wanted) -> Some(_Guarded(pin = wanted, guessesLeft = guesses)),
     None -> None
   }
-  added = _Open(token = tokenOf(code), pin = guarded, place, expires = Time.add(now, lifetime))
+  added = _Open(token = Code.tokenOf(code), pin = guarded, place, expires = Time.add(now, lifetime))
   Invitations(all = current ++ [added])
 }
 
@@ -104,7 +87,7 @@ Array<_Open> _live(Invitations invitations, Instant now) {
 
 Bool _admits(_Open invitation, Attempt attempt) {
   match (attempt, invitation.pin) {
-    (ByCode(code), _) -> invitation.token == tokenOf(code),
+    (ByCode(code), _) -> invitation.token == Code.tokenOf(code),
     (ByPin(tried), Some(guarded)) -> guarded.pin == tried,
     (ByPin(_), None) -> False
   }

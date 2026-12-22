@@ -1,0 +1,664 @@
+/// The messages and methods of `island/v1/island.proto`, written by protoc-gen-kelp. Do not edit.
+
+import Lib.Rpc (Streaming, Unary)
+import Std.Bytes (Bytes)
+
+type CertificateKind =
+  | CertificateKindUnspecified
+  | CertificateKindUser
+  | CertificateKindHost
+  | UnknownCertificateKind(Int32)
+
+type IslandHistoryRequest(UInt64 after as "1")
+
+type IslandHistoryResponse(Array<SignedRoster> rosters as "1")
+
+type KeepRequest(Option<SignedRoster> roster as "1")
+
+type KeepResponse
+
+type CertifyRequest(
+  /// An OpenSSH ed25519 public key, `ssh-ed25519 <base64>`.
+  String publicKey as "1",
+  CertificateKind kind as "2"
+)
+
+type CertifyResponse(
+  /// The OpenSSH certificate, `ssh-ed25519-cert-v01@openssh.com <base64>`.
+  String certificate as "1",
+  /// The island's certificate authority, `ssh-ed25519 <base64>`.
+  String authority as "2",
+  /// Every name and address a host certificate names, for the client's
+  /// `@cert-authority` line and the hosts its configuration applies to.
+  Array<String> hosts as "3",
+  /// Unix seconds.
+  UInt64 validAfter as "4",
+  UInt64 validBefore as "5"
+)
+
+type RevokedRequest
+
+type RevokedResponse(
+  /// A KRL in OpenSSH's own format, made by ssh-keygen.
+  Bytes krl as "1",
+  String authority as "2",
+  Array<String> hosts as "3"
+)
+
+type MachinePairRequest(Option<PairRequest> offer as "1")
+
+type MachinePairResponse(
+  /// Proven under the pair's proof key, as a member's answer is.
+  Option<PairResponse> answer as "1"
+)
+
+type HubDirectoryRequest(
+  /// The caller's addresses on its local networks, each with its WireGuard
+  /// listen port: private and link-local IPv4, and unique local or global
+  /// IPv6. The hub keeps at most eight and drops anything else.
+  Array<Candidate> candidates as "1",
+  /// Chosen afresh each time the caller starts without the pairs it held, so
+  /// a neighbour still linked to it directly goes through the hub at once
+  /// instead of waiting for the link to go silent.
+  Bytes start as "2"
+)
+
+type HubDirectoryResponse(Option<SignedDirectory> directory as "1")
+
+/// The fields of HubDirectoryRequest, under the stream's own name.
+type WatchDirectoryRequest(Array<Candidate> candidates as "1", Bytes start as "2")
+
+type WatchDirectoryResponse(Option<SignedDirectory> directory as "1")
+
+type Candidate(String host as "1", UInt32 port as "2")
+
+type HubPairRequest(Option<PairRequest> offer as "1")
+
+type HubPairResponse(Option<PairResponse> answer as "1")
+
+type HistoryRequest(UInt64 after as "1")
+
+type HistoryResponse(Array<SignedRoster> rosters as "1")
+
+type CurrentRequest
+
+type CurrentResponse(Option<SignedRoster> roster as "1")
+
+type DeliverRequest(Option<SignedRoster> roster as "1")
+
+type DeliverResponse
+
+type RejoinRequest(
+  String publicKey as "1",
+  Int issuedUnix as "2",
+  /// HMAC-SHA256 under the member's edge base key over "island/v1 rejoin",
+  /// a zero byte, the public key, a zero byte and issued_unix in decimal.
+  Bytes proof as "3"
+)
+
+type RejoinResponse
+
+type NetworkRequest(
+  /// SHA-256 over "island/v1 network request", a zero byte and the
+  /// invitation's code, so the code itself never travels before the device
+  /// holds the edge's pinned keys.
+  Bytes token as "1",
+  /// The digest the invitation names, so an edge holding that approved
+  /// version serves it even after a newer one; empty for the latest.
+  Bytes digest as "2"
+)
+
+type NetworkResponse(
+  /// The serialised Network, exactly the bytes its digest covers.
+  Bytes network as "1"
+)
+
+/// Every pin and setting a device needs to join and follow the island: the
+/// genesis the signed roster chain starts from. Its serialisation is
+/// canonical: fields in number order, defaults left out, nothing unknown, so
+/// the same network always gives the same bytes. Its digest is SHA-256 over
+/// "island/v1 network", a zero byte and those bytes; an invitation carries it.
+/// A later version names the one it replaces, and takes effect only through a
+/// roster that names its digest.
+type Network(
+  /// 1.
+  UInt32 version as "1",
+  /// The edge's public address and enrolment port.
+  String host as "2",
+  UInt32 port as "3",
+  /// The DER of the edge's self-signed enrolment certificate; empty when the
+  /// edge serves enrolment without TLS.
+  Bytes certificate as "4",
+  String hubKey as "5",
+  String hubAddress as "6",
+  String edgeKey as "7",
+  String edgeAddress as "8",
+  String edgeName as "9",
+  UInt32 edgePort as "10",
+  UInt32 prefix as "11",
+  /// Where `Island` is served, on the edge's island address.
+  UInt32 coordinatorPort as "12",
+  /// The edge's static ML-KEM-768 encapsulation key, 1184 bytes.
+  Bytes edgeKem as "13",
+  /// The hub's directory key: Ed25519, 32 bytes, and ML-DSA-65, 1952 bytes.
+  Bytes hubEd25519 as "14",
+  Bytes hubMlDsa as "15",
+  String poolFirst as "16",
+  String poolLast as "17",
+  Array<NetworkMachine> machines as "18",
+  /// The lock keys trusted before the first roster.
+  Array<LockKey> lockKeys as "19",
+  UInt64 minRosterVersion as "20",
+  /// The hub's port for `Hub`.
+  UInt32 deliverPort as "21",
+  /// The SHA-256 of the roster at the floor; empty when none is pinned.
+  Bytes rosterDigest as "22",
+  /// The digest of the version this one replaces; empty for the first.
+  Bytes previous as "23"
+)
+
+type NetworkMachine(String name as "1", String address as "2", String publicKey as "3")
+
+/// A device's lock key: both halves sign, both signatures must verify.
+type LockKey(
+  /// Ed25519, 32 bytes.
+  Bytes ed25519 as "1",
+  /// ML-DSA-65, 1952 bytes.
+  Bytes mlDsa as "2",
+  String name as "3",
+  /// A recovery key, kept offline: on its own it may change the lock keys.
+  Bool recovery as "4"
+)
+
+/// A member the roster admits.
+type Admitted(
+  String name as "1",
+  String publicKey as "2",
+  String address as "3",
+  /// The fingerprint of the lock key that admitted it.
+  Bytes approvedBy as "4"
+)
+
+/// What lock keys sign. Its serialisation is what travels and is signed, so no
+/// canonical form is needed.
+type Roster(
+  UInt64 version as "1",
+  Array<Admitted> members as "2",
+  Array<LockKey> lockKeys as "3",
+  /// The SHA-256 of the serialised roster this one replaces, so no roster can
+  /// be built on a stale one. Only the recovery key may break the chain.
+  Bytes previous as "4",
+  /// The digest of the network descriptor in force from this roster on; empty
+  /// while the island keeps the descriptor it started from. A roster that
+  /// changes it is signed like a change to the lock keys.
+  Bytes network as "5"
+)
+
+/// The signed bytes are "island/v1 roster" followed by a zero byte and the
+/// roster's serialisation. The signer is the SHA-256 of the lock key's Ed25519
+/// key followed by its ML-DSA key.
+type SignedRoster(
+  Bytes roster as "1",
+  Bytes signer as "2",
+  Bytes ed25519Signature as "3",
+  Bytes mlDsaSignature as "4",
+  /// Further signatures over the same bytes. A roster that changes the lock
+  /// keys or the network descriptor needs two distinct trusted lock keys, or a
+  /// recovery key.
+  Array<Countersignature> countersignatures as "5",
+  /// The serialised Network a roster that changes the descriptor names, so the
+  /// new version travels with the approval; empty otherwise. Not signed: its
+  /// digest is the roster's `network`.
+  Bytes network as "6"
+)
+
+type Countersignature(
+  Bytes signer as "1",
+  Bytes ed25519Signature as "2",
+  Bytes mlDsaSignature as "3"
+)
+
+/// Where the hub sees each approved member, from authenticated handshakes.
+/// Signed by the hub's key, pinned in the app's build, over "island/v1
+/// directory", a zero byte and the serialised Directory.
+type Directory(
+  Int issuedUnix as "1",
+  Array<Seen> seen as "2",
+  /// The roster the hub holds, so a member can tell its own is behind.
+  UInt64 rosterVersion as "3",
+  Bytes rosterDigest as "4",
+  /// The hub's public endpoint, as the hub learns it without the edge; empty
+  /// while it does not know.
+  String hubHost as "5",
+  UInt32 hubPort as "6",
+  /// When the hub last completed a handshake with each approved member and
+  /// each machine it declares, so a device can tell a member that is alive
+  /// behind home from one that is gone; only in the directory the hub serves
+  /// itself.
+  Array<Heard> heard as "7",
+  Array<Candidate> hubCandidates as "8",
+  Array<Service> services as "9",
+  String hubName as "10",
+  /// Where members send their logs; only in the directory the hub serves
+  /// itself.
+  Option<LogDrain> logDrain as "11"
+)
+
+type LogDrain(
+  String url as "1",
+  /// The drain's X25519 key, 32 bytes, and its ML-KEM-768 encapsulation key,
+  /// 1184 bytes.
+  Bytes x25519PublicKey as "2",
+  Bytes kemPublicKey as "3"
+)
+
+type Service(String address as "1", String name as "2", String url as "3")
+
+type Heard(
+  String publicKey as "1",
+  /// Zero when the hub never had one.
+  Int handshakeUnix as "2"
+)
+
+type Seen(
+  String publicKey as "1",
+  String host as "2",
+  UInt32 port as "3",
+  /// The member's own local candidates, as it reported them to the hub; only
+  /// in the directory the hub serves itself.
+  Array<Candidate> candidates as "4",
+  /// The start the member or machine last reported; only in the directory the
+  /// hub serves itself.
+  Bytes start as "5"
+)
+
+type SignedDirectory(
+  Bytes directory as "1",
+  Bytes ed25519Signature as "2",
+  Bytes mlDsaSignature as "3"
+)
+
+/// A request, relayed by the edge, to agree a pair's next pre-shared key.
+type PairOffer(
+  UInt64 offer as "1",
+  String fromKey as "2",
+  Bytes kemPublicKey as "3",
+  Bytes proof as "4",
+  Int issuedUnix as "5"
+)
+
+type WatchHubRequest
+
+type WatchHubResponse(String host as "1", UInt32 port as "2", Int observedUnix as "3")
+
+type WatchPeersRequest
+
+type Peer(
+  String publicKey as "1",
+  String address as "2",
+  /// The member's first key with the hub, from its enrolment; the hub uses it
+  /// only for a peer it does not hold yet, until the pair agrees its own.
+  String presharedKey as "3",
+  /// The member's name on the island, as the hub's resolver answers it.
+  String name as "5"
+)
+
+type WatchPeersResponse(
+  Array<Peer> peers as "1",
+  Option<SignedRoster> roster as "2",
+  Array<PairOffer> offers as "3",
+  /// The lowest roster version the edge holds, zero when it holds none, so the
+  /// hub's agent hands it the older ones it lacks.
+  UInt64 earliest as "4",
+  /// Where the edge sees home's packets come from, so home's agent asks for
+  /// its public address the moment that changes.
+  Option<WatchHubResponse> hub as "5"
+)
+
+type InviteRequest(
+  /// Also accept the four digits; otherwise only the QR code's long code.
+  Bool pin as "2",
+  /// The island address the device that redeems it enrols at, inside the pool
+  /// and free. Only the edge's own command line may name one; empty means the
+  /// next free address that is not limited.
+  String address as "3",
+  String slot as "4"
+)
+
+type LimitedSlot(String name as "1", String address as "2")
+
+type InviteResponse(
+  String code as "1",
+  String pin as "2",
+  Int expiresUnix as "3",
+  /// The invitation as text, for the edge's own command line; empty for
+  /// everyone else. Apps build theirs from the network they hold.
+  String text as "5"
+)
+
+type MembersRequest
+
+type Member(
+  String name as "1",
+  String publicKey as "2",
+  String address as "3",
+  Int joinedUnix as "5",
+  /// In the current roster.
+  Bool approved as "6"
+)
+
+type MembersResponse(
+  Array<Member> members as "1",
+  Option<SignedRoster> roster as "2",
+  Array<LockKey> offeredLockKeys as "3",
+  /// A roster changing the lock keys or the network descriptor, signed once,
+  /// waiting for a second trusted device to countersign it.
+  Option<SignedRoster> proposal as "4",
+  /// Serialised network descriptors offered for approval: the one the edge is
+  /// configured with when it differs from the approved one, then those members
+  /// offered. Unsigned: nothing takes effect until two trusted devices approve.
+  Array<Bytes> offeredNetworks as "5",
+  Array<LimitedSlot> limitedSlots as "6"
+)
+
+type WatchMembersRequest
+
+type Neighbour(
+  String name as "1",
+  String address as "2",
+  String publicKey as "3",
+  /// Where the edge last saw the member; empty until it has.
+  String host as "4",
+  UInt32 port as "5"
+)
+
+type WatchMembersResponse(
+  Array<Neighbour> neighbours as "1",
+  Option<SignedRoster> roster as "2",
+  Array<PairOffer> offers as "3",
+  Option<SignedDirectory> directory as "4"
+)
+
+type RevokeRequest(String publicKey as "1")
+
+type RevokeResponse
+
+type RotateRequest(
+  /// The caller's fresh ML-KEM-768 encapsulation key, 1184 bytes.
+  Bytes kemPublicKey as "1"
+)
+
+type RotateResponse(
+  /// 1088 bytes.
+  Bytes kemCiphertext as "1",
+  UInt64 rotation as "2"
+)
+
+type ConfirmRequest(UInt64 rotation as "1")
+
+type ConfirmResponse
+
+type SignRequest(Option<SignedRoster> roster as "1")
+
+type SignResponse
+
+type DismissRequest(String publicKey as "1")
+
+type DismissResponse
+
+type OfferLockKeyRequest(Option<LockKey> key as "1")
+
+type OfferLockKeyResponse
+
+type PairRequest(
+  /// The other member's WireGuard key, or the hub's.
+  String peerKey as "1",
+  /// A fresh ML-KEM-768 encapsulation key, 1184 bytes.
+  Bytes kemPublicKey as "2",
+  /// HMAC-SHA256 under the last key of the pair that carried a handshake,
+  /// over "island/v1 pair offer", the offering key, the answering key, the
+  /// encapsulation key and the issuing time, each after a zero byte. The other side takes an offer without
+  /// a valid proof only when their link has been silent for three minutes.
+  Bytes proof as "3",
+  /// When the offer was made; the other side refuses one older than 30 s.
+  Int issuedUnix as "4"
+)
+
+type PairResponse(
+  /// 1088 bytes.
+  Bytes kemCiphertext as "1",
+  /// The answering side's proof, relayed unchanged.
+  Bytes proof as "2",
+  Bytes ed25519Signature as "3",
+  Bytes mlDsaSignature as "4"
+)
+
+type AnswerRequest(
+  UInt64 offer as "1",
+  /// 1088 bytes.
+  Bytes kemCiphertext as "2",
+  /// HMAC-SHA256 under the pair's current key over "island/v1 pair answer",
+  /// the two keys, the encapsulation key and the ciphertext.
+  Bytes proof as "3",
+  /// The hub also signs the same bytes with its directory key, so a member
+  /// can trust a first answer from it.
+  Bytes ed25519Signature as "4",
+  Bytes mlDsaSignature as "5"
+)
+
+type AnswerResponse
+
+type OfferNetworkRequest(
+  /// A serialised Network.
+  Bytes network as "1"
+)
+
+type OfferNetworkResponse
+
+type PublishRequest(Option<SignedDirectory> directory as "1")
+
+type PublishResponse
+
+/// What the device sends, sealed to the edge's ML-KEM-768 key pinned in the
+/// app: `edge_kem_ciphertext` encapsulates to that key, and `sealed` is the
+/// serialised EnrolSecrets under a key derived from the shared secret, so a
+/// recording of the TLS session reveals nothing to a quantum computer later.
+type EnrolRequest(Bytes edgeKemCiphertext as "6", Bytes sealed as "7")
+
+type Invitation = Code(String code as "1") | Pin(String pin as "2")
+
+type EnrolSecrets(
+  Option<Invitation> invitation,
+  String name as "3",
+  String publicKey as "4",
+  /// The device's fresh ML-KEM-768 encapsulation key, 1184 bytes. The key of
+  /// the device's link to the edge is derived from its shared secret.
+  Bytes kemPublicKey as "5"
+)
+
+/// The serialised Membership, sealed under the same shared secret.
+type EnrolResponse(Bytes sealed as "1")
+
+/// Everything a new device needs to bring its tunnel up. The app takes the
+/// hub's and the edge's keys, addresses, routes and resolver from its own
+/// build, not from here.
+type Membership(
+  String address as "1",
+  UInt32 prefix as "2",
+  String dns as "3",
+  Option<Endpoint> hub as "5",
+  Option<Endpoint> edge as "6",
+  /// Where `Island` is served over TLS, on the edge's island address.
+  String coordinator as "7",
+  /// The encapsulation to the device's key, 1088 bytes.
+  Bytes kemCiphertext as "8"
+)
+
+type Endpoint(
+  String publicKey as "1",
+  /// Empty in an EnrolResponse: the member derives it.
+  String presharedKey as "2",
+  String host as "3",
+  UInt32 port as "4",
+  /// What this peer carries: the island's subnet for the hub, the edge's island
+  /// address alone for the edge.
+  Array<String> allowedIps as "5"
+)
+
+/// A LogBatch sealed with ChaCha20-Poly1305, a random nonce first, under the
+/// key HKDF-SHA256 derives from the ML-KEM secret of `kem_ciphertext` followed
+/// by the X25519 agreement of the member's WireGuard key and the drain's, with
+/// "island/v1 log ", then the member's public key, as its info. The request
+/// does not name the member: the drain finds it by the key the batch opens
+/// under.
+type ShipRequest(Bytes kemCiphertext as "1", Bytes sealed as "2")
+
+type ShipResponse
+
+/// Lines as the member's log keeps them, each starting with its time.
+type LogBatch(Array<String> lines as "1")
+
+/// The hub's current public endpoint now, then again on every change and at
+/// least every half minute, for as long as the stream lasts.
+Streaming<WatchHubRequest, WatchHubResponse> islandWatchHub =
+  Streaming(path = "/island.v1.Island/WatchHub")
+
+/// The roster and the hub's first keys for members it has not met, now and on
+/// every change, with pair offers for the hub. For the hub's agent only.
+Streaming<WatchPeersRequest, WatchPeersResponse> islandWatchPeers =
+  Streaming(path = "/island.v1.Island/WatchPeers")
+
+/// A one-time invitation for a new device. Members and the edge itself.
+Unary<InviteRequest, InviteResponse> islandInvite = Unary(path = "/island.v1.Island/Invite")
+
+/// Every enrolled device, approved or waiting, with the current roster.
+/// Members and the edge itself.
+Unary<MembersRequest, MembersResponse> islandMembers = Unary(path = "/island.v1.Island/Members")
+
+/// Removes a device that is not in a roster. The edge itself only; under
+/// lockdown, members leave by a signed roster.
+Unary<RevokeRequest, RevokeResponse> islandRevoke = Unary(path = "/island.v1.Island/Revoke")
+
+/// The roster, every other approved member with its current public endpoint,
+/// and pair offers for the caller, now and on every change.
+Streaming<WatchMembersRequest, WatchMembersResponse> islandWatchMembers =
+  Streaming(path = "/island.v1.Island/WatchMembers")
+
+/// A fresh ML-KEM-768 encapsulation to the caller's key: the next pre-shared
+/// key between the caller and the edge is derived from its shared secret and
+/// the link's base key. Nothing changes until Confirm. For enrolled devices
+/// and the hub.
+Unary<RotateRequest, RotateResponse> islandRotate = Unary(path = "/island.v1.Island/Rotate")
+
+/// Puts the key a Rotate agreed on the edge's side of the link. Repeating a
+/// confirmation that was applied succeeds.
+Unary<ConfirmRequest, ConfirmResponse> islandConfirm = Unary(path = "/island.v1.Island/Confirm")
+
+/// Replaces the roster. Accepted only when signed by a lock key the current
+/// roster (or, before the first, the configuration) trusts, and with a higher
+/// version.
+Unary<SignRequest, SignResponse> islandSign = Unary(path = "/island.v1.Island/Sign")
+
+/// Drops a device that is waiting for approval. Members.
+Unary<DismissRequest, DismissResponse> islandDismiss = Unary(path = "/island.v1.Island/Dismiss")
+
+/// Offers this device's lock key, for the operator to trust by configuration
+/// or for a trusted device to add to the roster.
+Unary<OfferLockKeyRequest, OfferLockKeyResponse> islandOfferLockKey =
+  Unary(path = "/island.v1.Island/OfferLockKey")
+
+/// Relays a fresh ML-KEM-768 encapsulation key to another approved member or
+/// the hub and returns its ciphertext: the pair's next pre-shared key is
+/// derived from the shared secret, which the edge never learns. The answering
+/// side has already set the key when this returns.
+Unary<PairRequest, PairResponse> islandPair = Unary(path = "/island.v1.Island/Pair")
+
+/// The answer to a pair offer delivered on WatchPeers or WatchMembers.
+Unary<AnswerRequest, AnswerResponse> islandAnswer = Unary(path = "/island.v1.Island/Answer")
+
+/// Offers a network descriptor for trusted devices to approve, as a build
+/// pinned to a newer deployment does. Approved members only. Nothing changes
+/// until a roster naming it is signed like a change to the lock keys.
+Unary<OfferNetworkRequest, OfferNetworkResponse> islandOfferNetwork =
+  Unary(path = "/island.v1.Island/OfferNetwork")
+
+/// The hub's signed view of where each approved member is, which members use
+/// for direct paths. For the hub's agent only.
+Unary<PublishRequest, PublishResponse> islandPublish = Unary(path = "/island.v1.Island/Publish")
+
+/// Every roster the edge holds after the given version, oldest first, at
+/// most 64, as Hub.History serves them, so a device that cannot reach the
+/// hub yet verifies its way forward from its pins. Enrolled devices; one
+/// still waiting for approval is given none.
+Unary<IslandHistoryRequest, IslandHistoryResponse> islandHistory =
+  Unary(path = "/island.v1.Island/History")
+
+/// A roster older than every one the edge holds, which the hub's agent hands
+/// it from its own history so the edge serves the whole chain. For the hub's
+/// agent only.
+Unary<KeepRequest, KeepResponse> islandKeep = Unary(path = "/island.v1.Island/Keep")
+
+Unary<DeliverRequest, DeliverResponse> hubDeliver = Unary(path = "/island.v1.Hub/Deliver")
+
+/// The roster the hub holds now, so a device signs on top of it rather than
+/// on whatever the edge last showed it.
+Unary<CurrentRequest, CurrentResponse> hubCurrent = Unary(path = "/island.v1.Hub/Current")
+
+/// Every roster the hub accepted after the given version, oldest first, at
+/// most 64, so a device that missed some can verify its way forward link by
+/// link.
+Unary<HistoryRequest, HistoryResponse> hubHistory = Unary(path = "/island.v1.Hub/History")
+
+/// A member's offer made straight to the hub over their working link, so the
+/// edge cannot hold the link down by dropping the answer.
+Unary<HubPairRequest, HubPairResponse> hubPair = Unary(path = "/island.v1.Hub/Pair")
+
+/// Takes the caller's local candidates and returns the hub's directory with
+/// the candidates of every member and of every machine taking part, signed
+/// like the one the edge relays. Only for members and the machines the hub
+/// declares, never the edge, and never relayed by it, so the edge does not
+/// learn anyone's local network.
+Unary<HubDirectoryRequest, HubDirectoryResponse> hubDirectory =
+  Unary(path = "/island.v1.Hub/Directory")
+
+/// The same directory as a stream, for the same callers: signed and sent at
+/// once, again the moment anything in it changes for the caller (a
+/// partner's endpoint or candidates, a link alive or silent, the roster's
+/// version, home's public address, services, the log drain), and every 20 s
+/// whether or not anything changed, so a quiet stream means home is gone and
+/// no directory ages out. The caller opens it again on every network event,
+/// with its new candidates.
+Streaming<WatchDirectoryRequest, WatchDirectoryResponse> hubWatchDirectory =
+  Streaming(path = "/island.v1.Hub/WatchDirectory")
+
+/// Signs an SSH certificate for the public key the caller generated itself.
+/// The caller is known only by the island address its tunnel authenticated:
+/// a member by its roster name, a machine by the name the hub's
+/// configuration gives it. A user certificate names that one principal; a
+/// host certificate, for machines alone, names the machine's name, its name
+/// under the island's domain and its island address.
+Unary<CertifyRequest, CertifyResponse> hubCertify = Unary(path = "/island.v1.Hub/Certify")
+
+/// The key revocation list of every unexpired certificate the hub issued to
+/// a holder that has since left the island or changed its name, for sshd's
+/// RevokedKeys and ssh's RevokedHostKeys.
+Unary<RevokedRequest, RevokedResponse> hubRevoked = Unary(path = "/island.v1.Hub/Revoked")
+
+Unary<MachinePairRequest, MachinePairResponse> machinePair = Unary(path = "/island.v1.Machine/Pair")
+
+Unary<EnrolRequest, EnrolResponse> enrolmentEnrol = Unary(path = "/island.v1.Enrolment/Enrol")
+
+/// The island's network descriptor, for a device that holds an invitation
+/// but not the island's pins. Served only while an invitation whose token
+/// the request carries is open; the device takes it only when its digest is
+/// the one the invitation names.
+Unary<NetworkRequest, NetworkResponse> enrolmentNetwork =
+  Unary(path = "/island.v1.Enrolment/Network")
+
+/// An enrolled member that woke, changed network or started its tunnel puts
+/// its edge link back on its base key: the edge does the same at once.
+/// Refused unless the proof checks, issued_unix is within 60 s of the edge's
+/// clock and later than the last rejoin the edge took from that member.
+Unary<RejoinRequest, RejoinResponse> enrolmentRejoin = Unary(path = "/island.v1.Enrolment/Rejoin")
+
+Unary<ShipRequest, ShipResponse> logsShip = Unary(path = "/island.v1.Logs/Ship")

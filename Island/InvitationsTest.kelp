@@ -1,9 +1,9 @@
 /// What an invitation promises, as the protocol's SPEC.md states it under "Enrolment".
 
-import Island.Invitations (Attempt, Invitation, Invitations, NotOpened, Place, Token)
+import Island.Code (Code)
+import Island.Invitations (Attempt, Invitation, Invitations, NotOpened, Place)
 import Island.Pin (Pin)
 import Island.TestKeys
-import Lib.Hex
 import Std.Array
 import Std.Random
 import Std.Test
@@ -44,7 +44,7 @@ aReservedAddressGoesToItsInvitationAlone[Test]() {
   invitations = opened([qr, tablet])
   Test.assertEqual(Some(tablet.place), redeemed(invitations, soon, ByCode(tablet.code)))
   Test.assertEqual(Some(FirstFree), redeemed(invitations, soon, ByCode(qr.code)))
-  again = Invitation(...tablet, code = Invitations.codeOf("again"))
+  again = Invitation(...tablet, code = code("again"))
   Test.assertEqual(Err(AddressReserved), opening(invitations, soon, again))
 }
 
@@ -56,14 +56,14 @@ aWithdrawnReservationCanBeMadeAgain[Test]() {
 }
 
 aPinBelongsToOneInvitation[Test]() {
-  again = Invitation(...pinned, code = Invitations.codeOf("again"))
+  again = Invitation(...pinned, code = code("again"))
   Test.assertEqual(Err(PinInUse), opening(opened([pinned]), soon, again))
 }
 
 sixteenAreOpenAtMost[Test]() {
-  full = opened(Functor.map(Array.range(0, 16), (number) ->
-    Invitation(...qr, code = Invitations.codeOf("code ${number}"))
-  ))
+  full = opened(
+    Functor.map(Array.range(0, 16), (number) -> Invitation(...qr, code = code("code ${number}")))
+  )
   Test.assertEqual(Err(TooManyOpen), opening(full, soon, qr))
   Test.assertNotEqual(Err(TooManyOpen), opening(full, after(600), qr))
 }
@@ -76,30 +76,19 @@ aDrawnPinIsUnused[Test]() {
 }
 
 aTokenProvesACodeWhileItsInvitationIsOpen[Test]() {
-  token = Invitations.tokenOf(qr.code)
+  token = Code.tokenOf(qr.code)
   Test.assert(Invitations.isOpen(opened([qr]), soon, token))
   Test.assert(!Invitations.isOpen(opened([qr]), after(600), token))
   Test.assert(!Invitations.isOpen(opened([pinned]), soon, token))
 }
 
-tokensMatchTheProtocolsVector[Test]() {
-  code = Invitations.codeOf("00112233445566778899aabbccddeeff0011223344556677")
-  Token(bytes) = Invitations.tokenOf(code)
-  Test.assertEqual(
-    "41cce86e7ddfda8770fcdc7553927b3172036b7b8a85fba9142873a8ae98e1b4",
-    Hex.encode(bytes)
-  )
-}
-
 // Three invitations, opened at `start`.
 
-Invitation qr = Invitation(code = Invitations.codeOf("qr"), pin = None, place = FirstFree)
+Invitation qr = Invitation(code = code("qr"), pin = None, place = FirstFree)
 
-Invitation pinned =
-  Invitation(code = Invitations.codeOf("pinned"), pin = Some(pin("1234")), place = FirstFree)
+Invitation pinned = Invitation(code = code("pinned"), pin = Some(pin("1234")), place = FirstFree)
 
-Invitation tablet =
-  Invitation(code = Invitations.codeOf("tablet"), pin = None, place = Reserved(TestKeys.ip(40)))
+Invitation tablet = Invitation(code = code("tablet"), pin = None, place = Reserved(TestKeys.ip(40)))
 
 Instant start = Time.fromUnix(1795700000)
 
@@ -107,6 +96,10 @@ Instant soon = after(1)
 
 Instant after(Int seconds) {
   Time.add(start, Time.seconds(seconds))
+}
+
+Code code(String text) {
+  TestKeys.found(Code.parse(text))
 }
 
 Pin pin(String digits) {

@@ -1,0 +1,21 @@
+/// The code of an invitation and its token, on the vector `networkDescriptor.invitation`.
+
+import Island.Code (Token)
+import Island.TestKeys
+import Lib.Hex
+import Std.String
+
+tokensMatchTheProtocolsVector[Test]() {
+  code = TestKeys.found(Code.parse("00112233445566778899aabbccddeeff0011223344556677"))
+  Token(bytes) = Code.tokenOf(code)
+  Test.assertEqual(
+    "41cce86e7ddfda8770fcdc7553927b3172036b7b8a85fba9142873a8ae98e1b4",
+    Hex.encode(bytes)
+  )
+}
+
+aRandomCodeIsLongAndNew[Test, Go]() {
+  code = Code.random()
+  Test.assertEqual(48, String.length(Code.format(code)))
+  Test.assertNotEqual(code, Code.random())
+}

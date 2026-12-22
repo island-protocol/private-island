@@ -1,6 +1,7 @@
 /// The keys that say who is on the island. A lock key is an Ed25519 key and an ML-DSA-65 key
 /// together, and a signature counts only when both halves sign.
 
+import Island.Wire
 import Lib.Ed25519
 import Lib.Hash
 import Lib.Key (Key)
@@ -43,6 +44,26 @@ Signature sign[Go](SigningKey key, Bytes message) {
 
 Fingerprint fingerprintOf(LockKey key) {
   Fingerprint(Hash.sha256(Ed25519.toBytes(key.ed25519) ++ MlDsa.toBytes(key.mlDsa)))
+}
+
+Wire.LockKey toWire(LockKey key) {
+  Wire.LockKey(
+    ed25519 = Ed25519.toBytes(key.ed25519),
+    mlDsa = MlDsa.toBytes(key.mlDsa),
+    name = key.name,
+    recovery = key.role == Recovery
+  )
+}
+
+/// `None` when a half does not have the length of one.
+Option<LockKey> fromWire(Wire.LockKey wire) {
+  match (Ed25519.parse(wire.ed25519), MlDsa.parse(wire.mlDsa)) {
+    (Some(ed25519), Some(mlDsa)) -> {
+      role = if wire.recovery { Recovery } else { Device }
+      Some(LockKey(ed25519, mlDsa, name = wire.name, role))
+    },
+    else -> None
+  }
 }
 
 /// Whether the key made this signature of the message.
