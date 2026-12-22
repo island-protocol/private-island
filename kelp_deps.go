@@ -7,6 +7,7 @@
 package tools
 
 import (
+	_ "connectrpc.com/connect"
 	_ "github.com/cloudflare/circl/kem"
 	_ "github.com/cloudflare/circl/kem/mlkem/mlkem768"
 	_ "github.com/cloudflare/circl/sign/mldsa/mldsa65"
@@ -14,5 +15,6 @@ import (
 	_ "golang.org/x/crypto/chacha20poly1305"
 	_ "golang.org/x/crypto/hkdf"
 	_ "golang.org/x/crypto/ssh"
+	_ "golang.org/x/net/netutil"
 	_ "google.golang.org/protobuf/encoding/protowire"
 )
