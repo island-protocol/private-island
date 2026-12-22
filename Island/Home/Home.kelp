@@ -110,7 +110,10 @@ type Trial(
   Key fallback,
   Instant since,
   /// Whether the peer was added afresh with the key, so that every session on another one ended.
-  Bool isRestarted
+  Bool isRestarted,
+  /// Only a handshake later than this one was made with the new key for sure. `None` until the
+  /// first look after the key is in the kernel, when it was not added afresh.
+  Option<Instant> provenAfter
 )
 
 /// What a device last said of itself.

@@ -85,13 +85,26 @@ Option<PeerChange> _whole(Home home, Member member) {
   ))
 }
 
+// A peer that is removed and added again has no session left, so its next handshake is on the new
+// key. It keeps the endpoint it was last seen at.
 Array<PeerChange> _withKey(Home home, PublicKey member, PairKeys keys) {
   isRestarted = match keys.trial {
     Some(trial) -> trial.isRestarted,
     None -> False
   }
-  match Home.peerOf(home, member) {
-    Some(peer) if isRestarted -> WireGuard.restarted(peer, keys.current),
+  match Foldable.find(Home.members(home), (one) -> one.publicKey == member) {
+    Some(found) if isRestarted -> [
+      RemovePeer(publicKey = member),
+      SetPeer(
+        publicKey = member,
+        settings = PeerSettings(
+          presharedKey = Some(keys.current),
+          endpoint = Monad.flatMap(Home.peerOf(home, member), (peer) -> peer.endpoint),
+          allowed = Some([Ip.alone(found.address)]),
+          keepalive = None
+        )
+      )
+    ],
     else -> [_keyed(member, keys.current)]
   }
 }

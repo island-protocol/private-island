@@ -91,15 +91,22 @@ aKeyThatNoHandshakeFollowsGoesBackAfterThreeMinutes[Test, Go]() {
   Test.assert(late == before)
 }
 
-aHandshakeProvesTheNewKey[Test, Go]() {
-  keys = TestHome.with([ada], () -> {
+aHandshakeProvesTheNewKeyUnlessItMayBeOnTheOldOne[Test, Go]() {
+  (first, later) = TestHome.with([ada], () -> {
     (request, _) = offerOf(ada, 5)
     _ = TestHome.calls(5, ada.address, 2, Wire.hubPair.path, request)
-    _ = TestHome.happens(10, TestHome.looked([TestHome.peer(ada.publicKey, Some(8))]))
-    _ = TestHome.happens(500, TestHome.looked([TestHome.peer(ada.publicKey, Some(8))]))
-    TestHome.keysOf(ada)
+    look = (Int at, Int handshake) -> {
+      peers = [TestHome.peer(ada.publicKey, Some(handshake))]
+      _ = TestHome.happens(at, TestHome.looked(peers))
+      TestHome.keysOf(ada)
+    }
+    // The kernel may have had the old key when this one was made.
+    first = look(7, 6)
+    _ = look(8, 6)
+    (first, look(127, 126))
   })
-  Test.assert(keys.trial == None && keys.proven == Some(keys.current))
+  Test.assert(first.trial != None && first.proven == None)
+  Test.assert(later.trial == None && later.proven == Some(later.current))
 }
 
 anOfferThroughTheEdgeStartsThePeerAfresh[Test, Go]() {

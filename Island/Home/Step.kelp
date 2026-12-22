@@ -137,7 +137,7 @@ _answer[State<Home>, Callers, Secrets, Log](
   call = Call(ticket, caller, now)
   match Methods.answer(method, call, Identity.standingOf(caller), request) {
     Some(refusal) -> Log.info(
-      "${method.path} from ${Calls.nameOf(origin)}, refused: ${Rpc.errorMessage(refusal)}",
+      "${Methods.nameOf(method)} from ${Calls.nameOf(origin)}, refused: ${Rpc.errorMessage(refusal)}",
       []
     ),
     None -> ()

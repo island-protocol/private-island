@@ -91,22 +91,32 @@ withdraw[State<Home>](PublicKey member, Key key, PairKeys before) {
   }
 }
 
-/// Settles the keys on trial: with a handshake since, a key is proven, and after three minutes
+/// Settles the keys on trial: with a handshake made on it a key is proven, and after three minutes
 /// without one the last that worked comes back. A home that has just started waits three minutes
 /// from then.
+///
+/// A key that is put in place takes effect a little after the event that brought it, and a handshake
+/// in between is still on the old one. So what the first look afterwards finds proves nothing.
 settle[State<Home>, Log](Instant started, Instant now) {
   home = State.get()
   Foldable.forEach(Map.toArray(home.pairs), ((member, keys)) -> match keys.trial {
     Some(trial) -> {
       handshake = Monad.flatMap(Home.peerOf(home, member), (peer) -> peer.handshake)
-      if getOr(Functor.map(handshake, (at) -> at > trial.since), False) {
-        _put(member, PairKeys(...keys, proven = Some(keys.current), trial = None))
-      } else if Time.add(Ord.max(trial.since, started), patience) < now {
-        _put(member, PairKeys(...keys, current = trial.fallback, trial = None))
-        Log.warning(
-          "no handshake followed the new key with ${member}; back to the last one that worked",
-          []
-        )
+      latest = getOr(handshake, trial.since)
+      match trial.provenAfter {
+        None -> {
+          after = Ord.max(latest, trial.since)
+          _put(member, PairKeys(...keys, trial = Some(Trial(...trial, provenAfter = Some(after)))))
+        },
+        Some(after) if latest > after ->
+          _put(member, PairKeys(...keys, proven = Some(keys.current), trial = None)),
+        Some(_) -> if Time.add(Ord.max(trial.since, started), patience) < now {
+          _put(member, PairKeys(...keys, current = trial.fallback, trial = None))
+          Log.warning(
+            "no handshake followed the new key with ${member}; back to the last one that worked",
+            []
+          )
+        }
       }
     },
     None -> ()
@@ -123,10 +133,12 @@ PairKeys _onTrial(PairKeys keys, Key key, Way way, Instant now) {
     Some(trial) -> trial.fallback,
     None -> getOr(keys.proven, keys.current)
   }
+  isRestarted = way == ThroughTheEdge
+  provenAfter = if isRestarted { Some(now) } else { None }
   PairKeys(
     ...keys,
     current = key,
-    trial = Some(Trial(fallback, since = now, isRestarted = way == ThroughTheEdge))
+    trial = Some(Trial(fallback, since = now, isRestarted, provenAfter))
   )
 }
 
