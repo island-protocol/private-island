@@ -13,6 +13,7 @@ import Island.PairMessage
 import Island.Pool (Pool)
 import Island.Roster (Policy)
 import Island.TestKeys
+import Island.TestServer
 import Island.Wire
 import Lib.Http (Http, HttpError)
 import Lib.Ip (Endpoint, Ip)
@@ -102,7 +103,7 @@ a visiting[Go, Async](a fn[Go, Async, State<Array<Peer>>](Target, String) action
         unreachable("home stopped by itself")
       },
       () -> {
-        waitFor(target, 200)
+        TestServer.waitFor(target)
         action(target, folder)
       }
     ))
@@ -161,20 +162,6 @@ a pretending[Go, State<Array<Peer>>, r](
     Http.send(_) -> Err(HttpNoAnswer(message = "no network here")),
     Log.write(_, _, _) -> ()
   })
-}
-
-waitFor[Go, Async](Target target, Int tries) {
-  answered = try(() -> Rpc.connect(target, (connection) ->
-    Rpc.call(connection, Wire.hubCurrent, Wire.CurrentRequest, options)
-  ))
-  match answered {
-    Ok(_) -> (),
-    Err(error) -> {
-      if tries == 0 { unreachable(Rpc.errorMessage(error)) }
-      Task.sleep(Time.milliseconds(20))
-      waitFor(target, tries - 1)
-    }
-  }
 }
 
 a asked[Go, Async, r](Target target, a fn[Go, Async, Fail<RpcError>, r](Connection) question) {

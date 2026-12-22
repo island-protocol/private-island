@@ -8,6 +8,7 @@ import Island.Member.Server
 import Island.Member.TestIsland
 import Island.PairMessage
 import Island.TestKeys
+import Island.TestServer
 import Island.TestWireGuard
 import Island.Wire
 import Lib.Ip (Endpoint)
@@ -27,12 +28,20 @@ aMemberPairsWithHomeAndDialsANeighbour[Test, Go, Async]() {
     ip = TestKeys.found(Ip.parse("127.0.0.1")),
     port = TestKeys.found(UInt16.fromInt(port))
   )
+  public = Target(
+    address = Host(host = "127.0.0.1", port = local.port),
+    security = Plaintext,
+    source = AnyPort
+  )
   neighbour = Task.race(
     () -> {
       _ = try(() -> Rpc.serve(Plain(local), Rpc.defaults, played))
       unreachable("the played island stopped")
     },
-    () -> dialled(local)
+    () -> {
+      TestServer.waitFor(public)
+      dialled(local, public)
+    }
   )
   Test.assertEqual(Some(TestIsland.endpoint("192.168.7.22:51820")), neighbour.endpoint)
   // Nothing goes there straight before it answered.
@@ -40,7 +49,7 @@ aMemberPairsWithHomeAndDialsANeighbour[Test, Go, Async]() {
 }
 
 // Device 10 on the network 192.168.7.0/24, until its WireGuard has a peer that nobody configured.
-Peer dialled[Go, Async](Endpoint local) {
+Peer dialled[Go, Async](Endpoint local, Target public) {
   device = TestIsland.wireGuard(10)
   access = Access(
     home = local.ip,
@@ -51,11 +60,7 @@ Peer dialled[Go, Async](Endpoint local) {
       security = Plaintext,
       base = TestKeys.sharedKey(10)
     )),
-    enrolment = Some(Target(
-      address = Host(host = "127.0.0.1", port = local.port),
-      security = Plaintext,
-      source = AnyPort
-    ))
+    enrolment = Some(public)
   )
   networks = (fn[Async](Array<Ip.Ip>) send) -> {
     send([TestKeys.found(Ip.parse("192.168.7.21"))])
