@@ -104,8 +104,8 @@ Method<identity, standing, r> _method[Message<q>](
     answer = (call, bytes) -> begin(
       call,
       mapError(
-        () -> Protobuf.decode(bytes),
-        (error) -> RpcError(status = InvalidArgument, message = Protobuf.errorMessage(error))
+        (error) -> RpcError(status = InvalidArgument, message = Protobuf.errorMessage(error)),
+        () -> Protobuf.decode(bytes)
       )
     )
   )

@@ -87,8 +87,8 @@ type _Drain(String url, String keys, String members)
 
 /// Reads the file and the keys. The key of the directory is made at the first start.
 Config load[Go, Fail<ConfigError>](String path) {
-  text = mapError(() -> File.read(path), Unreadable)
-  _Written written = mapError(() -> Json.decode(text), NotJson)
+  text = mapError(Unreadable, () -> File.read(path))
+  _Written written = mapError(NotJson, () -> Json.decode(text))
   isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
   bits = getOr(written.prefix, 24)
   island = orFail(Ip.prefix(written.hubAddress, bits), MalformedPrefix(prefix = bits))
@@ -98,7 +98,7 @@ Config load[Go, Fail<ConfigError>](String path) {
     serving = Endpoint(ip = written.hubAddress, port = written.deliver),
     edge = Endpoint(ip = written.coordinator, port = written.port),
     edgeBase = _sharedKey(orFail(written.edgeKeyFile, EdgeKeyMissing)),
-    signing = mapError(() -> Signing.load("${written.state}/signing", isPinned), NoSigningKey),
+    signing = mapError(NoSigningKey, () -> Signing.load("${written.state}/signing", isPinned)),
     places = Places(
       state = written.state,
       names = written.names,
@@ -153,6 +153,6 @@ Settings _settings(_Written written, Prefix island, PrivateKey privateKey) {
 }
 
 Key _sharedKey[Go, Fail<ConfigError>](String path) {
-  text = mapError(() -> File.read(path), Unreadable)
+  text = mapError(Unreadable, () -> File.read(path))
   orFail(Key.parse(secret(String.trim(text))), NoKey(path))
 }

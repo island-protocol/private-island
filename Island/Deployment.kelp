@@ -44,8 +44,8 @@ type _LockKey(String name, String ed25519, String mlDsa, Option<Bool> recovery)
 
 /// The network that a `deployment.json` describes.
 Network parse[Fail<DeploymentError>](String text) {
-  _Deployment deployment = mapError(() -> Json.decode(text), NotJson)
-  mapError(() -> Network.fromWire(_toWire(deployment)), Unusable)
+  _Deployment deployment = mapError(NotJson, () -> Json.decode(text))
+  mapError(Unusable, () -> Network.fromWire(_toWire(deployment)))
 }
 
 String errorMessage(DeploymentError error) {

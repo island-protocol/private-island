@@ -188,13 +188,13 @@ Enrolled _enrolled[Fail<StoreError>](_Member row) {
 
 SignedRoster _roster[Fail<StoreError>](Bytes bytes) {
   Wire.SignedRoster wire =
-    mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Damaged(table = "rosters"))
-  mapError(() -> RosterMessage.fromWire(wire), (MessageError _) -> Damaged(table = "rosters"))
+    mapError((ProtobufError _) -> Damaged(table = "rosters"), () -> Protobuf.decode(bytes))
+  mapError((MessageError _) -> Damaged(table = "rosters"), () -> RosterMessage.fromWire(wire))
 }
 
 LockKey _lockKey[Fail<StoreError>](Bytes bytes) {
   Wire.LockKey wire =
-    mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Damaged(table = "lock_offers"))
+    mapError((ProtobufError _) -> Damaged(table = "lock_offers"), () -> Protobuf.decode(bytes))
   _read(LockKey.fromWire(wire), "lock_offers")
 }
 
@@ -218,5 +218,5 @@ a _read[Fail<StoreError>](Option<a> value, String table) {
 }
 
 a _unavailable[Fail<StoreError>, r](a fn[Fail<SqliteError>, r]() action) {
-  mapError(action, Unavailable)
+  mapError(Unavailable, action)
 }

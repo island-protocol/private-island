@@ -147,8 +147,8 @@ Option<Bytes> _run[Working](
   Networks<[Fail<Trouble>]> networks
 ) {
   mapError(
-    () -> Server.run(settings, device, access, interface, servers, networks),
-    (RpcError error) -> Trouble(words = "it cannot serve: ${Rpc.errorMessage(error)}")
+    (RpcError error) -> Trouble(words = "it cannot serve: ${Rpc.errorMessage(error)}"),
+    () -> Server.run(settings, device, access, interface, servers, networks)
   )
 }
 
@@ -299,5 +299,5 @@ Option<Device> _withKey(Result<WireGuardError, Device> read) {
 }
 
 a _file[Go, Fail<Trouble>](a fn[Go, Fail<FileError>]() action) {
-  mapError(action, (error) -> Trouble(words = File.errorMessage(error)))
+  mapError((error) -> Trouble(words = File.errorMessage(error)), action)
 }

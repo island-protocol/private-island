@@ -186,8 +186,8 @@ Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Callers, Log, Fail<RpcError>
 SignedRoster _signedIn[Fail<RpcError>](Option<Wire.SignedRoster> message) {
   signed = orFail(message, RpcError(status = InvalidArgument, message = "no roster"))
   mapError(
-    () -> RosterMessage.fromWire(signed),
-    (error) -> RpcError(status = FailedPrecondition, message = "the roster was refused: ${error}")
+    (error) -> RpcError(status = FailedPrecondition, message = "the roster was refused: ${error}"),
+    () -> RosterMessage.fromWire(signed)
   )
 }
 

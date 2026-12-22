@@ -86,7 +86,7 @@ String errorMessage(NetworkError error) {
 
 /// Reads a descriptor in its one encoding.
 Network decode[Fail<NetworkError>](Bytes bytes) {
-  Wire.Network wire = mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Unreadable)
+  Wire.Network wire = mapError((ProtobufError _) -> Unreadable, () -> Protobuf.decode(bytes))
   network = fromWire(wire)
   if encode(network) != bytes { fail(NotCanonical) }
   network

@@ -33,8 +33,8 @@ homeIsAsItWasLeft[Test, Go]() {
     ])
   )
   outcome = kept((places) -> {
-    mapError(() -> Store.save(places, TestHome.new, paired), Unavailable)
-    names = mapError(() -> File.read(places.names), Unavailable)
+    mapError(Unavailable, () -> Store.save(places, TestHome.new, paired))
+    names = mapError(Unavailable, () -> File.read(places.names))
     (load(places), names)
   })
   (loaded, names) = outcome
@@ -58,7 +58,7 @@ theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go]() {
   (rotated, base) = (TestKeys.sharedKey(30), TestHome.base)
   moved = Home(...TestHome.new, edgeKeys = EdgeKeys.start(base, rotated, [], TestHome.start))
   (afterReboot, afterRestart) = kept((places) -> {
-    mapError(() -> Store.save(places, TestHome.new, moved), Unavailable)
+    mapError(Unavailable, () -> Store.save(places, TestHome.new, moved))
     using = (inUse) ->
       Store.load(places, TestHome.settings, base, inUse, TestHome.start).edgeKeys.key
     (using(Some(base)), using(Some(TestKeys.sharedKey(31))))

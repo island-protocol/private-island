@@ -33,11 +33,11 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
   loaded = try(() -> Sqlite.inMemory(() -> try(() -> {
     Store.prepare()
     mapError(
+      (SqliteError error) -> Unavailable(error),
       () -> {
         Store.save(empty, full)
         Store.save(full, fewer)
-      },
-      (SqliteError error) -> Unavailable(error)
+      }
     )
     Store.load(empty.settings)
   })))

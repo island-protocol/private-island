@@ -78,8 +78,8 @@ type _Enrolment(Ip host, UInt16 port, Option<String> certificate, Option<String>
 /// Reads the file and the keys. The key that enrolment is sealed to, and its certificate, are made at
 /// the first start.
 Config load[Go, Fail<ConfigError>](String path) {
-  text = mapError(() -> File.read(path), Unreadable)
-  _Written written = mapError(() -> Json.decode(text), NotJson)
+  text = mapError(Unreadable, () -> File.read(path))
+  _Written written = mapError(NotJson, () -> Json.decode(text))
   tls = match (written.enrolment.certificate, written.enrolment.key) {
     (Some(certificate), Some(key)) -> Some((certificate, key)),
     else -> None
@@ -143,47 +143,41 @@ Listen _listen(Option<(String, String)> tls, Ip ip, UInt16 port) {
 }
 
 Key _sharedKey[Go, Fail<ConfigError>](String path) {
-  text = mapError(() -> File.read(path), Unreadable)
+  text = mapError(Unreadable, () -> File.read(path))
   orFail(Key.parse(secret(String.trim(text))), NoKey(path))
 }
 
 StoredKey _kemKey[Go, Fail<ConfigError>](String folder) {
   path = "${folder}/kem.key"
-  bytes = mapError(
-    () -> {
-      if File.info(path) == None {
-        made = MlKem.stored()
-        File.createPrivateFolder(folder)
-        File.writePrivate(path, expose(MlKem.storedToBytes(made)))
-        File.writeBytes("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)))
-      }
-      File.readBytes(path)
-    },
-    Unreadable
-  )
+  bytes = mapError(Unreadable, () -> {
+    if File.info(path) == None {
+      made = MlKem.stored()
+      File.createPrivateFolder(folder)
+      File.writePrivate(path, expose(MlKem.storedToBytes(made)))
+      File.writeBytes("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)))
+    }
+    File.readBytes(path)
+  })
   orFail(MlKem.parseStored(secret(bytes)), NoKey(path))
 }
 
 // Devices pin the certificate itself, so it says nothing of value and is good for ten years. Its
 // SHA-256 is written beside it, for an operator to compare.
 _ensureCertificate[Go, Fail<ConfigError>](String certificateFile, String keyFile) {
-  pem = mapError(
-    () -> {
-      if _isMissing(certificateFile) || _isMissing(keyFile) {
-        now = Time.runClock(() -> Clock.now())
-        Identity(certificate, privateKey) =
-          Certificate.selfSigned("island", now, Time.hours(24 * 3650))
-        File.writePrivate(keyFile, Bytes.fromString(expose(privateKey)))
-        File.write(certificateFile, Certificate.format(certificate))
-      }
-      File.read(certificateFile)
-    },
-    Unreadable
-  )
+  pem = mapError(Unreadable, () -> {
+    if _isMissing(certificateFile) || _isMissing(keyFile) {
+      now = Time.runClock(() -> Clock.now())
+      Identity(certificate, privateKey) =
+        Certificate.selfSigned("island", now, Time.hours(24 * 3650))
+      File.writePrivate(keyFile, Bytes.fromString(expose(privateKey)))
+      File.write(certificateFile, Certificate.format(certificate))
+    }
+    File.read(certificateFile)
+  })
   certificate = orFail(Certificate.parse(pem), NoKey(path = certificateFile))
   digest = String.toUpper(Hex.encode(Hash.sha256(Certificate.toDer(certificate))))
   name = getOr(String.stripSuffix(certificateFile, ".crt"), certificateFile)
-  mapError(() -> File.write("${name}.sha256", "${digest}\n"), Unreadable)
+  mapError(Unreadable, () -> File.write("${name}.sha256", "${digest}\n"))
 }
 
 Bool _isMissing[Go, Fail<FileError>](String path) {

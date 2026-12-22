@@ -34,16 +34,15 @@ run[Go, Async, Sqlite, WireGuard, Deployment, Secrets, Clock, Random, Log, Fail<
   (_, started) = _follow(config.interface, edge, Happened(Started))
   // WireGuard announces nothing about handshakes, so its interface is read once a second.
   looks = Serving.every(Time.seconds(1), ())
-  mapError(
-    () -> Serving.serve(servers, [looks], started, (before, event) -> match event {
+  mapError(NotServed, () -> Serving.serve(servers, [looks], started, (before, event) ->
+    match event {
       Called(ticket, origin, method, request) ->
         _follow(config.interface, before, Called(ticket, origin, method, request)),
       Taken(ticket) -> _follow(config.interface, before, Taken(ticket)),
       Left(ticket) -> _follow(config.interface, before, Left(ticket)),
       Happened(()) -> _look(config.interface, before)
-    }),
-    NotServed
-  )
+    }
+  ))
 }
 
 String errorMessage(ServerError error) {
@@ -66,7 +65,7 @@ String errorMessage(ServerError error) {
   Fail<ServerError>
 ](String interface, Edge before, Event<News, EdgeMethod> event) {
   (told, after) = Step.step(before, Clock.now(), event)
-  mapError(() -> Store.save(before, after), NotStored)
+  mapError(NotStored, () -> Store.save(before, after))
   isInLine = _change(interface, Peers.between(before, after))
   honest = Functor.map(told, ((ticket, delivery)) -> match delivery {
     Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),

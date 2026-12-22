@@ -68,8 +68,8 @@ Approved take[Fail<NotTaken>](Trust trust, Option<Approved> held, Wire.SignedRos
   match held {
     Some(approved) if approved.signed.bytes == message.roster -> approved,
     else -> {
-      SignedRoster signed = mapError(() -> RosterMessage.fromWire(message), Malformed)
-      mapError(() -> Approval.approve(trust, held, signed), Refused)
+      SignedRoster signed = mapError(Malformed, () -> RosterMessage.fromWire(message))
+      mapError(Refused, () -> Approval.approve(trust, held, signed))
     }
   }
 }

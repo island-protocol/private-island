@@ -30,6 +30,7 @@ machine[Go, Async, Fail<Trouble>](Serving options) {
 _watch[Go, Async, Fail<Trouble>](String island, fn[Async](Array<Ip>) send) {
   Option<Array<Interface>> nothing = None
   mapError(
+    (error) -> Trouble(words = "the networks cannot be watched: ${Network.errorMessage(error)}"),
     () -> {
       _ = runState(nothing, () -> Network.watch(settling, (interfaces) -> {
         others = Array.filter(interfaces, (interface) -> interface.name != island)
@@ -37,8 +38,7 @@ _watch[Go, Async, Fail<Trouble>](String island, fn[Async](Array<Ip>) send) {
         if isNew { send(_held(others)) }
       }))
       ()
-    },
-    (error) -> Trouble(words = "the networks cannot be watched: ${Network.errorMessage(error)}")
+    }
   )
 }
 

@@ -38,7 +38,7 @@ Bytes encode(Roster roster) {
 
 /// The roster in the bytes. Nothing says yet that anybody signed it.
 Roster decode[Fail<MessageError>](Bytes bytes) {
-  Wire.Roster wire = mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Unreadable)
+  Wire.Roster wire = mapError((ProtobufError _) -> Unreadable, () -> Protobuf.decode(bytes))
   Roster(
     version = wire.version,
     members = Functor.map(wire.members, _toMember),

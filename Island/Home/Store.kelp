@@ -119,7 +119,7 @@ String errorMessage(StoreError error) {
 
 Array<String> _rosterFiles[Go, Fail<StoreError>](String state) {
   folder = "${state}/rosters"
-  names = if _exists(folder) { mapError(() -> File.list(folder), Unavailable) } else { [] }
+  names = if _exists(folder) { mapError(Unavailable, () -> File.list(folder)) } else { [] }
   // Another name than a number is a file that was not finished.
   numbered = Array.filter(names, (name) -> Int.parse(name) != None)
   inForce = if _exists("${state}/roster") { ["${state}/roster"] } else { [] }
@@ -127,10 +127,10 @@ Array<String> _rosterFiles[Go, Fail<StoreError>](String state) {
 }
 
 SignedRoster _readRoster[Go, Fail<StoreError>](String path) {
-  bytes = mapError(() -> File.readBytes(path), Unavailable)
+  bytes = mapError(Unavailable, () -> File.readBytes(path))
   Wire.SignedRoster wire =
-    mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Damaged(path))
-  mapError(() -> RosterMessage.fromWire(wire), (MessageError _) -> Damaged(path))
+    mapError((ProtobufError _) -> Damaged(path), () -> Protobuf.decode(bytes))
+  mapError((MessageError _) -> Damaged(path), () -> RosterMessage.fromWire(wire))
 }
 
 Bytes _rosterBytes(SignedRoster signed) {
@@ -251,12 +251,12 @@ String _lines(Array<String> lines) {
 // The words of each line, none when the file is not there.
 Array<Array<String>> _words[Go, Fail<StoreError>](String path) {
   if _exists(path) {
-    Functor.map(String.lines(mapError(() -> File.read(path), Unavailable)), String.words)
+    Functor.map(String.lines(mapError(Unavailable, () -> File.read(path))), String.words)
   } else {
     []
   }
 }
 
 Bool _exists[Go, Fail<StoreError>](String path) {
-  mapError(() -> File.info(path), Unavailable) != None
+  mapError(Unavailable, () -> File.info(path)) != None
 }

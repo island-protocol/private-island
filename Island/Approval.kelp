@@ -105,7 +105,7 @@ Approved _following[Fail<Refusal>](
 ) {
   _checkChain(trust, held, signed, isRecovery)
   current = Functor.map(held, (approved) -> approved.signed.roster)
-  mapError(() -> Roster.check(trust.policy, current, signed.roster), BreaksRule)
+  mapError(BreaksRule, () -> Roster.check(trust.policy, current, signed.roster))
   network = _networkAfter(held, signed, isRecovery)
   carried = if _isNetworkChange(held, signed.roster) { network } else { None }
   Approved(signed = SignedRoster(...signed, carried), network)

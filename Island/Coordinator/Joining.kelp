@@ -57,14 +57,14 @@ Wire.InviteResponse invite[State<Edge>, Deployment, Secrets, Random, Log, Fail<R
   }
   pin = if request.pin { Some(Invitations.unusedPin(others, now)) } else { None }
   invitations = mapError(
-    () -> Invitations.open(others, now, Invitation(code, pin, place)),
     (error) -> match error {
       TooManyOpen ->
         RpcError(status = ResourceExhausted, message = "too many invitations are open"),
       AddressReserved ->
         RpcError(status = AlreadyExists, message = "an open invitation already names the address"),
       PinInUse -> RpcError(status = Unavailable, message = "the pin was taken meanwhile")
-    }
+    },
+    () -> Invitations.open(others, now, Invitation(code, pin, place))
   )
   _setInvitations(invitations)
   Log.info("invitation opened", [])

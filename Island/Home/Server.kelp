@@ -40,7 +40,7 @@ type Following = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<ServerError>]
 /// own network.
 run[Following, Http](Config config, Home home, fn[Go, Async](fn[Async](News)) network) {
   running = Running(config, started = Clock.now(), jobs = Chan.make(64))
-  mapError(() -> Store.tell(config.places, home), NotStored)
+  mapError(NotStored, () -> Store.tell(config.places, home))
   (_, begun) = _follow(running, home, Happened(Started))
   edge = EdgeAccess(
     address = config.edge.ip,
@@ -60,8 +60,8 @@ run[Following, Http](Config config, Home home, fn[Go, Async](fn[Async](News)) ne
       None -> ()
     }
   ]
-  mapError(
-    () -> Serving.serve([(Plain(config.serving), Served.hub)], sources, begun, (before, event) ->
+  mapError(NotServed, () ->
+    Serving.serve([(Plain(config.serving), Served.hub)], sources, begun, (before, event) ->
       match event {
         Called(ticket, origin, method, request) ->
           _follow(running, before, Called(ticket, origin, method, request)),
@@ -70,8 +70,7 @@ run[Following, Http](Config config, Home home, fn[Go, Async](fn[Async](News)) ne
         Happened(Heard(news)) -> _follow(running, before, Happened(news)),
         Happened(TimeToLook) -> _look(running, before)
       }
-    ),
-    NotServed
+    )
   )
 }
 
@@ -116,7 +115,7 @@ Option<LogDrain> _drainKeys[Go](Drain drain) {
 ) {
   Running(config, started, jobs) = running
   Outcome(home, told, jobs = wanted) = Step.step(before, started, Clock.now(), event)
-  mapError(() -> Store.save(config.places, before, home), NotStored)
+  mapError(NotStored, () -> Store.save(config.places, before, home))
   isInLine = _change(config.interface, Peers.between(before, home))
   settled = if isInLine && Pairing.isPlacing(home) { _placed(config.interface, home) } else { home }
   Foldable.forEach(wanted, (job) -> {

@@ -2,7 +2,7 @@
   description = "The backend of private island in Kelp";
 
   inputs = {
-    kelp.url = "github:purplenoodlesoop/kelp";
+    kelp.url = "github:purplenoodlesoop/kelp/0bddfc0df7f41d0aaec567d466b506f58f118e9d";
     protocol = {
       url = "github:island-protocol/island";
       inputs.nixpkgs.follows = "kelp/nixpkgs";
