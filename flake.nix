@@ -23,7 +23,10 @@
       inherit (kelp.inputs) nixpkgs;
       project = kelp.lib.project {
         src = ./.;
-        main.island-coordinator = "Coordinator";
+        main = {
+          island-coordinator = "Coordinator";
+          island-agent = "HomeAgent";
+        };
         testFiles."vectors.json" = protocol.lib.vectors;
       };
       # `nix build .#machineTests.<part>-<test>`. Not among the checks: they take

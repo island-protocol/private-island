@@ -1,0 +1,92 @@
+/// Whose logs the drain takes, and what it makes of them.
+
+import Island.Home.LogDrain (Config, DrainError, Keys, Sender)
+import Island.LogPush (Labels, Push, Stream)
+import Island.Sealed (Purpose)
+import Island.TestKeys
+import Island.Wire
+import Lib.Http (Http, Request)
+import Lib.MlKem (Encapsulated)
+import Lib.Protobuf
+import Lib.Rpc (RpcError, Status)
+import Lib.Sealing
+import Lib.X25519
+import Std.Array
+import Std.Bytes
+import Std.File (FileError)
+import Std.Json
+import Std.Log (Log)
+import Std.String
+import Std.Time (Clock)
+
+aBatchReachesTheStoreUnderItsSendersName[Test, Go, Async]() {
+  (outcome, pushed) = shipped("${sender.publicKey} laptop\n", 200)
+  Test.assertEqual(Ok(Wire.ShipResponse), outcome)
+  // The store reads the time in nanoseconds.
+  line = ("1795723140000000000", "2026-11-26T19:59:00Z tunnel follow: the tunnel is up")
+  stream = Stream(labels = Labels(job = "island-devices", device = "laptop"), values = [line])
+  Test.assertEqual([Json.encode(Push(streams = [stream]))], pushed)
+}
+
+aStrangersBatchIsRefused[Test, Go, Async]() {
+  (outcome, pushed) = shipped("${TestKeys.publicKey(9)} other\n", 200)
+  Test.assertEqual(
+    Err(RpcError(status = PermissionDenied, message = "the batch does not open")),
+    outcome
+  )
+  Test.assertEqual([], pushed)
+}
+
+aStoreThatRefusesIsToldToTheDevice[Test, Go, Async]() {
+  (outcome, _) = shipped("${sender.publicKey} laptop\n", 500)
+  Test.assertEqual(
+    Err(RpcError(status = Unavailable, message = "the log store did not take the batch")),
+    outcome
+  )
+}
+
+Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), name = "laptop")
+
+// Ships one line to a drain that knows these members, whose store answers with this status.
+(Result<RpcError, Wire.ShipResponse>, Array<String>) shipped[Go, Async](
+  String members,
+  Int status
+) {
+  done = try(() -> File.temporary((folder) -> {
+    File.write("${folder}/members", members)
+    keys = match try(() -> LogDrain.loadKeys(folder)) {
+      Ok(made) -> made,
+      Err(error) -> unreachable(LogDrain.errorMessage(error))
+    }
+    config = Config(
+      host = TestKeys.ip(1),
+      port = 0,
+      keys = folder,
+      members = "${folder}/members",
+      loki = "http://store.example/push"
+    )
+    request = sealedFor(keys)
+    runState([], () -> match try(() -> LogDrain.take(config, keys, request)) {
+      Http.send(asked) -> {
+        State.update((all) -> all ++ [getOr(String.fromBytes(asked.body), "")])
+        Ok(Http.empty(status))
+      },
+      Clock.now() -> TestKeys.found(Time.parse("2026-11-26T20:00:00Z")),
+      Log.write(_, _, _) -> ()
+    })
+  }))
+  match done {
+    Ok(result) -> result,
+    Err(error) -> unreachable(File.errorMessage(error))
+  }
+}
+
+Wire.ShipRequest sealedFor[Go](Keys keys) {
+  Encapsulated(secret = agreed, ciphertext) = MlKem.encapsulate(MlKem.publicOf(keys.kem))
+  drain = X25519.publicOf(keys.x25519)
+  own = TestKeys.found(X25519.agree(TestKeys.privateKey(10), drain))
+  batch = Wire.LogBatch(lines = ["2026-11-26T19:59:00Z tunnel follow: the tunnel is up"])
+  sealed =
+    Sealed.seal([agreed, own], Logs(sender.publicKey), Sealing.random(), Protobuf.encode(batch))
+  Wire.ShipRequest(kemCiphertext = ciphertext, sealed)
+}

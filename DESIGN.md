@@ -279,6 +279,25 @@ Each is a recommendation, open to a ruling.
 - A TCP packet from or to the edge whose header is cut off after the fields that the
   filter tests passes it, as it does in the kernel; the apps drop it today. Whoever
   receives such a packet drops it.
+- Home starts the link to the edge on the key it had last, not on the base key. After
+  a restart of home alone the link works at once instead of after three minutes; when
+  the edge restarted too, it takes those three minutes.
+- Home refuses to start without `edgeKeyFile`, since the edge would refuse all it asks,
+  and with a roster on disk that does not read, since it would accept an older one.
+- Home puts back within a second what somebody else changed on a member's peer or on
+  the key of the link to the edge.
+- A device has at most four open streams of the directory; a fifth ends the first.
+- Home counts a stream from the edge as lost after 75 s without a word. The Haskell
+  waits for as long as the connection stands.
+- The services that say home's address may redirect home to another address: Kelp's
+  HTTP client follows, where the Haskell refuses. Both services still have to agree.
+- The agent takes over the state of a Haskell one in its present form. Pair keys still
+  in `/run/island-agent`, where older versions had them, it does not read.
+
+## Missing in home
+
+- `Certify` and `Revoked`, which wait for `Island/Ssh`.
+- The command `install`.
 
 ## Missing in the coordinator
 

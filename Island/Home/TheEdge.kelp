@@ -1,0 +1,161 @@
+/// Home's side of its link to the edge: the stream on which the edge tells it of rosters and
+/// offers, the keys of the link, and the directory that the edge has for the members.
+
+import Island.Directory (Directory)
+import Island.DirectoryMessage
+import Island.EdgeKeys (EdgeKeys, Request)
+import Island.Home.Directories
+import Island.Home.Home (Home, Job, Jobs, Publishing, Secrets)
+import Island.Home.Pairing
+import Island.Home.PublicAddress
+import Island.Home.Rosters
+import Island.Links (Change, Transition)
+import Island.Watching (Watching)
+import Island.Wire
+import Lib.Key (Key)
+import Std.Log (Log)
+import Std.Time (Duration, Instant)
+
+/// How long the edge goes by one directory. Members believe it for five minutes.
+Duration renewal = Time.minutes(2)
+
+/// How long home waits after the edge did not take a directory, when nothing gives a reason to try.
+Duration retry = Time.seconds(30)
+
+/// Does what follows from a message of the stream.
+heard[State<Home>, Secrets, Jobs, Log](Wire.WatchPeersResponse message, Instant now) {
+  home = State.get()
+  _setStream(Watching.spoke(home.edgeStream, now))
+  if message.hub != None && message.hub != home.sighted {
+    State.update((before) -> Home(...before, sighted = message.hub))
+    PublicAddress.ask("the edge saw the hub move")
+  }
+  Rosters.fromTheEdge(message)
+  Pairing.answerRelayed(message.offers, now)
+}
+
+/// Goes on after the stream ended.
+lost[State<Home>, Jobs, Log](String reason, Instant now) {
+  Log.info("the coordinator's stream ended: ${reason}", [])
+  stream = Watching.ended(State.get().edgeStream, now)
+  _setStream(stream)
+  match stream {
+    Open(...) -> Jobs.start(FollowEdge),
+    Lost(...) -> ()
+  }
+}
+
+/// Does what is due after a look at the links: opens a lost stream again, and moves the link on to
+/// its next key.
+look[State<Home>, Jobs, Log](Array<Transition> transitions, Instant now) {
+  home = State.get()
+  edge = home.settings.edge.publicKey
+  hasNews = Foldable.any(transitions, (one) -> one.peer == edge && _isSignOfLife(one.change))
+  match home.edgeStream {
+    Lost(...) if hasNews || Watching.isOverdue(home.edgeStream, now) -> {
+      if !hasNews {
+        Log.info("no news from the link to the edge; opening the coordinator's stream again", [])
+      }
+      _setStream(Watching.opened(now))
+      Jobs.start(FollowEdge)
+    },
+    else -> ()
+  }
+  handshake = Monad.flatMap(Home.peerOf(home, edge), (peer) -> peer.handshake)
+  (request, keys) = EdgeKeys.look(home.edgeKeys, home.settings.rotation, handshake, hasNews, now)
+  if keys.key != home.edgeKeys.key {
+    Log.info("the link to the edge is silent; trying another key", [])
+  }
+  _setKeys(keys, request)
+}
+
+/// The edge agreed a new key for the link.
+keyAgreed[State<Home>, Jobs](UInt64 number, Key secret, Instant now) {
+  (request, keys) = EdgeKeys.agreed(State.get().edgeKeys, number, secret, now)
+  _setKeys(keys, request)
+}
+
+keyConfirmed[State<Home>, Jobs](Instant now) {
+  _setKeys(EdgeKeys.confirmed(State.get().edgeKeys, now), None)
+}
+
+keyRefused[State<Home>, Jobs, Log](String reason) {
+  Log.info("the link to the edge was not rotated: ${reason}", [])
+  _setKeys(EdgeKeys.refused(State.get().edgeKeys), None)
+}
+
+/// Nobody answered the confirmation, so the edge may be on either key.
+keyUnanswered[State<Home>, Jobs, Log](String reason, Instant now) {
+  Log.info("the edge did not answer the confirmation of a key: ${reason}", [])
+  _setKeys(EdgeKeys.unanswered(State.get().edgeKeys, now), None)
+}
+
+/// Gives the edge the directory of now when that says something new, or the last one is old.
+publish[State<Home>, Secrets, Jobs](Instant now) {
+  home = State.get()
+  Publishing(published = last, sending, failed) = home.publishing
+  current = Directories.forTheEdge(home, now)
+  isNews = match last {
+    Some(directory) -> Time.add(directory.issued, renewal) <= now || !_isSame(directory, current),
+    None -> True
+  }
+  isWaiting = match failed {
+    Some((directory, again)) -> now < again && _isSame(directory, current),
+    None -> False
+  }
+  if sending == None && isNews && !isWaiting {
+    bytes = DirectoryMessage.encode(current)
+    signature = Secrets.sign(DirectoryMessage.signedBytes(bytes))
+    _setPublishing(Publishing(published = last, sending = Some(current), failed = None))
+    Jobs.start(Publish(directory = DirectoryMessage.toWire(bytes, signature)))
+  }
+}
+
+/// The edge has the directory that was sent.
+published[State<Home>]() {
+  _setPublishing(
+    Publishing(published = State.get().publishing.sending, sending = None, failed = None)
+  )
+}
+
+notPublished[State<Home>, Log](String reason, Instant now) {
+  Log.info("the directory was not published: ${reason}", [])
+  Publishing(published = last, sending, ...) = State.get().publishing
+  failed = Functor.map(sending, (directory) -> (directory, Time.add(now, retry)))
+  _setPublishing(Publishing(published = last, sending = None, failed))
+}
+
+/// Lets a directory that did not get there go out again, now that a link came to life or moved.
+encourage[State<Home>](Array<Transition> transitions) {
+  if Foldable.any(transitions, (one) -> Links.isEncouraging(one.change)) {
+    _setPublishing(Publishing(...State.get().publishing, failed = None))
+  }
+}
+
+Bool _isSame(Directory one, Directory other) {
+  one == Directory(...other, issued = one.issued)
+}
+
+Bool _isSignOfLife(Change change) {
+  match change {
+    MovedTo(_) | Handshook(_) | CameAlive -> True,
+    WentSilent | Forgotten -> False
+  }
+}
+
+_setKeys[State<Home>, Jobs](EdgeKeys edgeKeys, Option<Request> request) {
+  State.update((home) -> Home(...home, edgeKeys))
+  match request {
+    Some(NewKey) -> Jobs.start(AskNewKey),
+    Some(Confirmation(number)) -> Jobs.start(ConfirmKey(number)),
+    None -> ()
+  }
+}
+
+_setStream[State<Home>](Watching edgeStream) {
+  State.update((home) -> Home(...home, edgeStream))
+}
+
+_setPublishing[State<Home>](Publishing publishing) {
+  State.update((home) -> Home(...home, publishing))
+}

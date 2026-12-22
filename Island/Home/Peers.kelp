@@ -1,0 +1,110 @@
+/// The members as peers of home's WireGuard: what to change there when home knows something new, or
+/// finds the interface other than it should be.
+
+import Island.Home.Home (Home, PairKeys)
+import Island.HomeDialling
+import Island.Roster (Member)
+import Lib.Ip (Endpoint)
+import Lib.Key (Key)
+import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Map
+import Std.Set
+import Std.Time
+
+/// What the interface needs after home came from one state to another. A member that only got
+/// another name keeps its peer as it is: giving it its address again would drop the packets of that
+/// moment.
+Array<PeerChange> between(Home before, Home after) {
+  gone = Array.filter(Map.keys(before.pairs), (key) -> !Map.contains(after.pairs, key))
+  places = Functor.map(Home.members(before), (member) -> (member.publicKey, member.address))
+  moved = Array.filter(Home.members(after), (member) ->
+    !Array.contains(places, (member.publicKey, member.address))
+  )
+  rekeyed = Monad.flatMap(Map.toArray(after.pairs), ((member, keys)) ->
+    match Map.get(before.pairs, member) {
+      Some(old) if old.current != keys.current -> _withKey(after, member, keys),
+      else -> []
+    }
+  )
+  dialled = Monad.flatMap(Map.toArray(after.rounds), ((member, round)) -> {
+    last = Map.get(before.rounds, member)
+    match HomeDialling.target(round) {
+      Some(address) if last != Some(round) -> _dial(member, address),
+      else -> []
+    }
+  })
+  Functor.map(gone, (key) -> RemovePeer(publicKey = key)) ++
+    Array.filterMap(moved, (member) -> _whole(after, member)) ++
+    rekeyed ++
+    dialled ++
+    if before.edgeKeys.key == after.edgeKeys.key { [] } else { [_edge(after)] }
+}
+
+/// What the interface needs when these are its peers. The machines that the host itself configures
+/// are left alone, except for the key of the link to the edge.
+Array<PeerChange> repairs(Home home, Array<Peer> peers) {
+  present = Map.fromArray(Functor.map(peers, (peer) -> (peer.publicKey, peer)))
+  members = Home.members(home)
+  keys = Set.fromArray(Functor.map(members, (member) -> member.publicKey))
+  strange =
+    Array.filter(Map.keys(present), (key) -> !Home.isFixed(home, key) && !Set.contains(keys, key))
+  wrong = Array.filter(members, (member) -> {
+    key = Functor.map(Map.get(home.pairs, member.publicKey), (pair) -> pair.current)
+    match Map.get(present, member.publicKey) {
+      Some(peer) -> peer.presharedKey != key || peer.allowed != [Ip.alone(member.address)],
+      None -> True
+    }
+  })
+  isEdgeWrong = match Map.get(present, home.settings.edge.publicKey) {
+    Some(peer) -> peer.presharedKey != Some(home.edgeKeys.key),
+    None -> False
+  }
+  Functor.map(strange, (key) -> RemovePeer(publicKey = key)) ++
+    Array.filterMap(wrong, (member) -> _whole(home, member)) ++
+    if isEdgeWrong { [_edge(home)] } else { [] }
+}
+
+PeerChange _edge(Home home) {
+  _keyed(home.settings.edge.publicKey, home.edgeKeys.key)
+}
+
+PeerChange _keyed(PublicKey publicKey, Key key) {
+  SetPeer(publicKey, settings = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key)))
+}
+
+Option<PeerChange> _whole(Home home, Member member) {
+  Functor.map(Map.get(home.pairs, member.publicKey), (keys) -> SetPeer(
+    publicKey = member.publicKey,
+    settings = PeerSettings(
+      ...WireGuard.unchanged,
+      presharedKey = Some(keys.current),
+      allowed = Some([Ip.alone(member.address)])
+    )
+  ))
+}
+
+Array<PeerChange> _withKey(Home home, PublicKey member, PairKeys keys) {
+  isRestarted = match keys.trial {
+    Some(trial) -> trial.isRestarted,
+    None -> False
+  }
+  match Home.peerOf(home, member) {
+    Some(peer) if isRestarted -> WireGuard.restarted(peer, keys.current),
+    else -> [_keyed(member, keys.current)]
+  }
+}
+
+// WireGuard sends one packet at the moment a keepalive is switched on, and that starts a handshake.
+Array<PeerChange> _dial(PublicKey member, Endpoint address) {
+  every = (Int seconds) -> SetPeer(
+    publicKey = member,
+    settings = PeerSettings(
+      ...WireGuard.unchanged,
+      endpoint = Some(address),
+      keepalive = Some(Time.seconds(seconds))
+    )
+  )
+  [every(0), every(1), every(0)]
+}

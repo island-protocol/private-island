@@ -1,0 +1,61 @@
+/// The key with which home signs its directories and its answers. The apps have its public half from
+/// the network descriptor, so it is made once and kept.
+
+import Island.HomeSignature (HomeSignature)
+import Lib.Ed25519
+import Lib.Key
+import Lib.MlDsa
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+
+/// It has no `Show`.
+opaque type SigningKey(Ed25519.PrivateKey ed25519, MlDsa.PrivateKey mlDsa)
+
+type SigningError =
+  | Unreadable(FileError)
+  /// The file does not hold the key that it should.
+  | NoKey(String path)
+  /// The apps pin a key that is not here, so a new one would be none of theirs.
+  | Lost(String path)
+
+/// Reads the key in the folder, and makes one there when there is none and none is pinned.
+SigningKey load[Go, Fail<SigningError>](String folder, Bool isPinned) {
+  (edFile, dsaFile) = ("${folder}/ed25519.key", "${folder}/ml-dsa.key")
+  if mapError(() -> File.info(dsaFile), Unreadable) == None {
+    if isPinned { fail(Lost(path = dsaFile)) }
+    mapError(() -> _make(folder), Unreadable)
+  }
+  seed = orFail(Key.fromBytes(secret(_bytes(edFile))), NoKey(path = edFile))
+  mlDsa = orFail(MlDsa.parsePrivate(secret(_bytes(dsaFile))), NoKey(path = dsaFile))
+  SigningKey(ed25519 = Ed25519.fromSeed(seed), mlDsa)
+}
+
+HomeSignature sign[Go](SigningKey key, Bytes message) {
+  HomeSignature(
+    ed25519 = Ed25519.sign(key.ed25519, message),
+    mlDsa = MlDsa.sign(key.mlDsa, message)
+  )
+}
+
+String errorMessage(SigningError error) {
+  match error {
+    Unreadable(reason) -> File.errorMessage(reason),
+    NoKey(path) -> "${path} does not hold the key it should",
+    Lost(path) -> "the directory key is pinned in every app but missing at ${path}; restore it rather than make a new one"
+  }
+}
+
+// `ml-dsa.key` comes last: when it is there, all of them are.
+_make[Go, Fail<FileError>](String folder) {
+  ed25519 = Ed25519.fromSeed(Key.random())
+  (mlDsa, mlDsaPublic) = MlDsa.random()
+  File.createPrivateFolder(folder)
+  File.writePrivate("${folder}/ed25519.key", expose(Ed25519.privateToBytes(ed25519)))
+  File.writeBytes("${folder}/ed25519.pub", Ed25519.toBytes(Ed25519.publicOf(ed25519)))
+  File.writeBytes("${folder}/ml-dsa.pub", MlDsa.toBytes(mlDsaPublic))
+  File.writePrivate("${folder}/ml-dsa.key", expose(MlDsa.privateToBytes(mlDsa)))
+}
+
+Bytes _bytes[Go, Fail<SigningError>](String path) {
+  mapError(() -> File.readBytes(path), Unreadable)
+}

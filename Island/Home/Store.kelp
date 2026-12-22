@@ -1,0 +1,259 @@
+/// What home keeps on disk: the files of the Haskell agent, so that either program takes over from
+/// the other.
+///
+///     roster, rosters/7       the roster in force, and all that led to it
+///     pairs                   a member's key and the key shared with it, a line each
+///     confirmed               the last shared key that a handshake was made with
+///     pending                 a member, the key to go back to, since when, and the key on trial
+///     edge-pending            the keys that the edge may be on, the likeliest first
+///
+/// Two more are for others to read: the names of the members, for home's resolver, and their keys,
+/// for the log drain.
+
+import Island.Approval (Approved, SignedRoster)
+import Island.EdgeKeys (EdgeKeys)
+import Island.Home.Home (Home, PairKeys, Settings, Trial)
+import Island.Name
+import Island.RosterMessage (MessageError)
+import Island.Wire
+import Lib.Ip
+import Lib.Key (Key)
+import Lib.Protobuf (ProtobufError)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Int
+import Std.Map (Map)
+import Std.SortedMap
+import Std.String
+import Std.Time (Instant)
+
+type Places(
+  /// The folder of home's own files.
+  String state,
+  String names,
+  Option<String> drainMembers
+)
+
+type StoreError =
+  | Unavailable(FileError)
+  /// A roster does not read. To go on without it would mean to accept an older one.
+  | Damaged(String path)
+
+/// Home as it was left. `inUse` is the key that the kernel has for the link to the edge.
+Home load[Go, Fail<StoreError>](
+  Places places,
+  Settings settings,
+  Key edgeBase,
+  Option<Key> inUse,
+  Instant now
+) {
+  state = places.state
+  rosters = SortedMap.fromArray(Functor.map(_rosterFiles(state), (path) -> {
+    signed = _readRoster(path)
+    (signed.roster.version, signed)
+  }))
+  latest = Functor.map(SortedMap.last(rosters), ((_, signed)) -> signed)
+  Home(
+    ...Home.empty(settings, _edgeKeys(state, edgeBase, inUse, now), now),
+    approved = Functor.map(latest, (signed) -> _approved(signed, SortedMap.values(rosters))),
+    rosters,
+    pairs = _pairs(state)
+  )
+}
+
+/// Writes what home knows now and did not know before.
+save[Go, Fail<FileError>](Places places, Home before, Home after) {
+  state = places.state
+  Foldable.forEach(SortedMap.toArray(after.rosters), ((version, signed)) ->
+    if !SortedMap.contains(before.rosters, version) {
+      File.createPrivateFolder("${state}/rosters")
+      File.writePrivate("${state}/rosters/${version}", _rosterBytes(signed))
+    }
+  )
+  inForce = (Home home) -> Functor.map(home.approved, (approved) -> approved.signed)
+  match inForce(after) {
+    Some(signed) -> if inForce(before) != Some(signed) {
+      File.writePrivate("${state}/roster", _rosterBytes(signed))
+    },
+    None -> ()
+  }
+  // `pending` comes first: with it, a key that nobody has proven is taken back after a crash.
+  _writeChanged("${state}/pending", _pendingText(before), _pendingText(after))
+  _writeChanged("${state}/pairs", _currentText(before), _currentText(after))
+  _writeChanged("${state}/confirmed", _provenText(before), _provenText(after))
+  _writeChanged("${state}/edge-pending", _edgeText(before), _edgeText(after))
+  if Home.members(before) != Home.members(after) { tell(places, after) }
+}
+
+/// Writes the files that others read.
+tell[Go, Fail<FileError>](Places places, Home home) {
+  names = Functor.map(Home.members(home), (member) ->
+    (member, Name.formatLabel(Name.labelOf(member.name)))
+  )
+  File.replace(
+    places.names,
+    _lines(Functor.map(names, ((member, name)) ->
+      "${Ip.format(member.address)} ${name}.${home.settings.domain}"
+    ))
+  )
+  match places.drainMembers {
+    Some(path) -> File.replace(
+      path,
+      _lines(Functor.map(names, ((member, name)) -> "${member.publicKey} ${name}"))
+    ),
+    None -> ()
+  }
+}
+
+String errorMessage(StoreError error) {
+  match error {
+    Unavailable(reason) -> File.errorMessage(reason),
+    Damaged(path) -> "${path} holds no roster; restore it, or remove it to start from the edge's"
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rosters
+
+Array<String> _rosterFiles[Go, Fail<StoreError>](String state) {
+  folder = "${state}/rosters"
+  names = if _exists(folder) { mapError(() -> File.list(folder), Unavailable) } else { [] }
+  // Another name than a number is a file that was not finished.
+  numbered = Array.filter(names, (name) -> Int.parse(name) != None)
+  inForce = if _exists("${state}/roster") { ["${state}/roster"] } else { [] }
+  Functor.map(numbered, (name) -> "${folder}/${name}") ++ inForce
+}
+
+SignedRoster _readRoster[Go, Fail<StoreError>](String path) {
+  bytes = mapError(() -> File.readBytes(path), Unavailable)
+  Wire.SignedRoster wire =
+    mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Damaged(path))
+  mapError(() -> RosterMessage.fromWire(wire), (MessageError _) -> Damaged(path))
+}
+
+Bytes _rosterBytes(SignedRoster signed) {
+  Protobuf.encode(RosterMessage.toWire(signed))
+}
+
+// The descriptor in force came with the roster that named it first.
+Approved _approved(SignedRoster latest, Array<SignedRoster> all) {
+  carried = Array.filterMap(all, (signed) -> signed.carried)
+  network = Foldable.find(carried, (one) -> Some(one.digest) == latest.roster.network)
+  Approved(signed = latest, network)
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+
+Map<PublicKey, PairKeys> _pairs[Go, Fail<StoreError>](String state) {
+  proven = _keysIn("${state}/confirmed")
+  trials = _trials(state)
+  Map.fromArray(Functor.map(Map.toArray(_keysIn("${state}/pairs")), ((member, key)) -> {
+    worked = Map.get(proven, member)
+    keys = match Map.get(trials, member) {
+      // Whichever file was written last, the key on trial may be what the member has.
+      Some((expected, trial)) if worked != Some(expected) ->
+        PairKeys(current = expected, proven = worked, trial = Some(trial)),
+      else -> PairKeys(current = key, proven = worked, trial = None)
+    }
+    (member, keys)
+  }))
+}
+
+Map<PublicKey, Key> _keysIn[Go, Fail<StoreError>](String path) {
+  Map.fromArray(Array.filterMap(_words(path), (words) -> match words {
+    [member, key] -> match (X25519.parse(member), Key.parse(secret(key))) {
+      (Some(publicKey), Some(shared)) -> Some((publicKey, shared)),
+      else -> None
+    },
+    else -> None
+  }))
+}
+
+Map<PublicKey, (Key, Trial)> _trials[Go, Fail<StoreError>](String state) {
+  Map.fromArray(Array.filterMap(_words("${state}/pending"), (words) -> match words {
+    [member, fallback, since, expected] -> {
+      keys = (Key.parse(secret(fallback)), Key.parse(secret(expected)))
+      match (X25519.parse(member), keys, Int.parse(since)) {
+        (Some(publicKey), (Some(old), Some(new)), Some(seconds)) -> {
+          // The file has whole seconds, and a handshake in that one may still be on the old key.
+          at = Time.fromUnix(seconds + 1)
+          Some((publicKey, (new, Trial(fallback = old, since = at, isRestarted = False))))
+        },
+        else -> None
+      }
+    },
+    else -> None
+  }))
+}
+
+// After a restart of the machine the kernel has the base key, and the edge most likely the key that
+// was in use, so that one gets the first turn.
+EdgeKeys _edgeKeys[Go, Fail<StoreError>](String state, Key base, Option<Key> inUse, Instant now) {
+  kept = Array.filterMap(_words("${state}/edge-pending"), (words) -> match words {
+    [key] -> Key.parse(secret(key)),
+    else -> None
+  })
+  key = match (inUse, kept) {
+    (Some(present), _) if present != base -> present,
+    (_, [first, ...]) -> first,
+    else -> base
+  }
+  EdgeKeys.start(base, key, Array.filter(kept, (other) -> other != key), now)
+}
+
+Secret<String> _currentText(Home home) {
+  _keyLines(home, (keys) -> Some(keys.current))
+}
+
+Secret<String> _provenText(Home home) {
+  _keyLines(home, (keys) -> keys.proven)
+}
+
+Secret<String> _keyLines(Home home, Option<Key> fn(PairKeys) choose) {
+  secret(_lines(Array.filterMap(Map.toArray(home.pairs), ((member, keys)) ->
+    Functor.map(choose(keys), (key) -> "${member} ${_written(key)}")
+  )))
+}
+
+Secret<String> _pendingText(Home home) {
+  secret(_lines(Array.filterMap(Map.toArray(home.pairs), ((member, keys)) ->
+    Functor.map(keys.trial, (trial) ->
+      "${member} ${_written(trial.fallback)} ${Time.toUnix(trial.since)} ${_written(keys.current)}"
+    )
+  )))
+}
+
+Secret<String> _edgeText(Home home) {
+  secret(_lines(Functor.map(EdgeKeys.possible(home.edgeKeys), _written)))
+}
+
+String _written(Key key) {
+  expose(Key.format(key))
+}
+
+// ---------------------------------------------------------------------------
+// Files
+
+_writeChanged[Go, Fail<FileError>](String path, Secret<String> before, Secret<String> after) {
+  if expose(before) != expose(after) { File.writePrivate(path, Bytes.fromString(expose(after))) }
+}
+
+String _lines(Array<String> lines) {
+  String.join(Functor.map(lines, (line) -> "${line}\n"), "")
+}
+
+// The words of each line, none when the file is not there.
+Array<Array<String>> _words[Go, Fail<StoreError>](String path) {
+  if _exists(path) {
+    Functor.map(String.lines(mapError(() -> File.read(path), Unavailable)), String.words)
+  } else {
+    []
+  }
+}
+
+Bool _exists[Go, Fail<StoreError>](String path) {
+  mapError(() -> File.info(path), Unavailable) != None
+}

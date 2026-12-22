@@ -1,0 +1,175 @@
+/// The agent's configuration file, as the NixOS module and `install` write it, and the keys that it
+/// names.
+
+import Island.Approval (Trust)
+import Island.Directory (Service)
+import Island.Home.Home (Machine, Offered, Settings)
+import Island.Home.Signing (SigningError, SigningKey)
+import Island.Home.Store (Places)
+import Island.LockKey (LockKey)
+import Island.OwnTunnel (OwnTunnel)
+import Island.Pool (Pool)
+import Island.Roster (Policy, RosterDigest)
+import Lib.Hex
+import Lib.Ip (Endpoint, Ip, Prefix)
+import Lib.Key (Key)
+import Lib.X25519 (PrivateKey)
+import Std.Bytes
+import Std.File (FileError)
+import Std.Json (JsonError)
+import Std.Map (Map)
+import Std.Set
+import Std.String
+import Std.Time
+
+type Config(
+  /// Home's WireGuard interface.
+  String interface,
+  /// How to make the interface, `None` when the host does.
+  Option<OwnTunnel> tunnel,
+  /// Where home serves the island.
+  Endpoint serving,
+  /// Where the edge serves home.
+  Endpoint edge,
+  /// The key that the link to the edge started from. It proves home's calls as well.
+  Key edgeBase,
+  SigningKey signing,
+  Places places,
+  Option<Drain> drain,
+  /// The services that say what home's address on the internet is.
+  Array<String> addressSources,
+  /// All that the rules go by, once home's own key is known.
+  Settings fn(PrivateKey) settings
+)
+
+/// The log drain: where devices reach it, and the folder where it puts its public keys.
+type Drain(String url, String keys)
+
+type ConfigError =
+  | Unreadable(FileError)
+  | NotJson(JsonError)
+  /// The file does not hold the key that it should.
+  | NoKey(String path)
+  | NoSigningKey(SigningError)
+  | MalformedDigest
+  | MalformedPrefix(Int prefix)
+  /// The edge refuses whoever cannot prove its calls.
+  | EdgeKeyMissing
+
+type _Written(
+  String interface,
+  Ip coordinator,
+  UInt16 port,
+  UInt16 deliver,
+  Array<Machine> machines,
+  Ip hubAddress,
+  String names,
+  String domain,
+  Int rotateEvery,
+  Option<String> edgeKeyFile,
+  Pool pool,
+  Machine edge,
+  String state,
+  Array<LockKey> lockKeys,
+  Option<UInt64> minRosterVersion,
+  Array<String> publicAddressSources,
+  UInt16 hubPort,
+  Option<String> rosterDigest,
+  Option<String> directoryKey,
+  Option<OwnTunnel> tunnel,
+  Option<Int> prefix,
+  Option<Array<_Service>> services,
+  Option<Map<String, Ip>> limited,
+  Option<String> name,
+  Option<_Drain> drain
+)
+
+type _Service(Ip address, String name, String url, Option<Array<String>> limited)
+
+type _Drain(String url, String keys, String members)
+
+/// Reads the file and the keys. The key of the directory is made at the first start.
+Config load[Go, Fail<ConfigError>](String path) {
+  text = mapError(() -> File.read(path), Unreadable)
+  _Written written = mapError(() -> Json.decode(text), NotJson)
+  isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
+  bits = getOr(written.prefix, 24)
+  island = orFail(Ip.prefix(written.hubAddress, bits), MalformedPrefix(prefix = bits))
+  pinned = Functor.map(written.rosterDigest, _digest)
+  Config(
+    interface = written.interface,
+    tunnel = written.tunnel,
+    serving = Endpoint(ip = written.hubAddress, port = written.deliver),
+    edge = Endpoint(ip = written.coordinator, port = written.port),
+    edgeBase = _sharedKey(orFail(written.edgeKeyFile, EdgeKeyMissing)),
+    signing = mapError(() -> Signing.load("${written.state}/signing", isPinned), NoSigningKey),
+    places = Places(
+      state = written.state,
+      names = written.names,
+      drainMembers = Functor.map(written.drain, (drain) -> drain.members)
+    ),
+    drain = Functor.map(written.drain, (drain) -> Drain(url = drain.url, keys = drain.keys)),
+    addressSources = written.publicAddressSources,
+    settings = (privateKey) -> _settings(written, Ip.network(island), pinned, privateKey)
+  )
+}
+
+String errorMessage(ConfigError error) {
+  match error {
+    Unreadable(reason) -> File.errorMessage(reason),
+    NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
+    NoKey(path) -> "${path} does not hold the key it should",
+    NoSigningKey(reason) -> Signing.errorMessage(reason),
+    MalformedDigest -> "the configuration's rosterDigest is not 64 hexadecimal digits",
+    MalformedPrefix(prefix) -> "the configuration's prefix cannot be ${prefix}",
+    EdgeKeyMissing -> "the configuration has no edgeKeyFile, so the edge would refuse every call"
+  }
+}
+
+Settings _settings(
+  _Written written,
+  Prefix island,
+  Option<RosterDigest> pinned,
+  PrivateKey privateKey
+) {
+  publicKey = X25519.publicOf(privateKey)
+  fixed = [written.edge] ++ written.machines
+  keys = [publicKey] ++ Functor.map(fixed, (machine) -> machine.publicKey)
+  addresses = [written.hubAddress] ++ Functor.map(fixed, (machine) -> machine.address)
+  policy = Policy(
+    pool = written.pool,
+    reservedKeys = Set.fromArray(keys),
+    reservedAddresses = Set.fromArray(addresses),
+    floor = getOr(written.minRosterVersion, 0)
+  )
+  Settings(
+    privateKey,
+    publicKey,
+    address = written.hubAddress,
+    name = written.name,
+    island,
+    domain = written.domain,
+    trust = Trust(policy, genesis = written.lockKeys, pinned),
+    edge = written.edge,
+    machines = written.machines,
+    limited = getOr(written.limited, Empty.empty()),
+    services = Functor.map(getOr(written.services, []), (one) -> Offered(
+      service = Service(address = one.address, name = one.name, url = one.url),
+      limited = getOr(one.limited, [])
+    )),
+    publicPort = written.hubPort,
+    rotation = Time.seconds(written.rotateEvery)
+  )
+}
+
+RosterDigest _digest[Fail<ConfigError>](String text) {
+  match Hex.decode(text) {
+    Some(digest) if Bytes.length(digest) == 32 -> RosterDigest(digest),
+    else -> fail(MalformedDigest)
+  }
+}
+
+Key _sharedKey[Go, Fail<ConfigError>](String path) {
+  text = mapError(() -> File.read(path), Unreadable)
+  orFail(Key.parse(secret(String.trim(text))), NoKey(path))
+}

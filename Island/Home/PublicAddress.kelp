@@ -1,0 +1,68 @@
+/// Home's address on the internet. Home routers tell it to nobody, so home asks independent
+/// services, and signs the address into its directory when all of them say the same.
+
+import Island.Home.Home (Home, Job, Jobs, PublicAddress)
+import Lib.Ip (Endpoint, Ip)
+import Std.Array
+import Std.Log (Log)
+import Std.Time (Duration, Instant)
+
+/// How long home goes without asking when nothing gives a reason to, and after answers that did not
+/// agree.
+Duration backstop = Time.hours(1)
+
+Duration retry = Time.minutes(1)
+
+/// Asks now, or as soon as the services have answered what they are asked already.
+ask[State<Home>, Jobs, Log](String reason) {
+  address = State.get().publicAddress
+  if address.isAsking {
+    _set(PublicAddress(...address, again = Some(reason)))
+  } else {
+    Log.info("asking for the hub's public address after ${reason}", [])
+    _start()
+  }
+}
+
+/// Asks when it is time to, though nothing gave a reason.
+askWhenDue[State<Home>, Jobs, Log](Instant now) {
+  address = State.get().publicAddress
+  if !address.isAsking && address.next <= now {
+    if !address.isSettled {
+      Log.info("the hub's public address is still unknown; asking again", [])
+    }
+    _start()
+  }
+}
+
+/// Takes what the services said, `None` for one that gave no address.
+answered[State<Home>, Jobs, Log](Array<Option<Ip>> answers, Instant now) {
+  home = State.get()
+  before = home.publicAddress
+  agreed = match answers {
+    [Some(first), ...others] if Foldable.all(others, (other) -> other == Some(first)) ->
+      Some(Endpoint(ip = first, port = home.settings.publicPort)),
+    else -> None
+  }
+  if agreed != None && agreed != before.known { Log.info("the hub's public address changed", []) }
+  _set(PublicAddress(
+    known = if agreed == None { before.known } else { agreed },
+    isAsking = False,
+    again = None,
+    next = Time.add(now, if agreed == None { retry } else { backstop }),
+    isSettled = agreed != None
+  ))
+  match before.again {
+    Some(reason) -> ask(reason),
+    None -> ()
+  }
+}
+
+_start[State<Home>, Jobs]() {
+  _set(PublicAddress(...State.get().publicAddress, isAsking = True, again = None))
+  Jobs.start(AskAddress)
+}
+
+_set[State<Home>](PublicAddress publicAddress) {
+  State.update((home) -> Home(...home, publicAddress))
+}

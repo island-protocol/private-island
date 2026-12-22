@@ -1,0 +1,85 @@
+/// What home knows outlives the program, in the files of the Haskell agent.
+
+import Island.EdgeKeys
+import Island.Home.Home (Home, PairKeys, Trial)
+import Island.Home.Store (Places, StoreError)
+import Island.Home.TestHome
+import Island.TestKeys
+import Std.File (FileError)
+import Std.Map
+import Std.SortedMap
+
+homeIsAsItWasLeft[Test, Go]() {
+  (ada, bob) = (TestHome.person(10, "Ada"), TestHome.person(11, "Bob Laptop"))
+  full = TestHome.with([ada, bob], () -> State.get())
+  key = TestKeys.sharedKey
+  paired = Home(
+    ...full,
+    pairs = Map.fromArray([
+      (ada.publicKey, PairKeys(current = key(20), proven = Some(key(20)), trial = None)),
+      (
+        bob.publicKey,
+        PairKeys(
+          current = key(22),
+          proven = Some(key(21)),
+          trial = Some(Trial(fallback = key(21), since = TestHome.later(5), isRestarted = True))
+        )
+      )
+    ])
+  )
+  outcome = kept((places) -> {
+    mapError(() -> Store.save(places, TestHome.new, paired), Unavailable)
+    names = mapError(() -> File.read(places.names), Unavailable)
+    (load(places), names)
+  })
+  (loaded, names) = outcome
+  Test.assertEqual("10.20.0.10 ada.island\n10.20.0.11 bob-laptop.island\n", names)
+  Test.assertEqual(SortedMap.keys(full.rosters), SortedMap.keys(loaded.rosters))
+  Test.assert(loaded.approved == paired.approved)
+  Test.assert(Map.get(loaded.pairs, ada.publicKey) == Map.get(paired.pairs, ada.publicKey))
+  trial = Trial(fallback = key(21), since = TestHome.later(6), isRestarted = False)
+  Test.assert(
+    Map.get(loaded.pairs, bob.publicKey) ==
+      Some(PairKeys(current = key(22), proven = Some(key(21)), trial = Some(trial)))
+  )
+}
+
+theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go]() {
+  (rotated, base) = (TestKeys.sharedKey(30), TestHome.base)
+  moved = Home(...TestHome.new, edgeKeys = EdgeKeys.start(base, rotated, [], TestHome.start))
+  (afterReboot, afterRestart) = kept((places) -> {
+    mapError(() -> Store.save(places, TestHome.new, moved), Unavailable)
+    using = (inUse) ->
+      Store.load(places, TestHome.settings, base, inUse, TestHome.start).edgeKeys.key
+    (using(Some(base)), using(Some(TestKeys.sharedKey(31))))
+  })
+  Test.assert(afterReboot == rotated)
+  Test.assert(afterRestart == TestKeys.sharedKey(31))
+}
+
+aDamagedRosterStopsTheProgram[Test, Go]() {
+  outcome = try(() -> File.temporary((folder) -> {
+    File.write("${folder}/roster", "nonsense")
+    places = Places(state = folder, names = "${folder}/names", drainMembers = None)
+    match try(() -> load(places)) {
+      Err(Damaged(...)) -> True,
+      else -> False
+    }
+  }))
+  Test.assertEqual(Ok(True), outcome)
+}
+
+Home load[Go, Fail<StoreError>](Places places) {
+  Store.load(places, TestHome.settings, TestHome.base, None, TestHome.start)
+}
+
+a kept[Go](a fn[Go, Fail<StoreError>](Places) action) {
+  outcome = try(() -> File.temporary((folder) ->
+    try(() -> action(Places(state = folder, names = "${folder}/names", drainMembers = None)))
+  ))
+  match outcome {
+    Ok(Ok(value)) -> value,
+    Ok(Err(error)) -> unreachable(Store.errorMessage(error)),
+    Err(error) -> unreachable(File.errorMessage(error))
+  }
+}

@@ -1,0 +1,324 @@
+/// The rules of home, told as stories.
+
+import Island.Home.Directories
+import Island.Home.Home (Home, Job, PairKeys)
+import Island.Home.Peers
+import Island.Home.Step (News, Outcome)
+import Island.Home.TestHome (Person)
+import Island.Pair
+import Island.PairMessage
+import Island.RosterMessage
+import Island.TestKeys
+import Island.Wire
+import Lib.Ip
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Rpc (Status)
+import Lib.WireGuard (PeerChange)
+import Lib.X25519
+import Std.Array
+import Std.Map
+import Std.SortedMap
+
+aRosterMakesMembersAndTheNextOneRemovesThem[Test, Go]() {
+  (before, after) = TestHome.with([ada, bob], () -> {
+    first = State.get()
+    roster = TestHome.nextRoster(TestKeys.found(first.approved).signed, [bob])
+    _ = TestHome.calls(1, TestHome.stranger, 2, Wire.hubDeliver.path, TestHome.delivering(roster))
+    (first, State.get())
+  })
+  Test.assertEqual([ada.publicKey, bob.publicKey], Map.keys(before.pairs))
+  Test.assertEqual([bob.publicKey], Map.keys(after.pairs))
+  Test.assertEqual([ada.publicKey], removedBetween(before, after))
+}
+
+aRosterThatNobodyTrustsChangesNothing[Test, Go]() {
+  (refusal, history) = TestHome.with([ada], () -> {
+    forged = Wire.SignedRoster(
+      ...RosterMessage.toWire(TestHome.firstRoster([ada, bob])),
+      signer = Empty.empty()
+    )
+    refused = TestHome.calls(
+      1,
+      TestHome.stranger,
+      2,
+      Wire.hubDeliver.path,
+      Wire.DeliverRequest(roster = Some(forged))
+    )
+    (TestHome.refusal(refused, 2), State.get().rosters)
+  })
+  Test.assertEqual(Some(FailedPrecondition), refusal)
+  Test.assertEqual(1, SortedMap.length(history))
+}
+
+aMemberPairsOverItsLinkAndBothHaveOneKey[Test, Go]() {
+  (theirs, ours, isAgain) = TestHome.with([ada], () -> {
+    (request, open) = offerOf(ada, 5)
+    answered = TestHome.calls(5, ada.address, 2, Wire.hubPair.path, request)
+    response = TestKeys.found(TestHome.answer(answered, 2))
+    keys = TestHome.keysOf(ada)
+    again = TestHome.calls(6, ada.address, 3, Wire.hubPair.path, request)
+    (open(response), keys, TestHome.refusal(again, 3))
+  })
+  Test.assert(theirs == Some(ours.current))
+  Test.assertEqual(Some(FailedPrecondition), isAgain)
+}
+
+anOfferFromAnotherAddressIsRefused[Test, Go]() {
+  refusals = TestHome.with([ada, bob], () -> {
+    (request, _) = offerOf(ada, 5)
+    Functor.map([bob.address, TestHome.stranger], (address) ->
+      TestHome.refusal(TestHome.calls(5, address, 2, Wire.hubPair.path, request), 2)
+    )
+  })
+  Test.assertEqual([Some(FailedPrecondition), Some(PermissionDenied)], refusals)
+}
+
+aKeyThatNoHandshakeFollowsGoesBackAfterThreeMinutes[Test, Go]() {
+  (before, agreed, early, late) = TestHome.with([ada], () -> {
+    first = TestHome.keysOf(ada).current
+    (request, _) = offerOf(ada, 5)
+    _ = TestHome.calls(5, ada.address, 2, Wire.hubPair.path, request)
+    second = TestHome.keysOf(ada).current
+    look = (Int at) -> {
+      _ = TestHome.happens(at, TestHome.looked([TestHome.peer(ada.publicKey, Some(4))]))
+      TestHome.keysOf(ada).current
+    }
+    (first, second, look(185), look(186))
+  })
+  Test.assert(before != agreed)
+  Test.assert(early == agreed)
+  Test.assert(late == before)
+}
+
+aHandshakeProvesTheNewKey[Test, Go]() {
+  keys = TestHome.with([ada], () -> {
+    (request, _) = offerOf(ada, 5)
+    _ = TestHome.calls(5, ada.address, 2, Wire.hubPair.path, request)
+    _ = TestHome.happens(10, TestHome.looked([TestHome.peer(ada.publicKey, Some(8))]))
+    _ = TestHome.happens(500, TestHome.looked([TestHome.peer(ada.publicKey, Some(8))]))
+    TestHome.keysOf(ada)
+  })
+  Test.assert(keys.trial == None && keys.proven == Some(keys.current))
+}
+
+anOfferThroughTheEdgeStartsThePeerAfresh[Test, Go]() {
+  (jobs, changes, isBack) = TestHome.with([ada], () -> {
+    _ = TestHome.happens(1, TestHome.looked([TestHome.peer(ada.publicKey, None)]))
+    before = State.get()
+    (request, _) = offerOf(ada, 5)
+    made = TestKeys.found(request.offer)
+    offer = Wire.PairOffer(
+      offer = 7,
+      fromKey = X25519.format(ada.publicKey),
+      kemPublicKey = made.kemPublicKey,
+      proof = made.proof,
+      issuedUnix = made.issuedUnix
+    )
+    spoken =
+      Wire.WatchPeersResponse(peers = [], roster = None, offers = [offer], earliest = 0, hub = None)
+    outcome = TestHome.happens(5, EdgeSpoke(spoken))
+    after = State.get()
+    match answersIn(outcome) {
+      [(member, key, keys), ...] -> {
+        _ = TestHome.happens(6, AnswerLost(member, key, before = keys, reason = "gone"))
+        ()
+      },
+      [] -> ()
+    }
+    (
+      Array.length(answersIn(outcome)),
+      Peers.between(before, after),
+      TestHome.keysOf(ada).current == TestKeys.found(Map.get(before.pairs, ada.publicKey)).current
+    )
+  })
+  Test.assertEqual(1, jobs)
+  Test.assertEqual(
+    ["remove", "set"],
+    Functor.map(changes, (change) -> match change {
+      RemovePeer(...) -> "remove",
+      SetPeer(...) -> "set"
+    })
+  )
+  Test.assert(isBack)
+}
+
+aStreamTellsAtOnceOnNewsAndEvery20Seconds[Test, Go]() {
+  sizes = TestHome.with([ada, bob], () -> {
+    seen = (Outcome outcome) -> Functor.map(TestHome.shown(outcome, 9), (directory) ->
+      Functor.map(directory.seen, (one) -> one.publicKey)
+    )
+    alone = [TestHome.peer(ada.publicKey, Some(0))]
+    both = alone ++ [TestHome.peer(bob.publicKey, Some(2))]
+    _ = TestHome.happens(1, TestHome.looked(alone))
+    first = seen(TestHome.watches(1, ada, 9))
+    _ = TestHome.takes(1, 9)
+    quiet = seen(TestHome.happens(2, TestHome.looked(alone)))
+    news = seen(TestHome.happens(3, TestHome.looked(both)))
+    // The caller has not taken that yet.
+    waiting = seen(TestHome.happens(4, TestHome.looked(alone)))
+    taken = seen(TestHome.takes(5, 9))
+    _ = TestHome.takes(5, 9)
+    early = seen(TestHome.happens(24, TestHome.looked(alone)))
+    due = seen(TestHome.happens(25, TestHome.looked(alone)))
+    [first, quiet, news, waiting, taken, early, due]
+  })
+  (one, two) = (X25519.format(ada.publicKey), X25519.format(bob.publicKey))
+  Test.assertEqual([[[one]], [], [[one, two]], [], [[one]], [], [[one]]], sizes)
+}
+
+theEdgeLearnsNoLocalAddressAndNoLastHandshake[Test, Go]() {
+  (own, published) = TestHome.with([ada], () -> {
+    candidate = Wire.Candidate(host = "192.168.1.9", port = 51830)
+    request = Wire.HubDirectoryRequest(candidates = [candidate], start = Empty.empty())
+    _ = TestHome.happens(1, TestHome.looked([TestHome.peer(ada.publicKey, Some(0))]))
+    answered = TestHome.calls(1, ada.address, 2, Wire.hubDirectory.path, request)
+    Wire.HubDirectoryResponse(directory) = TestKeys.found(TestHome.answer(answered, 2))
+    (
+      TestHome.contentOf(TestKeys.found(directory)),
+      Directories.forTheEdge(State.get(), TestHome.later(1))
+    )
+  })
+  Test.assertEqual(
+    ["192.168.1.9"],
+    Monad.flatMap(own.seen, (one) -> Functor.map(one.candidates, (at) -> at.host))
+  )
+  Test.assertEqual(1, Array.length(own.heard))
+  Test.assertEqual("gateway", own.hubName)
+  Test.assertEqual([[]], Functor.map(published.seen, (one) -> one.listing.candidates))
+  Test.assertEqual(([], [], []), (published.heard, published.homeCandidates, published.services))
+}
+
+aLimitedMemberIsToldOfItsServicesAndOfNobody[Test, Go]() {
+  guest = TestHome.person(18, "guest")
+  directories = TestHome.with([ada, guest], () -> {
+    peers = Functor.map([ada, guest], (one) -> TestHome.peer(one.publicKey, Some(0)))
+    _ = TestHome.happens(1, TestHome.looked(peers))
+    Functor.map([ada, guest], (one) ->
+      Directories.forDevice(State.get(), one.publicKey, TestHome.later(1))
+    )
+  })
+  Test.assertEqual(
+    [["notes", "wiki"], ["wiki"]],
+    Functor.map(directories, (one) -> Functor.map(one.services, (service) -> service.name))
+  )
+  Test.assertEqual(
+    [[ada.publicKey], [guest.publicKey]],
+    Functor.map(directories, (one) -> Functor.map(one.seen, (seen) -> seen.publicKey))
+  )
+}
+
+homeSignsAnAddressOnlyWhenBothServicesAgree[Test, Go]() {
+  (one, other) = (TestKeys.found(Ip.parse("203.0.113.5")), TestKeys.found(Ip.parse("203.0.113.6")))
+  known = TestHome.with([], () -> {
+    answered = (answers) -> {
+      _ = TestHome.happens(1, AddressAnswered(answers))
+      Functor.map(State.get().publicAddress.known, (endpoint) -> endpoint.ip)
+    }
+    [
+      answered([Some(one), Some(other)]),
+      answered([Some(one), None]),
+      answered([]),
+      answered([Some(one), Some(one)]),
+      answered([Some(other), None])
+    ]
+  })
+  Test.assertEqual([None, None, None, Some(one), Some(one)], known)
+}
+
+theEdgeIsHandedTheRostersItLacksOnce[Test, Go]() {
+  handed = TestHome.with([ada], () -> {
+    first = TestKeys.found(State.get().approved).signed
+    second = TestHome.nextRoster(first, [ada, bob])
+    _ = TestHome.calls(1, TestHome.stranger, 2, Wire.hubDeliver.path, TestHome.delivering(second))
+    spoken = Wire.WatchPeersResponse(
+      peers = [],
+      roster = Some(RosterMessage.toWire(first)),
+      offers = [],
+      earliest = 1,
+      hub = None
+    )
+    versions = (Outcome outcome) -> Monad.flatMap(outcome.jobs, (job) -> match job {
+      HandOver(newer, ...) -> Functor.map(newer, (signed) -> signed.roster.version),
+      else -> []
+    })
+    one = versions(TestHome.happens(2, EdgeSpoke(spoken)))
+    two = versions(TestHome.happens(3, EdgeSpoke(spoken)))
+    [one, two]
+  })
+  Test.assertEqual([[2], []], handed)
+}
+
+theDirectoryGoesToTheEdgeWhenItSaysSomethingNew[Test, Go]() {
+  counts = TestHome.with([ada], () -> {
+    publishes = (Outcome outcome) -> Array.count(outcome.jobs, (job) -> match job {
+      Publish(...) -> True,
+      else -> False
+    })
+    peers = [TestHome.peer(ada.publicKey, Some(0))]
+    // The first went out when the roster came.
+    waiting = publishes(TestHome.happens(1, TestHome.looked(peers)))
+    news = publishes(TestHome.happens(2, Published))
+    failed = publishes(TestHome.happens(3, NotPublished(reason = "no")))
+    early = publishes(TestHome.happens(32, TestHome.looked(peers)))
+    again = publishes(TestHome.happens(33, TestHome.looked(peers)))
+    quiet = publishes(TestHome.happens(34, Published))
+    renewed = publishes(TestHome.happens(153, TestHome.looked(peers)))
+    [waiting, news, failed, early, again, quiet, renewed]
+  })
+  Test.assertEqual([0, 1, 0, 0, 1, 0, 1], counts)
+}
+
+whatTheInterfaceShouldNotHaveIsPutRight[Test, Go]() {
+  (home, repairs) = TestHome.with([ada], () -> {
+    home = State.get()
+    edge = TestHome.peer(TestKeys.publicKey(3), None)
+    machine = TestHome.peer(TestKeys.publicKey(2), None)
+    stray = TestHome.peer(bob.publicKey, None)
+    (home, Peers.repairs(home, [edge, machine, stray]))
+  })
+  Test.assertEqual(
+    [bob.publicKey, ada.publicKey, home.settings.edge.publicKey],
+    Functor.map(repairs, (change) -> match change {
+      RemovePeer(publicKey) -> publicKey,
+      SetPeer(publicKey, ...) -> publicKey
+    })
+  )
+}
+
+Person ada = TestHome.person(10, "Ada")
+
+Person bob = TestHome.person(11, "Bob")
+
+/// An offer that a member makes at that second, and what gives it the key in the answer.
+(Wire.HubPairRequest, Option<Key> fn(Wire.HubPairResponse)) offerOf[Go](Person member, Int second) {
+  home = TestHome.settings.publicKey
+  proofKey = TestKeys.found(Pair.proofKey(member.privateKey, home))
+  (oneTime, kem) = MlKem.oneTime()
+  offer = Pair.offer(proofKey, member.publicKey, home, kem, TestHome.later(second))
+  open = (Wire.HubPairResponse response) -> Monad.flatMap(response.answer, (message) -> {
+    (answer, _) = PairMessage.fromResponse(message)
+    if Pair.isAnswer(answer, offer, proofKey) {
+      Functor.map(MlKem.open(oneTime, answer.ciphertext), (agreed) ->
+        Pair.presharedKey(member.publicKey, home, agreed)
+      )
+    } else {
+      None
+    }
+  })
+  (Wire.HubPairRequest(offer = Some(PairMessage.toRequest(offer))), open)
+}
+
+Array<(X25519.PublicKey, Key, PairKeys)> answersIn(Outcome outcome) {
+  Array.filterMap(outcome.jobs, (job) -> match job {
+    AnswerOffer(member, key, before, ...) -> Some((member, key, before)),
+    else -> None
+  })
+}
+
+Array<X25519.PublicKey> removedBetween(Home before, Home after) {
+  Array.filterMap(Peers.between(before, after), (change) -> match change {
+    RemovePeer(publicKey) -> Some(publicKey),
+    SetPeer(...) -> None
+  })
+}

@@ -21,7 +21,10 @@ let
       "invite"
       "revoke"
     ];
-    home.island-agent = [ "run" ];
+    home.island-agent = [
+      "run"
+      "drain"
+    ];
     member.island = [ "follow" ];
     machine.island = [ "machine" ];
     desktop.island = [ "tunneld" ];

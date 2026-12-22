@@ -1,0 +1,256 @@
+/// A home for tests: events go in, and what it does comes out. Its time starts at `start`.
+
+import Island.Approval (SignedRoster, Trust)
+import Island.Calls (Delivery, Origin, Ticket, Told)
+import Island.Directory (Directory, LogDrain, Service)
+import Island.EdgeKeys
+import Island.Home.Home (Home, Job, Machine, Offered, PairKeys, Secrets, Settings)
+import Island.Home.Served
+import Island.Home.Step (News, Outcome)
+import Island.HomeSignature (HomeSignature)
+import Island.LockKey
+import Island.Pool (Pool)
+import Island.Roster (Member, Policy, Roster)
+import Island.RosterMessage
+import Island.Serving (Event)
+import Island.TestKeys (Signer)
+import Island.Wire
+import Lib.Ip (Endpoint, Ip)
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Protobuf (Message)
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Peer)
+import Lib.X25519 (PrivateKey, PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+import Std.Map
+import Std.Set
+import Std.Time (Instant)
+
+/// Home is device 1, the edge device 3, and a machine that takes part in direct links device 2.
+Settings settings = {
+  privateKey = TestKeys.privateKey(1)
+  edge = Machine(publicKey = TestKeys.publicKey(3), address = TestKeys.ip(3), name = Some("edge"))
+  builder = Machine(publicKey = TestKeys.publicKey(2), address = TestKeys.ip(2), name = None)
+  Settings(
+    privateKey,
+    publicKey = X25519.publicOf(privateKey),
+    address = TestKeys.ip(1),
+    name = Some("gateway"),
+    island = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
+    domain = "island",
+    trust = Trust(
+      policy = Policy(
+        pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(19)),
+        reservedKeys =
+          Set.fromArray([X25519.publicOf(privateKey), edge.publicKey, builder.publicKey]),
+        reservedAddresses = Set.fromArray([TestKeys.ip(1), edge.address, builder.address]),
+        floor = 0
+      ),
+      genesis = [laptop.key, phone.key],
+      pinned = None
+    ),
+    edge,
+    machines = [edge, builder],
+    limited = Map.fromArray([("guest", TestKeys.ip(18))]),
+    services = [
+      Offered(service = service("notes"), limited = []),
+      Offered(service = service("wiki"), limited = ["guest"])
+    ],
+    publicPort = 51820,
+    rotation = Time.minutes(2)
+  )
+}
+
+Service service(String name) {
+  Service(address = TestKeys.ip(1), name, url = "https://${name}.island.example")
+}
+
+Signer laptop = TestKeys.signer(101, "laptop", LockKey.Device)
+
+Signer phone = TestKeys.signer(102, "phone", LockKey.Device)
+
+Instant start = Time.fromUnix(1795700000)
+
+Instant later(Int seconds) {
+  Time.add(start, Time.seconds(seconds))
+}
+
+/// A device that can pair: its private key comes from its number.
+type Person(PrivateKey privateKey, PublicKey publicKey, Ip address, String name)
+
+Person person(Int number, String name) {
+  privateKey = TestKeys.privateKey(number)
+  Person(privateKey, publicKey = X25519.publicOf(privateKey), address = TestKeys.ip(number), name)
+}
+
+/// The first roster of the island, with these members.
+SignedRoster firstRoster[Go](Array<Person> people) {
+  _signed(Roster(
+    version = 1,
+    members = Functor.map(people, _member),
+    lockKeys = settings.trust.genesis,
+    previous = None,
+    network = None
+  ))
+}
+
+/// The roster after another.
+SignedRoster nextRoster[Go](SignedRoster last, Array<Person> people) {
+  _signed(Roster(
+    ...last.roster,
+    version = last.roster.version + 1,
+    members = Functor.map(people, _member),
+    previous = Some(Approval.digestOf(last))
+  ))
+}
+
+/// A home that has just started for the first time.
+Home new = Home.empty(settings, EdgeKeys.start(base, base, [], start), start)
+
+/// The base key of the link to the edge.
+Key base = TestKeys.sharedKey(3)
+
+/// Runs the action on a home where these people are members.
+a with[Go, r](Array<Person> people, a fn[State<Home>, Go, r]() action) {
+  (result, _) = runState(new, () -> {
+    _ = calls(0, stranger, 1, Wire.hubDeliver.path, delivering(firstRoster(people)))
+    action()
+  })
+  result
+}
+
+Wire.DeliverRequest delivering(SignedRoster signed) {
+  Wire.DeliverRequest(roster = Some(RosterMessage.toWire(signed)))
+}
+
+/// What follows when this happens, so many seconds after the start.
+Outcome happens[State<Home>, Go](Int second, News news) {
+  _step(second, Happened(news))
+}
+
+/// Calls the method with this path from an address.
+Outcome calls[Message<q>, State<Home>, Go](
+  Int second,
+  Ip from,
+  Int ticket,
+  String path,
+  q request
+) {
+  method = TestKeys.found(Foldable.find(Served.hub, (one) -> one.path == path))
+  origin = Network(from = Endpoint(ip = from, port = 40000), proof = "")
+  bytes = Protobuf.encode(request)
+  _step(second, Called(ticket = Ticket(ticket), origin, method, request = bytes))
+}
+
+/// The caller of a stream takes the last message.
+Outcome takes[State<Home>, Go](Int second, Int ticket) {
+  _step(second, Taken(Ticket(ticket)))
+}
+
+/// Opens the stream of directories for a device.
+Outcome watches[State<Home>, Go](Int second, Person watcher, Int ticket) {
+  request = Wire.WatchDirectoryRequest(candidates = [], start = Empty.empty())
+  calls(second, watcher.address, ticket, Wire.hubWatchDirectory.path, request)
+}
+
+/// An address that is nobody's on the island.
+Ip stranger = TestKeys.ip(99)
+
+/// The answer to the call with this ticket, `None` when it has none or is refused.
+Option<a> answer[Message<a>](Outcome outcome, Int ticket) {
+  _first(outcome.told, (one) -> match one {
+    (Ticket(number), Answered(Ok(bytes))) if number == ticket -> Some(_decoded(bytes)),
+    else -> None
+  })
+}
+
+/// Why the call with this ticket was refused.
+Option<Status> refusal(Outcome outcome, Int ticket) {
+  _first(outcome.told, (one) -> match one {
+    (Ticket(number), Answered(Err(error))) if number == ticket -> Some(error.status),
+    else -> None
+  })
+}
+
+/// What the stream with this ticket says.
+Array<Wire.Directory> shown(Outcome outcome, Int ticket) {
+  Array.filterMap(outcome.told, (one) -> match one {
+    (Ticket(number), More(bytes)) if number == ticket -> {
+      Wire.WatchDirectoryResponse(directory) = _decoded(bytes)
+      Some(contentOf(TestKeys.found(directory)))
+    },
+    else -> None
+  })
+}
+
+Wire.Directory contentOf(Wire.SignedDirectory signed) {
+  _decoded(signed.directory)
+}
+
+/// The interface with these peers.
+News looked(Array<Peer> peers) {
+  Looked(WireGuard.Device(privateKey = Some(settings.privateKey), listenPort = 51820, peers))
+}
+
+/// A peer that home sees at a public address, last heard this many seconds after the start.
+Peer peer(PublicKey publicKey, Option<Int> handshake) {
+  Peer(
+    publicKey,
+    presharedKey = None,
+    endpoint = Some(Endpoint(ip = TestKeys.found(Ip.parse("198.51.100.7")), port = 51820)),
+    handshake = Functor.map(handshake, later),
+    received = 0,
+    sent = 0,
+    allowed = [],
+    keepalive = None
+  )
+}
+
+PairKeys keysOf[State<Home>](Person member) {
+  TestKeys.found(Map.get(State.get().pairs, member.publicKey))
+}
+
+Member _member(Person one) {
+  Member(
+    name = TestKeys.name(one.name),
+    publicKey = one.publicKey,
+    address = one.address,
+    approvedBy = LockKey.fingerprintOf(laptop.key)
+  )
+}
+
+SignedRoster _signed[Go](Roster roster) {
+  bytes = RosterMessage.encode(roster)
+  signature = LockKey.sign(laptop.signing, Approval.signedBytes(bytes))
+  SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
+}
+
+Outcome _step[State<Home>, Go](Int second, Event<News, Served.HomeMethod> event) {
+  outcome = pretending(() -> Step.step(State.get(), start, later(second), event))
+  State.update((_) -> outcome.home)
+  outcome
+}
+
+/// Secrets as home has them, except that nothing is signed.
+a pretending[Go, r](a fn[Secrets, Log, r]() action) {
+  match action() {
+    Secrets.unguessable() -> Key.random(),
+    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.sign(_) -> HomeSignature(ed25519 = Empty.empty(), mlDsa = Empty.empty()),
+    Log.write(_, _, _) -> ()
+  }
+}
+
+a _decoded[Message<a>](Bytes bytes) {
+  match try(() -> Protobuf.decode(bytes)) {
+    Ok(message) -> message,
+    Err(error) -> unreachable(Protobuf.errorMessage(error))
+  }
+}
+
+Option<b> _first(Array<a> items, Option<b> fn(a) choose) {
+  Array.get(Array.filterMap(items, choose), 0)
+}

@@ -1,0 +1,123 @@
+/// The signed rosters at home, which say who is a member. Home takes one from a member directly, so
+/// the edge cannot hold it back, or from the edge, and checks both alike.
+
+import Island.Approval (SignedRoster)
+import Island.Chain (NotTaken)
+import Island.Home.Home (Home, Job, Jobs, Secrets)
+import Island.LockKey (Fingerprint)
+import Island.Name
+import Island.Roster (Member)
+import Island.RosterMessage
+import Island.Wire
+import Lib.Ip
+import Lib.Rpc (RpcError, Status)
+import Lib.X25519
+import Std.Array
+import Std.Log (Log)
+import Std.SortedMap
+
+/// How many rosters one call for the history gives.
+Int historyLength = 64
+
+/// Takes a roster that a member or the operator brings.
+Wire.DeliverResponse deliver[State<Home>, Secrets, Log, Fail<RpcError>](
+  Wire.DeliverRequest request
+) {
+  isInForce = match request.roster {
+    Some(roster) -> _accept(roster),
+    None -> False
+  }
+  if !isInForce { fail(RpcError(status = FailedPrecondition, message = "the roster was refused")) }
+  Wire.DeliverResponse
+}
+
+/// The roster in force, for a device to sign the next one on top of it.
+Wire.CurrentResponse current[State<Home>]() {
+  Wire.CurrentResponse(
+    roster = Functor.map(State.get().approved, (approved) -> RosterMessage.toWire(approved.signed))
+  )
+}
+
+/// The rosters after a version, oldest first, for a device to verify its way forward.
+Wire.HistoryResponse history[State<Home>](Wire.HistoryRequest request) {
+  Wire.HistoryResponse(
+    rosters = Functor.map(_after(State.get(), request.after), RosterMessage.toWire)
+  )
+}
+
+/// Takes what the edge says about the members, and hands it the rosters that it lacks.
+fromTheEdge[State<Home>, Secrets, Jobs, Log](Wire.WatchPeersResponse message) {
+  if Home.isLockdown(State.get()) {
+    match message.roster {
+      Some(roster) -> {
+        _ = _accept(roster)
+        ()
+      },
+      None -> ()
+    }
+    _handOver(message)
+  } else {
+    policy = State.get().settings.trust.policy
+    named = Array.filterMap(message.peers, _memberIn)
+    State.update((home) ->
+      Home(...home, named = Array.filter(named, (member) -> Home.isAdmissible(policy, member)))
+    )
+    Home.settleMembers()
+  }
+}
+
+// Whether the roster is in force now. The one that already is counts as well.
+Bool _accept[State<Home>, Secrets, Log](Wire.SignedRoster roster) {
+  home = State.get()
+  match try(() -> Chain.take(home.settings.trust, home.approved, roster)) {
+    Err(Malformed(error)) -> _refused("${error}"),
+    Err(Refused(refusal)) -> _refused("${refusal}"),
+    Ok(approved) -> {
+      version = approved.signed.roster.version
+      if version != Chain.versionOf(home.approved) {
+        State.update((before) -> Home(
+          ...before,
+          approved = Some(approved),
+          rosters = SortedMap.insert(before.rosters, version, approved.signed)
+        ))
+        Home.settleMembers()
+        Log.info("roster version ${version} accepted", [])
+      }
+      True
+    }
+  }
+}
+
+Bool _refused[Log](String reason) {
+  Log.warning("a roster was refused: ${reason}", [])
+  False
+}
+
+_handOver[State<Home>, Jobs](Wire.WatchPeersResponse message) {
+  home = State.get()
+  held = Functor.map(message.roster, (roster) -> try(() -> RosterMessage.fromWire(roster)))
+  atTheEdge = match held {
+    Some(Ok(signed)) -> signed.roster.version,
+    else -> 0
+  }
+  newer = _after(home, atTheEdge)
+  older = SortedMap.filter(home.rosters, (version, _) -> version < message.earliest)
+  isMissingSome = !Array.isEmpty(newer) || !SortedMap.isEmpty(older)
+  if isMissingSome && !home.isHandingOver {
+    State.update((before) -> Home(...before, isHandingOver = True))
+    Jobs.start(HandOver(newer, older = Array.reverse(SortedMap.values(older))))
+  }
+}
+
+Array<SignedRoster> _after(Home home, UInt64 version) {
+  later = SortedMap.filter(home.rosters, (held, _) -> held > version)
+  Array.slice(SortedMap.values(later), 0, historyLength)
+}
+
+Option<Member> _memberIn(Wire.Peer peer) {
+  match (Name.parse(peer.name), X25519.parse(peer.publicKey), Ip.parse(peer.address)) {
+    (Some(name), Some(publicKey), Some(address)) ->
+      Some(Member(name, publicKey, address, approvedBy = Fingerprint(Empty.empty()))),
+    else -> None
+  }
+}

@@ -1,0 +1,52 @@
+/// Who calls home. Every call comes through a WireGuard link, so the island address it comes from is
+/// proven, and nothing that the caller says of itself counts.
+
+import Island.Calls (Origin)
+import Island.Home.Home (Home, Machine)
+import Island.Roster (Member)
+import Lib.Ip (Endpoint)
+import Lib.X25519 (PublicKey)
+
+type Identity(Option<Endpoint> from, Caller caller)
+
+type Caller =
+  | OfMember(Member)
+  /// A machine that the host configures, other than the edge.
+  | OfMachine(Machine)
+  /// Home itself, the edge, or nobody that home knows.
+  | OfAnother
+
+type Standing = AsMember | AsMachine | AsAnother
+
+Identity identify(Home home, Origin origin) {
+  match origin {
+    OwnSocket -> Identity(from = None, caller = OfAnother),
+    Network(from, ...) -> {
+      member = Foldable.find(Home.members(home), (one) -> one.address == from.ip)
+      machine = Foldable.find(Home.takingPart(home), (one) -> one.address == from.ip)
+      caller = match (member, machine) {
+        (Some(found), _) -> OfMember(found),
+        (None, Some(found)) -> OfMachine(found),
+        (None, None) -> OfAnother
+      }
+      Identity(from = Some(from), caller)
+    }
+  }
+}
+
+Standing standingOf(Identity identity) {
+  match identity.caller {
+    OfMember(_) -> AsMember,
+    OfMachine(_) -> AsMachine,
+    OfAnother -> AsAnother
+  }
+}
+
+/// The key of a caller that is a member or a machine.
+PublicKey keyOf(Identity identity) {
+  match identity.caller {
+    OfMember(member) -> member.publicKey,
+    OfMachine(machine) -> machine.publicKey,
+    OfAnother -> unreachable("the table of methods lets only members and machines get here")
+  }
+}
