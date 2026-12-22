@@ -21,6 +21,7 @@ import Island.Wire
 import Lib.Ip
 import Lib.Key (Key)
 import Lib.Protobuf (ProtobufError)
+import Lib.Unix
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -102,17 +103,15 @@ tell[Go, Fail<FileError>](Places places, Home home) {
   names = Functor.map(Home.members(home), (member) ->
     (member, Name.formatLabel(Name.labelOf(member.name)))
   )
-  File.replace(
+  _publish(
     places.names,
     _lines(Functor.map(names, ((member, name)) ->
       "${Ip.format(member.address)} ${name}.${home.settings.domain}"
     ))
   )
   match places.drainMembers {
-    Some(path) -> File.replace(
-      path,
-      _lines(Functor.map(names, ((member, name)) -> "${member.publicKey} ${name}"))
-    ),
+    Some(path) ->
+      _publish(path, _lines(Functor.map(names, ((member, name)) -> "${member.publicKey} ${name}"))),
     None -> ()
   }
 }
@@ -164,8 +163,8 @@ Approved _approved(SignedRoster latest, Array<SignedRoster> all) {
 Ledger _ledger[Go, Fail<StoreError>](Places places) {
   path = _ledgerFile(places)
   if _exists(path) {
-    text = mapError(() -> File.read(path), Unavailable)
-    mapError(() -> Ledger.parse(text), DamagedLedger)
+    text = mapError(Unavailable, () -> File.read(path))
+    mapError(DamagedLedger, () -> Ledger.parse(text))
   } else {
     Empty.empty()
   }
@@ -273,6 +272,11 @@ String _written(Key key) {
 
 _writeChanged[Go, Fail<FileError>](String path, Secret<String> before, Secret<String> after) {
   if expose(before) != expose(after) { File.writePrivate(path, Bytes.fromString(expose(after))) }
+}
+
+// Everybody may read it, whatever umask the program was started with.
+_publish[Go, Fail<FileError>](String path, String text) {
+  Unix.replace(path, Bytes.fromString(text), 0o644)
 }
 
 String _lines(Array<String> lines) {

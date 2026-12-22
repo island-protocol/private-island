@@ -14,6 +14,7 @@ import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem (StoredKey)
 import Lib.Protobuf
 import Lib.Rpc (Listen, RpcError, Status)
+import Lib.Unix
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -111,19 +112,19 @@ Array<Sender> sendersIn(String text) {
 }
 
 /// Reads the drain's keys, and makes them at the first start. The agent reads the public halves and
-/// signs them into the directory.
+/// signs them into the directory, so they are for everybody to read.
 Keys loadKeys[Go, Fail<DrainError>](String folder) {
   (x25519File, kemFile) = ("${folder}/x25519.key", "${folder}/kem.key")
   mapError(Unreadable, () -> {
     if File.info(x25519File) == None {
       made = X25519.random()
-      File.writeBytes("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)))
+      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), 0o644)
       raw = getOr(Base64.decode(expose(X25519.formatPrivate(made))), Empty.empty())
       File.writePrivate(x25519File, raw)
     }
     if File.info(kemFile) == None {
       made = MlKem.stored()
-      File.writeBytes("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)))
+      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), 0o644)
       File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
     }
   })
