@@ -6,6 +6,7 @@
 /// approval, as those are that members bring.
 
 import Island.Approval (CarriedNetwork)
+import Island.Calls
 import Island.Coordinator.Edge (Deployment, Descriptors, Edge, Settings)
 import Island.Deployment (DeploymentError)
 import Island.Network (Network)
@@ -70,7 +71,7 @@ OfferNetworkResponse offer[State<Edge>, Deployment, Log, Fail<RpcError>](
   bytes = request.network
   network = match read(bytes) {
     Some(network) if Bytes.length(bytes) <= _largest -> network,
-    else -> Edge.refuse(InvalidArgument, "not a network descriptor")
+    else -> Calls.refuse(InvalidArgument, "not a network descriptor")
   }
   isKnown = match inForce() {
     Some(current) -> _saysTheSame(current, network),

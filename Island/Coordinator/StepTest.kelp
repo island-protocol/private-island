@@ -2,19 +2,20 @@
 /// state it. Every call here is a real message with a real proof.
 
 import Island.Approval (SignedRoster)
+import Island.Calls (Delivery, Origin, Ticket, Told)
 import Island.Code
-import Island.Coordinator.Call (Origin)
-import Island.Coordinator.Edge (Delivery, Edge, Enrolled, Ticket)
-import Island.Coordinator.Step (Event)
-import Island.Coordinator.TestEdge (Told)
+import Island.Coordinator.Edge (Edge, Enrolled)
+import Island.Coordinator.Step (News)
+import Island.Coordinator.TestEdge
 import Island.EdgeLink
 import Island.Roster (Roster)
 import Island.RosterChange
 import Island.RosterMessage
 import Island.Sealed (Purpose)
+import Island.Serving (Event)
 import Island.TestKeys
 import Island.Wire
-import Lib.Ip
+import Lib.Ip (Endpoint)
 import Lib.Key (Key)
 import Lib.MlKem
 import Lib.Protobuf (ProtobufError)
@@ -121,7 +122,13 @@ aCallWithoutItsProofIsAStrangers[Test, Go]() {
   asking = (Enrolled who, Int made) -> {
     proof = EdgeLink.callHeader(who.base, path, TestEdge.later(made))
     TestEdge.on(island([ada, bob]), () -> TestEdge.refusal(
-      TestEdge.calls(0, Address(address = ada.address, proof), 1, path, Wire.MembersRequest),
+      TestEdge.calls(
+        0,
+        Network(from = Endpoint(ip = ada.address, port = 40000), proof),
+        1,
+        path,
+        Wire.MembersRequest
+      ),
       1
     ))
   }
@@ -224,8 +231,11 @@ anOfferWaitsTenSeconds[Test, Go]() {
   (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
   TestEdge.on(island([ada, bob]), () -> {
     _ = offers(0, ada, 1, bob.publicKey)
-    Test.assertEqual(None, TestEdge.refusal(TestEdge.happens(9, Looked([])), 1))
-    Test.assertEqual(Some(Unavailable), TestEdge.refusal(TestEdge.happens(10, Looked([])), 1))
+    Test.assertEqual(None, TestEdge.refusal(TestEdge.happens(9, Happened(Looked([]))), 1))
+    Test.assertEqual(
+      Some(Unavailable),
+      TestEdge.refusal(TestEdge.happens(10, Happened(Looked([]))), 1)
+    )
   })
 }
 
@@ -278,8 +288,8 @@ aStreamSpeaksOnNewsAndOtherwiseEvery25Seconds[Test, Go]() {
   TestEdge.on(island([ada]), () -> {
     Test.assertEqual(1, said(TestEdge.watches(0, ada, 1)))
     _ = TestEdge.happens(0, Taken(Ticket(1)))
-    Test.assertEqual(0, said(TestEdge.happens(24, Looked([]))))
-    Test.assertEqual(1, said(TestEdge.happens(25, Looked([]))))
+    Test.assertEqual(0, said(TestEdge.happens(24, Happened(Looked([])))))
+    Test.assertEqual(1, said(TestEdge.happens(25, Happened(Looked([])))))
     // The caller is slow: nothing more until it has taken the last one.
     directory = Wire.SignedDirectory(
       directory = Bytes.fromString("directory"),
@@ -305,7 +315,8 @@ aNewStreamTakesThePlaceOfTheOld[Test, Go]() {
 
 // What the tests above do more than once
 
-Origin abroad = Address(address = TestKeys.found(Ip.parse("198.51.100.7")), proof = "")
+Origin abroad =
+  Network(from = Endpoint(ip = TestKeys.found(Ip.parse("198.51.100.7")), port = 40000), proof = "")
 
 /// An island whose only roster has exactly the devices that joined.
 Edge island[Go](Array<Enrolled> devices) {

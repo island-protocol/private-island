@@ -64,6 +64,12 @@ caller took the last. So nobody waits for a slow caller, and a slow one gets the
 state of now and not every one in between. **The methods of the protocol are one
 table**: the message types, who may call, and the function that answers.
 
+What every server needs is written once: `Island.Calls` (tickets and what comes back
+to them), `Island.Methods` (the table), `Island.Streams` (what an audience was last
+shown, and when it hears again) and `Island.Serving` (the owner task, the calls
+around it and the sources). A server brings its state, its `step`, who its callers
+are, and how the disk and the kernel follow the state.
+
 Nothing else is shared, so there are no locks, no retry loops and no "changed"
 flags. Tests send events and compare states; time is an argument.
 

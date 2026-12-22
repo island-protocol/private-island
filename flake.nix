@@ -2,8 +2,7 @@
   description = "The backend of private island in Kelp";
 
   inputs = {
-    # The branch with the wrapper libraries, until they are on main.
-    kelp.url = "github:purplenoodlesoop/kelp/s2-lib";
+    kelp.url = "github:purplenoodlesoop/kelp";
     protocol = {
       url = "github:island-protocol/island";
       inputs.nixpkgs.follows = "kelp/nixpkgs";

@@ -1,0 +1,162 @@
+/// A server around one owner. The owner is a task that holds the state and takes one event after
+/// the other; every call is a task that sends an event and waits for what comes back.
+
+import Island.Calls (Delivery, Origin, Ticket, Told)
+import Island.Methods (Method)
+import Lib.Protobuf (Message)
+import Lib.Rpc (Listen, Route, RpcError, Status, Streaming, Unary)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Chan (Chan)
+import Std.Map (Map)
+import Std.Task
+import Std.Time (Duration)
+
+/// What happens to a server: calls of the methods `m`, and events `e` of its own.
+type Event<e, m> =
+  | Called(Ticket ticket, Origin origin, m method, Bytes request)
+  /// The caller of a stream has the last message sent to it.
+  | Taken(Ticket)
+  /// The caller is gone, or its stream is.
+  | Left(Ticket)
+  | Happened(e)
+
+/// Serves the methods until the program is told to stop. `sources` are tasks that send events of
+/// their own. `follow` does all that follows from an event and gives the next state, with what the
+/// callers are told once it has returned.
+serve[Go, Async, Fail<RpcError>, r](
+  Array<(Listen, Array<Method<i, t, q>>)> servers,
+  Array<fn[Go, Async, r](fn[Async](e))> sources,
+  s state,
+  (Array<Told>, s) fn[Go, Async, r](s, Event<e, Method<i, t, q>>) follow
+) {
+  letters = Chan.make(64)
+  _ = runState(0, () -> Task.scope(() -> {
+    Foldable.forEach(servers, ((listen, methods)) -> {
+      routes = Functor.map(methods, (method) -> _route(letters, method))
+      _ = Task.spawn(() -> Rpc.serve(listen, Rpc.defaults, routes))
+      ()
+    })
+    Foldable.forEach(sources, (source) -> {
+      send = (e event) -> _put(letters, _Letter(event = Happened(event), from = None))
+      _ = Task.spawn(() -> source(send))
+      ()
+    })
+    using(() -> letters, Chan.close, (_) -> _own(letters, state, Empty.empty(), follow))
+  }))
+  ()
+}
+
+/// A source that sends the same event again and again.
+fn[Go, Async, r](fn[Async](e)) every(Duration pause, e event) {
+  (send) -> _repeat(pause, () -> send(event))
+}
+
+_repeat[Async](Duration pause, fn[Async]() action) {
+  action()
+  Task.sleep(pause)
+  _repeat(pause, action)
+}
+
+/// An event, with the mailbox of the call that waits for what comes of it.
+type _Letter<e, m>(Event<e, m> event, Option<(Ticket, _Mailbox)> from)
+
+type _Mailbox = Chan<Delivery>
+
+/// A message as its bytes, which the table of methods reads and writes.
+type _Encoded(Bytes bytes)
+
+instance Message<_Encoded> {
+  toBytes(message) { message.bytes },
+  fromBytes(bytes) { _Encoded(bytes) }
+}
+
+_own[Go, Async, r](
+  Chan<_Letter<e, m>> letters,
+  s state,
+  Map<Ticket, _Mailbox> mailboxes,
+  (Array<Told>, s) fn[Go, Async, r](s, Event<e, m>) follow
+) {
+  match Chan.receive(letters) {
+    None -> (),
+    Some(_Letter(event, from)) -> {
+      open = match (event, from) {
+        (_, Some((ticket, mailbox))) -> Map.insert(mailboxes, ticket, mailbox),
+        (Left(ticket), None) -> Map.remove(mailboxes, ticket),
+        else -> mailboxes
+      }
+      (told, after) = follow(state, event)
+      Foldable.forEach(told, ((ticket, delivery)) -> match Map.get(open, ticket) {
+        Some(mailbox) -> _put(mailbox, delivery),
+        None -> ()
+      })
+      _own(letters, after, open, follow)
+    }
+  }
+}
+
+Route<[State<Int>]> _route(Chan<_Letter<e, Method<i, t, q>>> letters, Method<i, t, q> method) {
+  called = (Rpc.Call call, _Encoded request) -> {
+    origin = match call.caller {
+      Rpc.Remote(from) -> Network(from, proof = getOr(Map.get(call.headers, "island-call"), "")),
+      Rpc.Local -> OwnSocket
+    }
+    (Ticket ticket) -> Called(ticket, origin, method, request = request.bytes)
+  }
+  if method.isStream {
+    Streaming<_Encoded, _Encoded> stream = Streaming(path = method.path)
+    Rpc.streaming(stream, (call, request, send) ->
+      _withMailbox(letters, called(call, request), (ticket, mailbox) ->
+        _passOn(letters, ticket, mailbox, send)
+      )
+    )
+  } else {
+    Unary<_Encoded, _Encoded> unary = Unary(path = method.path)
+    Rpc.unary(unary, (call, request) -> _withMailbox(letters, called(call, request), (_, mailbox) ->
+      match Chan.receive(mailbox) {
+        Some(Answered(Ok(bytes))) -> _Encoded(bytes),
+        Some(Answered(Err(refusal))) -> fail(refusal),
+        else -> fail(RpcError(status = Unavailable, message = "the server is stopping"))
+      }
+    ))
+  }
+}
+
+// Sends the caller every message, and tells the owner that it has it.
+_passOn[Go, Async, Fail<RpcError>](
+  Chan<_Letter<e, m>> letters,
+  Ticket ticket,
+  _Mailbox mailbox,
+  fn[Go, Async, Fail<RpcError>](_Encoded) send
+) {
+  match Chan.receive(mailbox) {
+    Some(More(bytes)) -> {
+      send(_Encoded(bytes))
+      _put(letters, _Letter(event = Taken(ticket), from = None))
+      _passOn(letters, ticket, mailbox, send)
+    },
+    Some(Answered(Err(refusal))) -> fail(refusal),
+    Some(Answered(Ok(_))) | Some(Over) | None -> ()
+  }
+}
+
+// Sends the event, and says that the caller left when the action ends, however it does. The mailbox
+// has room for all that can come before the caller takes something: a message and the end.
+b _withMailbox[Async, State<Int>, r](
+  Chan<_Letter<e, m>> letters,
+  Event<e, m> fn(Ticket) about,
+  b fn[Async, r](Ticket, _Mailbox) action
+) {
+  ticket = Ticket(State.modify((next) -> (next, next + 1)))
+  mailbox = Chan.make(2)
+  using(
+    () -> _put(letters, _Letter(event = about(ticket), from = Some((ticket, mailbox)))),
+    (_) -> _put(letters, _Letter(event = Left(ticket), from = None)),
+    (_) -> action(ticket, mailbox)
+  )
+}
+
+_put[Async](Chan<a> channel, a value) {
+  _ = Chan.send(channel, value)
+  ()
+}

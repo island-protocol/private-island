@@ -2,9 +2,10 @@
 /// knows. It checks each as every device does, and can neither make nor change one.
 
 import Island.Approval (Refusal, SignedRoster)
-import Island.Coordinator.Call (Call, Identity, Standing)
+import Island.Calls (Call, Callers)
 import Island.Coordinator.Descriptors
-import Island.Coordinator.Edge (Callers, Deployment, Edge, Enrolled, LockKeyOwner)
+import Island.Coordinator.Edge (Deployment, Edge, Enrolled, LockKeyOwner)
+import Island.Coordinator.Identity (Identity, Standing)
 import Island.Coordinator.Joining
 import Island.LockKey (Role)
 import Island.Name
@@ -32,16 +33,16 @@ Wire.SignResponse sign[State<Edge>, Callers, Log, Fail<RpcError>](Wire.SignReque
     Err(NeedsSecondSignature) -> {
       State.update((before) -> Edge(...before, proposal = Some(signed)))
       Log.info("a change to the lock keys or the network waits for a second trusted device", [])
-      Edge.refuse(
+      Calls.refuse(
         FailedPrecondition,
         "this change to the lock keys or the network needs a second trusted device to countersign"
       )
     },
-    Err(refusal) -> Edge.refuse(FailedPrecondition, "the roster was refused: ${refusal}")
+    Err(refusal) -> Calls.refuse(FailedPrecondition, "the roster was refused: ${refusal}")
   }
   Roster(version, members, ...) = approved.signed.roster
   if !Foldable.all(members, (member) -> _isEnrolled(edge, member)) {
-    Edge.refuse(
+    Calls.refuse(
       FailedPrecondition,
       "the roster admits a device that is not enrolled at that address"
     )
@@ -65,10 +66,13 @@ Wire.SignResponse sign[State<Edge>, Callers, Log, Fail<RpcError>](Wire.SignReque
 }
 
 /// The rosters after a version, oldest first, for a device to verify its way forward.
-Wire.IslandHistoryResponse history[State<Edge>](Call call, Wire.IslandHistoryRequest request) {
+Wire.IslandHistoryResponse history[State<Edge>](
+  Call<Identity> call,
+  Wire.IslandHistoryRequest request
+) {
   edge = State.get()
   later = Array.filter(SortedMap.toArray(edge.rosters), ((version, _)) -> version > request.after)
-  shown = if Call.standingOf(edge, call.caller) == AsWaiting {
+  shown = if Identity.standingOf(edge, call.caller) == AsWaiting {
     []
   } else {
     Array.slice(later, 0, historyLength)
@@ -86,14 +90,14 @@ Wire.KeepResponse keep[State<Edge>, Callers, Log, Fail<RpcError>](Wire.KeepReque
     Some((earliest, _)) if version < earliest -> State.update((edge) ->
       Edge(...edge, rosters = SortedMap.insert(edge.rosters, version, signed))
     ),
-    else -> Edge.refuse(FailedPrecondition, "the edge holds this roster or none older")
+    else -> Calls.refuse(FailedPrecondition, "the edge holds this roster or none older")
   }
   Wire.KeepResponse
 }
 
 /// Who is on the island and what waits for approval. A device that waits itself sees only its own
 /// entry.
-Wire.MembersResponse list[State<Edge>, Deployment, Log](Call call) {
+Wire.MembersResponse list[State<Edge>, Deployment, Log](Call<Identity> call) {
   edge = State.get()
   entry = (Enrolled device) -> Wire.Member(
     name = Name.format(device.name),
@@ -140,7 +144,7 @@ Wire.DismissResponse dismiss[State<Edge>, Callers, Log, Fail<RpcError>](
   edge = State.get()
   match _enrolledIn(edge, request.publicKey) {
     Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
-    else -> Edge.refuse(FailedPrecondition, "only a device waiting for approval can be dismissed")
+    else -> Calls.refuse(FailedPrecondition, "only a device waiting for approval can be dismissed")
   }
   Wire.DismissResponse
 }
@@ -150,20 +154,21 @@ Wire.RevokeResponse revoke[State<Edge>, Callers, Log, Fail<RpcError>](Wire.Revok
   edge = State.get()
   match _enrolledIn(edge, request.publicKey) {
     Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
-    Some(_) -> Edge.refuse(FailedPrecondition, "under lockdown a member leaves by a signed roster"),
-    None -> Edge.refuse(NotFound, "no enrolled device has this key")
+    Some(_) ->
+      Calls.refuse(FailedPrecondition, "under lockdown a member leaves by a signed roster"),
+    None -> Calls.refuse(NotFound, "no enrolled device has this key")
   }
   Wire.RevokeResponse
 }
 
 /// Keeps a lock key for the trusted devices to see: one for each device, and one recovery key.
 Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Callers, Log, Fail<RpcError>](
-  Call call,
+  Call<Identity> call,
   Wire.OfferLockKeyRequest request
 ) {
   key = match Monad.flatMap(request.key, LockKey.fromWire) {
     Some(key) if Name.parse(key.name) != None -> key,
-    else -> Edge.refuse(InvalidArgument, "not a lock key")
+    else -> Calls.refuse(InvalidArgument, "not a lock key")
   }
   owner = match call.caller {
     Joined(device) if key.role != Recovery -> OfDevice(device.publicKey),
@@ -171,7 +176,7 @@ Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Callers, Log, Fail<RpcError>
   }
   offers = State.get().lockKeyOffers
   if !Map.contains(offers, owner) && Map.length(offers) >= _mostLockKeys {
-    Edge.refuse(ResourceExhausted, "too many lock keys are waiting to be trusted")
+    Calls.refuse(ResourceExhausted, "too many lock keys are waiting to be trusted")
   }
   State.update((edge) -> Edge(...edge, lockKeyOffers = Map.insert(offers, owner, key)))
   Log.info("lock key offered by ${key.name}", [])

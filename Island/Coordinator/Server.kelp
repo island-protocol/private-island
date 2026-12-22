@@ -1,85 +1,49 @@
-/// The running coordinator. One task owns what the edge knows: it takes one event after the other,
-/// asks `Step` what follows, and brings the disk and WireGuard in line before anybody is answered.
-/// Every call is a task that sends an event and waits for what comes back.
+/// The running coordinator: what `Step` decides, brought to the disk and to WireGuard before anybody
+/// is answered.
 
-import Island.Coordinator.Call (Origin)
+import Island.Calls (Delivery, Told)
 import Island.Coordinator.Config (Config)
-import Island.Coordinator.Edge (Delivery, Deployment, Edge, Secrets, Ticket)
-import Island.Coordinator.Methods (Method)
+import Island.Coordinator.Edge (Deployment, Edge, Secrets)
 import Island.Coordinator.Peers
-import Island.Coordinator.Step (Event)
+import Island.Coordinator.Served (EdgeMethod)
+import Island.Coordinator.Step (News)
 import Island.Coordinator.Store
-import Lib.Protobuf (Message)
-import Lib.Rpc (Listen, Route, RpcError, Status, Streaming, Unary)
+import Island.Serving (Event)
+import Lib.Rpc (RpcError, Status)
 import Lib.Sqlite (Sqlite, SqliteError)
 import Lib.WireGuard (DeviceChange, PeerChange, WireGuard)
 import Std.Array
-import Std.Bytes (Bytes)
-import Std.Chan (Chan)
 import Std.Log (Log)
-import Std.Map (Map)
 import Std.Random (Random)
-import Std.Task
 import Std.Time (Clock)
 
 /// Why the coordinator cannot go on.
 type ServerError = NotStored(SqliteError) | NotServed(RpcError)
 
-/// What the owner is told, with the mailbox of the call that waits for what comes of it.
-type _Letter = Happened(Event event, Option<(Ticket, _Mailbox)> from) | TimeToLook
-
-type _Mailbox = Chan<Delivery>
-
-/// What the owner keeps between events.
-type _Open(Edge edge, Map<Ticket, _Mailbox> mailboxes)
-
-/// A message as its bytes, which `Methods` reads and writes.
-type _Encoded(Bytes bytes)
-
-instance Message<_Encoded> {
-  toBytes(message) { message.bytes },
-  fromBytes(bytes) { _Encoded(bytes) }
-}
-
-/// What the server works with.
-type Working = [
-  Async,
-  Sqlite,
-  WireGuard,
-  Deployment,
-  Secrets,
-  Clock,
-  Random,
-  Log,
-  Fail<ServerError>
-]
-
 /// Serves devices, home and the edge's own command line until the program is told to stop.
-run[Go, Working](Config config, Edge edge) {
-  letters = Chan.make(64)
+run[Go, Async, Sqlite, WireGuard, Deployment, Secrets, Clock, Random, Log, Fail<ServerError>](
+  Config config,
+  Edge edge
+) {
   servers = [
-    (config.devices, Methods.island),
-    (config.home, Methods.island),
-    (config.ownSocket, Methods.island),
-    (config.enrolment, Methods.enrolment)
+    (config.devices, Served.island),
+    (config.home, Served.island),
+    (config.ownSocket, Served.island),
+    (config.enrolment, Served.enrolment)
   ]
-  _ = runState(0, () -> Task.scope(() -> {
-    Foldable.forEach(servers, ((listen, methods)) -> {
-      routes = Functor.map(methods, (method) -> _route(letters, method))
-      _ = Task.spawn(() -> mapError(() -> Rpc.serve(listen, Rpc.defaults, routes), NotServed))
-      ()
-    })
-    _ = Task.spawn(() -> _keepLooking(letters))
-    using(
-      () -> letters,
-      Chan.close,
-      (_) -> {
-        open = _Open(edge, mailboxes = Empty.empty())
-        _own(letters, config.interface, _follow(Started, config.interface, open))
-      }
-    )
-  }))
-  ()
+  (_, started) = _follow(config.interface, edge, Happened(Started))
+  // WireGuard announces nothing about handshakes, so its interface is read once a second.
+  looks = Serving.every(Time.seconds(1), ())
+  mapError(
+    () -> Serving.serve(servers, [looks], started, (before, event) -> match event {
+      Called(ticket, origin, method, request) ->
+        _follow(config.interface, before, Called(ticket, origin, method, request)),
+      Taken(ticket) -> _follow(config.interface, before, Taken(ticket)),
+      Left(ticket) -> _follow(config.interface, before, Left(ticket)),
+      Happened(()) -> _look(config.interface, before)
+    }),
+    NotServed
+  )
 }
 
 String errorMessage(ServerError error) {
@@ -89,55 +53,48 @@ String errorMessage(ServerError error) {
   }
 }
 
-// WireGuard announces nothing about handshakes, so its interface is read once a second.
-_keepLooking[Async](Chan<_Letter> letters) {
-  if Chan.send(letters, TimeToLook) {
-    Task.sleep(Time.seconds(1))
-    _keepLooking(letters)
-  }
-}
-
-_own[Working](Chan<_Letter> letters, String interface, _Open open) {
-  match Chan.receive(letters) {
-    None -> (),
-    Some(TimeToLook) -> match WireGuard.read(interface) {
-      Ok(device) -> {
-        _ = _change(interface, Peers.repairs(open.edge, device.peers))
-        _own(letters, interface, _follow(Looked(device.peers), interface, open))
-      },
-      Err(error) -> {
-        Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
-        _own(letters, interface, open)
-      }
-    },
-    Some(Happened(event, from)) -> {
-      mailboxes = match (event, from) {
-        (_, Some((ticket, mailbox))) -> Map.insert(open.mailboxes, ticket, mailbox),
-        (Left(ticket), None) -> Map.remove(open.mailboxes, ticket),
-        else -> open.mailboxes
-      }
-      _own(letters, interface, _follow(event, interface, _Open(...open, mailboxes)))
-    }
-  }
-}
-
 // A disk that fails stops the program, which starts again from what is there. A WireGuard that
 // fails is put right at the next look, and whoever waits is not told that all is well.
-_Open _follow[Working](Event event, String interface, _Open open) {
-  (told, edge) = Step.step(open.edge, Clock.now(), event)
-  mapError(() -> Store.save(open.edge, edge), NotStored)
-  isInLine = _change(interface, Peers.between(open.edge, edge))
-  Foldable.forEach(told, ((ticket, delivery)) -> match (Map.get(open.mailboxes, ticket), delivery) {
-    (Some(mailbox), Answered(Ok(_))) if !isInLine -> _put(mailbox, Answered(Err(_notInLine))),
-    (Some(mailbox), _) -> _put(mailbox, delivery),
-    (None, _) -> ()
+(Array<Told>, Edge) _follow[
+  Sqlite,
+  WireGuard,
+  Deployment,
+  Secrets,
+  Clock,
+  Random,
+  Log,
+  Fail<ServerError>
+](String interface, Edge before, Event<News, EdgeMethod> event) {
+  (told, after) = Step.step(before, Clock.now(), event)
+  mapError(() -> Store.save(before, after), NotStored)
+  isInLine = _change(interface, Peers.between(before, after))
+  honest = Functor.map(told, ((ticket, delivery)) -> match delivery {
+    Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
+    else -> (ticket, delivery)
   })
-  _Open(...open, edge)
+  (honest, after)
 }
 
-_put[Async](Chan<a> channel, a value) {
-  _ = Chan.send(channel, value)
-  ()
+(Array<Told>, Edge) _look[
+  Sqlite,
+  WireGuard,
+  Deployment,
+  Secrets,
+  Clock,
+  Random,
+  Log,
+  Fail<ServerError>
+](String interface, Edge before) {
+  match WireGuard.read(interface) {
+    Ok(device) -> {
+      _ = _change(interface, Peers.repairs(before, device.peers))
+      _follow(interface, before, Happened(Looked(device.peers)))
+    },
+    Err(error) -> {
+      Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
+      ([], before)
+    }
+  }
 }
 
 Bool _change[WireGuard, Log](String interface, Array<PeerChange> peers) {
@@ -159,68 +116,3 @@ Bool _change[WireGuard, Log](String interface, Array<PeerChange> peers) {
 
 RpcError _notInLine =
   RpcError(status = Internal, message = "the edge could not change its WireGuard")
-
-// ---------------------------------------------------------------------------
-// Calls
-
-Route<[State<Int>]> _route(Chan<_Letter> letters, Method method) {
-  called = (Rpc.Call call, _Encoded request) -> {
-    origin = match call.caller {
-      Rpc.Remote(endpoint) ->
-        Address(address = endpoint.ip, proof = getOr(Map.get(call.headers, "island-call"), "")),
-      Rpc.Local -> OwnSocket
-    }
-    (Ticket ticket) -> Called(ticket, origin, method, request = request.bytes)
-  }
-  if method.isStream {
-    Streaming<_Encoded, _Encoded> stream = Streaming(path = method.path)
-    Rpc.streaming(stream, (call, request, send) ->
-      _withMailbox(letters, called(call, request), (ticket, mailbox) ->
-        _passOn(letters, ticket, mailbox, send)
-      )
-    )
-  } else {
-    Unary<_Encoded, _Encoded> unary = Unary(path = method.path)
-    Rpc.unary(unary, (call, request) -> _withMailbox(letters, called(call, request), (_, mailbox) ->
-      match Chan.receive(mailbox) {
-        Some(Answered(Ok(bytes))) -> _Encoded(bytes),
-        Some(Answered(Err(refusal))) -> fail(refusal),
-        else -> fail(RpcError(status = Unavailable, message = "the coordinator is stopping"))
-      }
-    ))
-  }
-}
-
-// Sends the caller every message, and tells the owner that it has it.
-_passOn[Go, Async, Fail<RpcError>](
-  Chan<_Letter> letters,
-  Ticket ticket,
-  _Mailbox mailbox,
-  fn[Go, Async, Fail<RpcError>](_Encoded) send
-) {
-  match Chan.receive(mailbox) {
-    Some(More(bytes)) -> {
-      send(_Encoded(bytes))
-      _put(letters, Happened(event = Taken(ticket), from = None))
-      _passOn(letters, ticket, mailbox, send)
-    },
-    Some(Answered(Err(refusal))) -> fail(refusal),
-    Some(Answered(Ok(_))) | Some(Over) | None -> ()
-  }
-}
-
-// Sends the event, and says that the caller left when the action ends, however it does. The mailbox
-// has room for all that can come before the caller takes something: a message and the end.
-b _withMailbox[Async, State<Int>, r](
-  Chan<_Letter> letters,
-  Event fn(Ticket) about,
-  b fn[Async, r](Ticket, _Mailbox) action
-) {
-  ticket = Ticket(State.modify((next) -> (next, next + 1)))
-  mailbox = Chan.make(2)
-  using(
-    () -> _put(letters, Happened(event = about(ticket), from = Some((ticket, mailbox)))),
-    (_) -> _put(letters, Happened(event = Left(ticket), from = None)),
-    (_) -> action(ticket, mailbox)
-  )
-}

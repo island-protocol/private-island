@@ -1,8 +1,9 @@
 /// Pair offers and their answers, which the edge carries between two members or a member and home.
 /// Both prove themselves to the other end, so the edge can lose one and nothing else.
 
-import Island.Coordinator.Call (Call, Identity)
-import Island.Coordinator.Edge (Callers, Delivery, Edge, PairOffer, Ticket)
+import Island.Calls (Call, Callers, Delivery, Ticket)
+import Island.Coordinator.Edge (Edge, PairOffer)
+import Island.Coordinator.Identity (Identity)
 import Island.Limited
 import Island.Wire
 import Lib.MlKem
@@ -19,19 +20,19 @@ import Std.Time (Duration, Instant)
 Duration patience = Time.seconds(10)
 
 /// Shows the offer to its other end. The call stays open until that answers.
-offer[State<Edge>, Random, Fail<RpcError>](Call call, Wire.PairRequest request) {
+offer[State<Edge>, Random, Fail<RpcError>](Call<Identity> call, Wire.PairRequest request) {
   edge = State.get()
   from = _keyOf(edge, call)
   to = match X25519.parse(request.peerKey) {
     Some(peer) if peer != from && (peer == edge.settings.hubKey || Edge.isMember(edge, peer)) ->
       peer,
-    else -> Edge.refuse(NotFound, "no approved member has this key")
+    else -> Calls.refuse(NotFound, "no approved member has this key")
   }
   if !Limited.mayPair(Edge.limitedKeys(edge), edge.settings.hubKey, from, to) {
-    Edge.refuse(PermissionDenied, "a limited member pairs only with home")
+    Calls.refuse(PermissionDenied, "a limited member pairs only with home")
   }
   if MlKem.parse(request.kemPublicKey) == None {
-    Edge.refuse(InvalidArgument, "the key is not an ML-KEM-768 encapsulation key")
+    Calls.refuse(InvalidArgument, "the key is not an ML-KEM-768 encapsulation key")
   }
   number = _unusedNumber(edge)
   relayed = Wire.PairOffer(
@@ -49,7 +50,7 @@ offer[State<Edge>, Random, Fail<RpcError>](Call call, Wire.PairRequest request) 
 
 /// Takes the answer back to the call that made the offer.
 Wire.AnswerResponse answer[State<Edge>, Callers, Fail<RpcError>](
-  Call call,
+  Call<Identity> call,
   Wire.AnswerRequest request
 ) {
   edge = State.get()
@@ -66,7 +67,7 @@ Wire.AnswerResponse answer[State<Edge>, Callers, Fail<RpcError>](
       Callers.tell(offer.ticket, Answered(Ok(Protobuf.encode(answer))))
       Wire.AnswerResponse
     },
-    else -> Edge.refuse(NotFound, "no offer for this device has this number")
+    else -> Calls.refuse(NotFound, "no offer for this device has this number")
   }
 }
 
@@ -93,11 +94,11 @@ withdraw[State<Edge>](Ticket ticket) {
   )
 }
 
-PublicKey _keyOf[Fail<RpcError>](Edge edge, Call call) {
+PublicKey _keyOf[Fail<RpcError>](Edge edge, Call<Identity> call) {
   match call.caller {
     Home -> edge.settings.hubKey,
     Joined(device) -> device.publicKey,
-    TheEdge | Stranger(_) -> Edge.refuse(PermissionDenied, "only approved members pair")
+    TheEdge | Stranger(_) -> Calls.refuse(PermissionDenied, "only approved members pair")
   }
 }
 

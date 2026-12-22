@@ -1,12 +1,12 @@
-/// The streams that the edge keeps open: each caller is sent what concerns it at once, again
-/// whenever that changes, and otherwise often enough that a quiet stream means a lost one.
+/// What each audience of the edge's streams is shown.
 
-import Island.Coordinator.Call (Call)
-import Island.Coordinator.Edge (Audience, Callers, Delivery, Edge, Stream, Ticket)
+import Island.Calls (Callers)
+import Island.Coordinator.Edge (Audience, Edge)
 import Island.Coordinator.Relay
 import Island.Coordinator.Rosters
 import Island.Limited
 import Island.Name
+import Island.Streams
 import Island.Wire
 import Lib.Ip
 import Lib.Protobuf
@@ -16,19 +16,7 @@ import Std.Bytes (Bytes)
 import Std.Int
 import Std.Map
 import Std.SortedMap
-import Std.Time (Duration, Instant)
-
-/// How long a stream may be without a word.
-Duration heartbeat = Time.seconds(25)
-
-/// Opens a stream, in place of the one that the audience had.
-open[State<Edge>, Callers](Call call, Audience audience) {
-  match Map.get(State.get().streams, audience) {
-    Some(old) -> Callers.tell(old.ticket, Over),
-    None -> ()
-  }
-  _set(audience, Stream(ticket = call.ticket, shown = None, at = call.now, isTaken = True))
-}
+import Std.Time (Instant)
 
 /// Keeps what home says of where everybody is, for the members' streams.
 Wire.PublishResponse publish[State<Edge>](Wire.PublishRequest request) {
@@ -36,38 +24,17 @@ Wire.PublishResponse publish[State<Edge>](Wire.PublishRequest request) {
   Wire.PublishResponse
 }
 
-/// Forgets a stream whose caller went away.
-close[State<Edge>](Ticket ticket) {
-  State.update((edge) ->
-    Edge(...edge, streams = Map.filter(edge.streams, (_, stream) -> stream.ticket != ticket))
-  )
-}
-
-/// Notes that the caller has the last message.
-taken[State<Edge>](Ticket ticket) {
-  State.update((edge) -> Edge(
-    ...edge,
-    streams = Functor.map(edge.streams, (stream) ->
-      if stream.ticket == ticket { Stream(...stream, isTaken = True) } else { stream }
-    )
-  ))
-}
-
-/// Sends every caller what it has not been shown yet, or what it was last shown when that is long
-/// ago.
+/// Sends every audience what is news to it.
 show[State<Edge>, Callers](Instant now) {
   edge = State.get()
-  Foldable.forEach(Map.toArray(edge.streams), ((audience, stream)) -> {
-    current = _messageFor(edge, audience)
-    isDue = Time.add(stream.at, heartbeat) <= now
-    match current {
-      Some(message) if stream.isTaken && (isDue || stream.shown != current) -> {
-        Callers.tell(stream.ticket, More(message))
-        _set(audience, Stream(...stream, shown = current, at = now, isTaken = False))
-      },
-      else -> ()
-    }
-  })
+  streams = Streams.show(
+    edge.streams,
+    now,
+    (audience) -> _messageFor(edge, audience),
+    (_, last, current) -> last != current,
+    (_, message) -> message
+  )
+  State.update((before) -> Edge(...before, streams))
 }
 
 // `None` while there is nothing to tell.
@@ -132,8 +99,4 @@ Wire.WatchMembersResponse _neighbours(Edge edge, PublicKey reader) {
   } else {
     Wire.WatchMembersResponse(neighbours = [], roster = None, offers = [], directory = None)
   }
-}
-
-_set[State<Edge>](Audience audience, Stream stream) {
-  State.update((edge) -> Edge(...edge, streams = Map.insert(edge.streams, audience, stream)))
 }

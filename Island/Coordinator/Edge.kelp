@@ -5,17 +5,18 @@
 /// withheld without anybody being let in.
 
 import Island.Approval (Approved, SignedRoster, Trust)
+import Island.Calls (Callers, Ticket)
 import Island.Code (Code)
 import Island.Invitations (Invitations)
 import Island.LockKey (LockKey)
 import Island.Name (Name)
 import Island.Network (Network)
 import Island.Roster (NetworkDigest)
+import Island.Streams (Streams)
 import Island.Wire
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key (Key)
 import Lib.MlKem (Encapsulated, StoredKey)
-import Lib.Rpc (RpcError, Status)
 import Lib.Sealing (Nonce)
 import Lib.X25519 (PublicKey)
 import Std.Array
@@ -53,7 +54,7 @@ type Edge(
   Map<PublicKey, Endpoint> sightings,
   /// What home last published for its members. The edge cannot make one.
   Option<Wire.SignedDirectory> directory,
-  Map<Audience, Stream> streams
+  Streams<Audience, Bytes> streams
 )
 
 /// What the operator configures.
@@ -113,27 +114,6 @@ type Audience =
   | AboutHome(Option<PublicKey>)
   | AboutNeighbours(PublicKey)
 
-/// `shown` is the last message, sent at `at`. The next waits until the caller has taken that, so a
-/// slow one gets the latest state and not every one in between.
-type Stream(Ticket ticket, Option<Bytes> shown, Instant at, Bool isTaken)
-
-/// Stands for a call that is still open.
-type Ticket(Int)
-
-/// What comes back to a call.
-type Delivery =
-  | Answered(Result<RpcError, Bytes>)
-  /// One more message of a stream.
-  | More(Bytes)
-  /// The stream ends here.
-  | Over
-
-/// The calls that are open. What they are told goes out once all that follows from an event is on
-/// disk and in the kernel.
-effect Callers {
-  tell(Ticket ticket, Delivery delivery)
-}
-
 /// What is drawn at random and has to be unguessable.
 effect Secrets {
   Code code(),
@@ -165,7 +145,7 @@ Edge empty(Settings settings) {
     home = None,
     sightings = Empty.empty(),
     directory = None,
-    streams = Empty.empty()
+    streams = Streams.every(Time.seconds(25))
   )
 }
 
@@ -226,20 +206,11 @@ put[State<Edge>](Enrolled device) {
 
 /// Takes a device out, for good.
 forget[State<Edge>, Callers](PublicKey publicKey) {
-  audience = AboutNeighbours(publicKey)
-  match Map.get(State.get().streams, audience) {
-    Some(stream) -> Callers.tell(stream.ticket, Over),
-    None -> ()
-  }
+  streams = Streams.end(State.get().streams, AboutNeighbours(publicKey))
   State.update((edge) -> Edge(
     ...edge,
     enrolled = Map.remove(edge.enrolled, publicKey),
     rotations = Map.remove(edge.rotations, publicKey),
-    streams = Map.remove(edge.streams, audience)
+    streams
   ))
-}
-
-/// Why the edge does not do what it is asked, in words for whoever reads the device's log.
-a refuse[Fail<RpcError>](Status status, String message) {
-  fail(RpcError(status, message))
 }

@@ -1,19 +1,20 @@
 /// An edge for tests: events go in, and what it does comes out. Its time starts at `start`.
 
 import Island.Approval (SignedRoster, Trust)
+import Island.Calls (Delivery, Origin, Ticket, Told)
 import Island.Code
-import Island.Coordinator.Call (Origin)
-import Island.Coordinator.Edge (Delivery, Deployment, Edge, Enrolled, Secrets, Settings, Ticket)
-import Island.Coordinator.Methods
-import Island.Coordinator.Step (Event)
+import Island.Coordinator.Edge (Deployment, Edge, Enrolled, Secrets, Settings)
+import Island.Coordinator.Served (EdgeMethod)
+import Island.Coordinator.Step (News)
 import Island.EdgeLink
 import Island.LockKey (Role)
 import Island.Pool (Pool)
 import Island.Roster (Member, Policy, Roster)
 import Island.RosterMessage
+import Island.Serving (Event)
 import Island.TestKeys (Signer)
 import Island.Wire
-import Lib.Ip (Ip)
+import Lib.Ip (Endpoint, Ip)
 import Lib.Key (Key)
 import Lib.MlKem
 import Lib.Protobuf (Message, ProtobufError)
@@ -126,7 +127,7 @@ a on[r](Edge edge, a fn[State<Edge>, r]() action) {
 }
 
 /// What the callers are told when this happens, so many seconds after the start.
-Array<Told> happens[State<Edge>, Go](Int second, Event event) {
+Array<Told> happens[State<Edge>, Go](Int second, Event<News, EdgeMethod> event) {
   edge = State.get()
   (told, after) = Random.runSeeded(1, () -> match Step.step(edge, later(second), event) {
     Deployment.configured() -> None,
@@ -138,8 +139,6 @@ Array<Told> happens[State<Edge>, Go](Int second, Event event) {
   State.update((_) -> after)
   told
 }
-
-type Told = (Ticket, Delivery)
 
 /// Calls a method as a device, with the proof of its link.
 Array<Told> asks[Message<q>, State<Edge>, Go](
@@ -179,7 +178,7 @@ Array<Told> calls[Message<q>, State<Edge>, Go](
   q request
 ) {
   method =
-    TestKeys.found(Foldable.find(Methods.island ++ Methods.enrolment, (one) -> one.path == path))
+    TestKeys.found(Foldable.find(Served.island ++ Served.enrolment, (one) -> one.path == path))
   bytes = Protobuf.encode(request)
   happens(second, Called(ticket = Ticket(ticket), origin, method, request = bytes))
 }
@@ -217,8 +216,8 @@ Array<Wire.WatchMembersResponse> shown(Array<Told> told, Int ticket) {
 }
 
 /// The interface with these peers, each last heard at that time.
-Event looked(Array<(Enrolled, Option<Instant>)> peers) {
-  Looked(Functor.map(peers, ((device, handshake)) -> peer(device, handshake)))
+Event<News, EdgeMethod> looked(Array<(Enrolled, Option<Instant>)> peers) {
+  Happened(Looked(Functor.map(peers, ((device, handshake)) -> peer(device, handshake))))
 }
 
 Peer peer(Enrolled device, Option<Instant> handshake) {
@@ -235,7 +234,10 @@ Peer peer(Enrolled device, Option<Instant> handshake) {
 }
 
 Origin _from(Int second, Ip address, Key base, String path) {
-  Address(address, proof = EdgeLink.callHeader(base, path, later(second)))
+  Network(
+    from = Endpoint(ip = address, port = 40000),
+    proof = EdgeLink.callHeader(base, path, later(second))
+  )
 }
 
 a _decoded[Message<a>](Bytes bytes) {

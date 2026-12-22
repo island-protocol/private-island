@@ -1,0 +1,70 @@
+/// The methods of the protocol that the edge serves: who may call each, and what answers it.
+
+import Island.Calls (Call)
+import Island.Coordinator.Descriptors
+import Island.Coordinator.Edge (Audience, Deployment, Edge, Secrets)
+import Island.Coordinator.Identity (Identity, Standing)
+import Island.Coordinator.Joining
+import Island.Coordinator.LinkKeys
+import Island.Coordinator.Relay
+import Island.Coordinator.Rosters
+import Island.Coordinator.Shown
+import Island.Methods (Method)
+import Island.Streams
+import Island.Wire
+import Lib.Protobuf (Message)
+import Lib.Rpc (Streaming)
+import Std.Log (Log)
+import Std.Random (Random)
+
+/// What deciding about a call takes.
+type Deciding = [State<Edge>, Deployment, Secrets, Random, Log]
+
+type EdgeMethod = Method<Identity, Standing, Deciding>
+
+/// Served on the edge's island address and on its own socket.
+Array<EdgeMethod> island = [
+  _stream(Wire.islandWatchHub, [AsEdge, AsMember], (call) -> AboutHome(Identity.deviceOf(call))),
+  _stream(Wire.islandWatchPeers, [AsHome], (_) -> ToHome),
+  _stream(Wire.islandWatchMembers, [AsMember, AsWaiting], (call) -> match Identity.deviceOf(call) {
+    Some(publicKey) -> AboutNeighbours(publicKey),
+    None -> unreachable("a member or a waiting device has a key")
+  }),
+  Methods.unary(Wire.islandInvite, [AsEdge, AsMember], Joining.invite),
+  Methods.unary(Wire.islandMembers, [AsEdge, AsMember, AsWaiting], (call, _) -> Rosters.list(call)),
+  Methods.unary(Wire.islandRevoke, [AsEdge], (_, request) -> Rosters.revoke(request)),
+  Methods.unary(Wire.islandDismiss, [AsEdge, AsMember], (_, request) -> Rosters.dismiss(request)),
+  Methods.unary(Wire.islandRotate, [AsHome, AsMember, AsWaiting], LinkKeys.rotate),
+  Methods.unary(Wire.islandConfirm, [AsHome, AsMember, AsWaiting], LinkKeys.confirm),
+  Methods.unary(Wire.islandSign, [AsEdge, AsHome, AsMember], (_, request) -> Rosters.sign(request)),
+  Methods.unary(Wire.islandOfferLockKey, [AsEdge, AsMember], Rosters.offerLockKey),
+  // The answer to an offer is the other end's, whenever that comes.
+  Methods.later(Wire.islandPair, [AsHome, AsMember], Relay.offer),
+  Methods.unary(Wire.islandAnswer, [AsHome, AsMember], Relay.answer),
+  Methods.unary(Wire.islandOfferNetwork, [AsEdge, AsMember], (_, request) ->
+    Descriptors.offer(request)
+  ),
+  Methods.unary(Wire.islandPublish, [AsHome], (_, request) -> Shown.publish(request)),
+  Methods.unary(Wire.islandHistory, [AsEdge, AsMember, AsWaiting], Rosters.history),
+  Methods.unary(Wire.islandKeep, [AsHome], (_, request) -> Rosters.keep(request))
+]
+
+/// Served on the edge's public address, for a device that is not enrolled yet or whose link does
+/// not work.
+Array<EdgeMethod> enrolment = [
+  Methods.unary(Wire.enrolmentNetwork, [AsStranger], Joining.network),
+  Methods.unary(Wire.enrolmentEnrol, [AsStranger], Joining.enrol),
+  Methods.unary(Wire.enrolmentRejoin, [AsStranger], LinkKeys.rejoin)
+]
+
+// A stream of the edge asks nothing: who opens it is all there is to know.
+EdgeMethod _stream[Message<q>](
+  Streaming<q, a> method,
+  Array<Standing> callers,
+  Audience fn(Call<Identity>) audienceOf
+) {
+  Methods.stream(method, callers, (call, _) -> {
+    streams = Streams.open(State.get().streams, audienceOf(call), call.ticket, call.now)
+    State.update((edge) -> Edge(...edge, streams))
+  })
+}

@@ -1,20 +1,12 @@
 /// Who calls the edge.
 
-import Island.Coordinator.Edge (Edge, Enrolled, Ticket)
+import Island.Calls (Call, Origin)
+import Island.Coordinator.Edge (Edge, Enrolled)
 import Island.EdgeLink
 import Lib.Ip (Ip)
 import Lib.Key (Key)
 import Lib.X25519 (PublicKey)
 import Std.Time (Instant)
-
-/// A call, once it is known who makes it.
-type Call(Ticket ticket, Identity caller, Instant now)
-
-/// Where a call comes from. An address is a claim, and the header `island-call` its proof.
-type Origin =
-  /// The edge's own command line, over a socket that only root can open.
-  | OwnSocket
-  | Address(Ip address, String proof)
 
 type Identity = TheEdge | Home | Joined(Enrolled) | Stranger(Ip)
 
@@ -30,7 +22,8 @@ type Standing =
 Identity identify(Edge edge, Origin origin, String path, Instant now) {
   match origin {
     OwnSocket -> TheEdge,
-    Address(address, proof) -> {
+    Network(from, proof) -> {
+      address = from.ip
       isProven = (Key base) -> EdgeLink.provesCall(base, path, now, proof)
       device = Foldable.find(edge.enrolled, (one) -> one.address == address)
       match (device, edge.settings.hubBase) {
@@ -53,17 +46,9 @@ Standing standingOf(Edge edge, Identity identity) {
 }
 
 /// The key of the device that calls, `None` for the edge, home and strangers.
-Option<PublicKey> deviceOf(Call call) {
+Option<PublicKey> deviceOf(Call<Identity> call) {
   match call.caller {
     Joined(device) -> Some(device.publicKey),
     TheEdge | Home | Stranger(_) -> None
-  }
-}
-
-/// Where the call comes from, for the log.
-String nameOf(Origin origin) {
-  match origin {
-    OwnSocket -> "the edge itself",
-    Address(address, ...) -> Ip.format(address)
   }
 }

@@ -1,0 +1,90 @@
+/// The methods of the protocol that a server answers, as a table: the messages of each, who may
+/// call it, and the function that answers.
+
+import Island.Calls (Call, Callers, Delivery)
+import Lib.Protobuf (Message, ProtobufError)
+import Lib.Rpc (RpcError, Status, Streaming, Unary)
+import Std.Array
+import Std.Bytes (Bytes)
+
+/// `identity` says who calls, `standing` what they are to the server, and `r` what else answering
+/// takes.
+type Method<identity, standing, r>(
+  String path,
+  Bool isStream,
+  Array<standing> callers,
+  /// Reads the request and does what it asks.
+  fn[Callers, Fail<RpcError>, r](Call<identity>, Bytes) answer
+)
+
+/// A method that is answered at once.
+Method<identity, standing, r> unary[Message<q>, Message<a>](
+  Unary<q, a> method,
+  Array<standing> callers,
+  a fn[Callers, Fail<RpcError>, r](Call<identity>, q) answer
+) {
+  later(method, callers, (call, request) ->
+    Callers.tell(call.ticket, Answered(Ok(Protobuf.encode(answer(call, request)))))
+  )
+}
+
+/// A method whose answer comes when something else happens. `begin` keeps the ticket.
+Method<identity, standing, r> later[Message<q>](
+  Unary<q, a> method,
+  Array<standing> callers,
+  fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
+) {
+  _method(method.path, False, callers, begin)
+}
+
+/// A method that is answered with a stream. `open` keeps the ticket.
+Method<identity, standing, r> stream[Message<q>](
+  Streaming<q, a> method,
+  Array<standing> callers,
+  fn[Callers, Fail<RpcError>, r](Call<identity>, q) open
+) {
+  _method(method.path, True, callers, open)
+}
+
+/// Answers a call, or refuses it to who may not make it. Gives the refusal, for the log. What a call
+/// changed before it was refused stays.
+Option<RpcError> answer[Eq<standing>, Callers, r](
+  Method<identity, standing, r> method,
+  Call<identity> call,
+  standing caller,
+  Bytes request
+) {
+  outcome = try(() -> {
+    if !Array.contains(method.callers, caller) {
+      Calls.refuse(PermissionDenied, "this call is for approved island members")
+    }
+    method.answer(call, request)
+  })
+  match outcome {
+    Ok(()) -> None,
+    Err(refusal) -> {
+      Callers.tell(call.ticket, Answered(Err(refusal)))
+      Some(refusal)
+    }
+  }
+}
+
+Method<identity, standing, r> _method[Message<q>](
+  String path,
+  Bool isStream,
+  Array<standing> callers,
+  fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
+) {
+  Method(
+    path,
+    isStream,
+    callers,
+    answer = (call, bytes) -> begin(
+      call,
+      mapError(
+        () -> Protobuf.decode(bytes),
+        (error) -> RpcError(status = InvalidArgument, message = Protobuf.errorMessage(error))
+      )
+    )
+  )
+}

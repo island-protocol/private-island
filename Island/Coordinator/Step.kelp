@@ -1,14 +1,18 @@
 /// The whole of the coordinator as one function: from what it knows and what just happened to what
 /// it knows next, and what the callers are told.
 
-import Island.Coordinator.Call (Call, Origin, Standing)
+import Island.Calls (Call, Callers, Origin, Ticket, Told)
 import Island.Coordinator.Descriptors
-import Island.Coordinator.Edge (Callers, Delivery, Deployment, Edge, Secrets, Ticket)
+import Island.Coordinator.Edge (Deployment, Edge, Secrets)
+import Island.Coordinator.Identity (Standing)
 import Island.Coordinator.LinkKeys
-import Island.Coordinator.Methods (Method)
 import Island.Coordinator.Relay
-import Island.Coordinator.Streams
-import Lib.Rpc (RpcError, Status)
+import Island.Coordinator.Served (EdgeMethod)
+import Island.Coordinator.Shown
+import Island.Methods
+import Island.Serving (Event)
+import Island.Streams
+import Lib.Rpc
 import Lib.WireGuard (Peer)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -17,73 +21,58 @@ import Std.Map
 import Std.Random (Random)
 import Std.Time (Instant)
 
-type Event =
+/// What happens at the edge besides calls.
+type News =
   | Started
-  | Called(Ticket ticket, Origin origin, Method method, Bytes request)
-  /// The caller of a stream has the last message sent to it.
-  | Taken(Ticket)
-  /// The caller is gone, or its stream is.
-  | Left(Ticket)
   /// The peers of the edge's WireGuard, read once a second. This is also how time passes here:
   /// everything that waits for a moment is looked at then.
   | Looked(Array<Peer>)
 
 /// What follows from an event.
-(Array<(Ticket, Delivery)>, Edge) step[Deployment, Secrets, Random, Log](
+(Array<Told>, Edge) step[Deployment, Secrets, Random, Log](
   Edge edge,
   Instant now,
-  Event event
+  Event<News, EdgeMethod> event
 ) {
-  (((), told), after) = runState(edge, () -> runState([], () -> match _follow(event, now) {
-    Callers.tell(ticket, delivery) -> State.update((all) -> all ++ [(ticket, delivery)])
+  ((_, told), after) = runState(edge, () -> Calls.collected(() -> {
+    match event {
+      Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
+      Taken(ticket) ->
+        State.update((before) -> Edge(...before, streams = Streams.taken(before.streams, ticket))),
+      Left(ticket) -> {
+        Relay.withdraw(ticket)
+        State.update((before) -> Edge(...before, streams = Streams.left(before.streams, ticket)))
+      },
+      Happened(Started) -> Descriptors.announce(),
+      Happened(Looked(peers)) -> {
+        _locate(peers, now)
+        LinkKeys.heal(peers, now)
+        Relay.expire(now)
+      }
+    }
+    Shown.show(now)
   }))
   (told, after)
 }
 
-_follow[State<Edge>, Callers, Deployment, Secrets, Random, Log](Event event, Instant now) {
-  match event {
-    Started -> Descriptors.announce(),
-    Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
-    Taken(ticket) -> Streams.taken(ticket),
-    Left(ticket) -> {
-      Relay.withdraw(ticket)
-      Streams.close(ticket)
-    },
-    Looked(peers) -> {
-      _locate(peers, now)
-      LinkKeys.heal(peers, now)
-      Relay.expire(now)
-    }
-  }
-  Streams.show(now)
-}
-
-// What a call changed before it was refused stays: an attempt counts, and a proposal waits.
 _answer[State<Edge>, Callers, Deployment, Secrets, Random, Log](
   Ticket ticket,
   Origin origin,
-  Method method,
+  EdgeMethod method,
   Bytes request,
   Instant now
 ) {
   edge = State.get()
-  caller = Call.identify(edge, origin, method.path, now)
-  isOpenToAll = Array.contains(method.callers, AsStranger)
-  outcome = try(() -> {
-    if !Array.contains(method.callers, Call.standingOf(edge, caller)) {
-      Edge.refuse(PermissionDenied, "this call is for approved island members")
-    }
-    method.answer(Call(ticket, caller, now), request)
-  })
-  refusal = match outcome {
-    Ok(()) -> "",
-    Err(error) -> {
-      Callers.tell(ticket, Answered(Err(error)))
-      ", refused: ${Rpc.errorMessage(error)}"
-    }
+  caller = Identity.identify(edge, origin, method.path, now)
+  standing = Identity.standingOf(edge, caller)
+  refusal = match Methods.answer(method, Call(ticket, caller, now), standing, request) {
+    Some(error) -> ", refused: ${Rpc.errorMessage(error)}",
+    None -> ""
   }
   // Anybody can make the others, as often as they like.
-  if !isOpenToAll { Log.info("${method.path} from ${Call.nameOf(origin)}${refusal}", []) }
+  if !Array.contains(method.callers, AsStranger) {
+    Log.info("${method.path} from ${Calls.nameOf(origin)}${refusal}", [])
+  }
 }
 
 // Notes where home and the devices are. WireGuard has authenticated every one of them.

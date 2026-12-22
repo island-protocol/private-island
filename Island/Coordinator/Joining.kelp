@@ -4,10 +4,11 @@
 /// Anybody on the internet can call this. So each address has ten attempts in ten minutes, and
 /// every refusal reads the same.
 
+import Island.Calls (Call)
 import Island.Code (Code, Token)
-import Island.Coordinator.Call (Call, Identity)
 import Island.Coordinator.Descriptors
 import Island.Coordinator.Edge (Deployment, Edge, Enrolled, Secrets)
+import Island.Coordinator.Identity (Identity)
 import Island.EdgeLink
 import Island.Invitations (Attempt, Invitation, Invitations, NotOpened, Place)
 import Island.InviteLink (InviteLink)
@@ -41,7 +42,7 @@ Duration attemptsLast = Time.minutes(10)
 
 /// Opens an invitation for a member, or for the edge's own command line.
 Wire.InviteResponse invite[State<Edge>, Deployment, Secrets, Random, Log, Fail<RpcError>](
-  Call call,
+  Call<Identity> call,
   Wire.InviteRequest request
 ) {
   Call(now, ...) = call
@@ -78,7 +79,7 @@ Wire.InviteResponse invite[State<Edge>, Deployment, Secrets, Random, Log, Fail<R
 
 /// Gives the network descriptor to a device that proves it holds an open invitation.
 Wire.NetworkResponse network[State<Edge>, Deployment, Log, Fail<RpcError>](
-  Call call,
+  Call<Identity> call,
   Wire.NetworkRequest request
 ) {
   _countAttempt(call)
@@ -94,7 +95,7 @@ Wire.NetworkResponse network[State<Edge>, Deployment, Log, Fail<RpcError>](
 
 /// Lets a device in that has an invitation: an address, and the first key of its link.
 Wire.EnrolResponse enrol[State<Edge>, Secrets, Log, Fail<RpcError>](
-  Call call,
+  Call<Identity> call,
   Wire.EnrolRequest request
 ) {
   _countAttempt(call)
@@ -111,7 +112,7 @@ Wire.EnrolResponse enrol[State<Edge>, Secrets, Log, Fail<RpcError>](
   if _isTaken(edge, name, publicKey) { _refuse() }
   address = match _addressAt(edge, place) {
     Some(address) -> address,
-    None -> Edge.refuse(ResourceExhausted, "the island has no free address")
+    None -> Calls.refuse(ResourceExhausted, "the island has no free address")
   }
 
   Encapsulated(secret, ciphertext) = Secrets.secretFor(kem)
@@ -133,25 +134,25 @@ Array<(String, Ip)> freeSlots(Edge edge) {
 Place _placeOf[Fail<RpcError>](Edge edge, Identity caller, Wire.InviteRequest request) {
   match caller {
     Joined(device) if Edge.isLimited(edge, device.address) ->
-      Edge.refuse(PermissionDenied, "a limited member cannot invite devices"),
+      Calls.refuse(PermissionDenied, "a limited member cannot invite devices"),
     else -> ()
   }
   if !String.isEmpty(request.slot) {
     match Map.get(edge.settings.limited, request.slot) {
       Some(address) if _claimed(edge, address) == Ok(address) -> Reserved(address),
-      Some(_) -> Edge.refuse(AlreadyExists, "this device has already joined"),
-      None -> Edge.refuse(NotFound, "no limited device has this name")
+      Some(_) -> Calls.refuse(AlreadyExists, "this device has already joined"),
+      None -> Calls.refuse(NotFound, "no limited device has this name")
     }
   } else if String.isEmpty(request.address) {
     FirstFree
   } else if caller != TheEdge {
-    Edge.refuse(PermissionDenied, "only the edge itself names an invitation's address")
+    Calls.refuse(PermissionDenied, "only the edge itself names an invitation's address")
   } else {
     match Functor.map(Ip.parse(request.address), (address) -> _claimed(edge, address)) {
       Some(Ok(address)) -> Reserved(address),
-      Some(Err(AddressTaken)) -> Edge.refuse(AlreadyExists, "the address is taken"),
-      Some(Err(OutsidePool)) -> Edge.refuse(InvalidArgument, "the address is outside the pool"),
-      None -> Edge.refuse(InvalidArgument, "the address is not an IP address")
+      Some(Err(AddressTaken)) -> Calls.refuse(AlreadyExists, "the address is taken"),
+      Some(Err(OutsidePool)) -> Calls.refuse(InvalidArgument, "the address is outside the pool"),
+      None -> Calls.refuse(InvalidArgument, "the address is not an IP address")
     }
   }
 }
@@ -247,7 +248,7 @@ _setInvitations[State<Edge>](Invitations invitations) {
   State.update((edge) -> Edge(...edge, invitations))
 }
 
-_countAttempt[State<Edge>, Fail<RpcError>](Call call) {
+_countAttempt[State<Edge>, Fail<RpcError>](Call<Identity> call) {
   source = match call.caller {
     Stranger(source) -> source,
     else -> _refuse()
@@ -257,7 +258,7 @@ _countAttempt[State<Edge>, Fail<RpcError>](Call call) {
   (count, since) = getOr(Map.get(recent, source), (0, call.now))
   State.update((edge) -> Edge(...edge, attempts = Map.insert(recent, source, (count + 1, since))))
   if count >= mostAttempts {
-    Edge.refuse(ResourceExhausted, "too many enrolment attempts; try again later")
+    Calls.refuse(ResourceExhausted, "too many enrolment attempts; try again later")
   }
 }
 
