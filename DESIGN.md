@@ -157,9 +157,9 @@ of the coordinator, without what a library takes over.
 
 The wrappers in Kelp's own `lib/` are not counted: every Kelp program shares them.
 
-**So the backend comes to about as many lines, 3 % more, not to 40 % fewer** as the
-first estimate had it, and what goes is what libraries do. The member and the machine
-came to about twice the Haskell's lines: each call to another machine is a value with
+**So the backend comes to about 11 % more lines, not to 40 % fewer** as the
+first estimate had it, and what goes is what libraries do. The member, the machine and
+home came to more than one and a half times the Haskell's lines: each call to another machine is a value with
 its report here, where the Haskell just calls. The coordinator, the first
 server, has 1,478 lines against 1,335 for the same work in Haskell; by characters,
 with its configuration, it was 7 % less. The difference:
