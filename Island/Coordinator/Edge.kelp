@@ -26,7 +26,6 @@ import Std.Set (Set)
 import Std.SortedMap (SortedMap)
 import Std.Time (Instant)
 
-///
 /// This is the truth, and the database and the edge's WireGuard follow it (`Island.Coordinator.Store`
 /// and `Island.Coordinator.Peers`).
 type Edge(

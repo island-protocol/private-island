@@ -50,10 +50,7 @@ Wire.SignResponse sign[State<Edge>, Callers, Log, Fail<RpcError>](Wire.SignReque
     rosters = SortedMap.insert(before.rosters, version, approved.signed),
     proposal = None
   ))
-  match approved.signed.carried {
-    Some(network) -> Descriptors.approve(network),
-    None -> ()
-  }
+  Foldable.forEach(approved.signed.carried, Descriptors.approve)
   removed = Array.filter(Map.keys(edge.enrolled), (key) ->
     Edge.isApproved(edge, key) && !Edge.isApproved(State.get(), key)
   )
@@ -187,10 +184,9 @@ SignedRoster _signedIn[Fail<RpcError>](Option<Wire.SignedRoster> message) {
 }
 
 Bool _isEnrolled(Edge edge, Member member) {
-  match Map.get(edge.enrolled, member.publicKey) {
-    Some(device) -> device.address == member.address,
-    None -> False
-  }
+  Foldable.any(Map.get(edge.enrolled, member.publicKey), (device) ->
+    device.address == member.address
+  )
 }
 
 Bool _isLimited(Edge edge, Identity caller) {

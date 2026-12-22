@@ -85,10 +85,9 @@ a _required[Fail<ConfigError>](_Section section, String name, Option<a> fn(Strin
 }
 
 Option<a> _optional[Fail<ConfigError>](_Section section, String name, Option<a> fn(String) read) {
-  match Array.last(_values(section, name)) {
-    Some(value) -> Some(orFail(read(value), Malformed(field = name))),
-    None -> None
-  }
+  Functor.map(Array.last(_values(section, name)), (value) ->
+    orFail(read(value), Malformed(field = name))
+  )
 }
 
 Array<a> _list[Fail<ConfigError>](_Section section, String name, Option<a> fn(String) read) {

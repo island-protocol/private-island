@@ -34,10 +34,7 @@ Streams<a, s> open[Hash<a>, Callers](
 
 /// Ends the stream of the audience, if it has one.
 Streams<a, s> end[Hash<a>, Callers](Streams<a, s> streams, a audience) {
-  match Map.get(streams.open, audience) {
-    Some(stream) -> Callers.tell(stream.ticket, Over),
-    None -> ()
-  }
+  Foldable.forEach(Map.get(streams.open, audience), (stream) -> Callers.tell(stream.ticket, Over))
   Streams(...streams, open = Map.remove(streams.open, audience))
 }
 

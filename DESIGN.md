@@ -28,8 +28,11 @@ is the machine the protocol calls the hub.
    `State.modify` takes: `(result, next)`.
 7. **An effect is small and named for the domain.** Its handler is the only place
    that touches the world.
-8. **Say it plainly.** No idiom a newcomer must decode: a `match` on an `Option`
-   rather than `Foldable.any` over it. Compare what identifies a thing, not the
+8. **Say it plainly.** Match on an `Option` when both cases say something. When
+   `None` means nothing, `None`, a default, a failure or `False`, use
+   `Foldable.forEach`, `Functor.map` or `Monad.flatMap`, `getOr`, `orFail`,
+   `Foldable.any`. Where that would need a lambda inside a lambda, match, and so
+   does a function that calls itself for `Some`. Compare what identifies a thing, not the
    whole of it. Several values that belong together are a record.
 9. **No layer that only passes on**, no option nobody uses.
 10. **Tests are the rules, one each**, named as sentences, through the public

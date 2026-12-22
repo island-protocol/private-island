@@ -2,6 +2,7 @@
 
 import Island.Destination
 import Island.TunnelConfig (TunnelConfig, TunnelPeer)
+import Island.Words
 import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
 import Std.Array
@@ -64,9 +65,9 @@ String changes(TunnelConfig before, TunnelConfig after, Ip edge) {
   })
   hasOtherKey = X25519.publicOf(before.privateKey) != X25519.publicOf(after.privateKey)
   said =
-    _when(hasOtherKey, "own key changed") ++
-    _when(before.addresses != after.addresses, "address now ${_listed(after.addresses)}") ++
-    _when(before.resolvers != after.resolvers, "resolver now ${_listed(after.resolvers)}") ++
+    Words.when(hasOtherKey, "own key changed") ++
+    Words.when(before.addresses != after.addresses, "address now ${_listed(after.addresses)}") ++
+    Words.when(before.resolvers != after.resolvers, "resolver now ${_listed(after.resolvers)}") ++
     _counted("added", Functor.map(added, (peer) -> nameOf(after, edge, peer))) ++
     _counted("removed", Functor.map(removed, (peer) -> _short(peer.publicKey))) ++
     Monad.flatMap(kept, ((old, new)) -> _peerChanges(old, new, nameOf(after, edge, new)))
@@ -80,9 +81,9 @@ Array<String> _peerChanges(TunnelPeer before, TunnelPeer after, String name) {
   }
   routes = if Array.isEmpty(after.allowed) { "none" } else { _listed(after.allowed) }
   hasOtherRoutes = Set.fromArray(before.allowed) != Set.fromArray(after.allowed)
-  _when(before.presharedKey != after.presharedKey, "key rotated for ${name}") ++
-    _when(before.endpoint != after.endpoint, "endpoint of ${name} now ${endpoint}") ++
-    _when(hasOtherRoutes, "routes of ${name} now ${routes}")
+  Words.when(before.presharedKey != after.presharedKey, "key rotated for ${name}") ++
+    Words.when(before.endpoint != after.endpoint, "endpoint of ${name} now ${endpoint}") ++
+    Words.when(hasOtherRoutes, "routes of ${name} now ${routes}")
 }
 
 // The bits of the narrowest of the peer's networks that hold the address, 0 when none does.
@@ -98,12 +99,8 @@ String _short(PublicKey key) {
   String.slice("${key}", 0, 8)
 }
 
-Array<String> _when(Bool isSo, String words) {
-  if isSo { [words] } else { [] }
-}
-
 Array<String> _counted(String what, Array<String> names) {
-  _when(!Array.isEmpty(names), "${Array.length(names)} ${what} (${String.join(names, ", ")})")
+  Words.when(!Array.isEmpty(names), "${Array.length(names)} ${what} (${String.join(names, ", ")})")
 }
 
 String _listed[Show<a>](Array<a> items) {

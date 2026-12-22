@@ -122,10 +122,7 @@ EdgeKeys _on(EdgeKeys keys, Key key, Array<Key> fallbacks, Instant now) {
 // A handshake on the key in use proves it. Without one the next key gets its turn, and this one goes
 // to the end.
 EdgeKeys _proven(EdgeKeys keys, Option<Instant> handshake, Instant now) {
-  isProven = match handshake {
-    Some(at) -> at > keys.since,
-    None -> False
-  }
+  isProven = Foldable.any(handshake, (at) -> at > keys.since)
   isOver = Time.add(keys.since, Links.silence) <= now && !Links.isFresh(handshake, now)
   others = Array.filter(_distinct(keys.fallbacks ++ [keys.base]), (key) -> key != keys.key)
   if isProven && !isOver {

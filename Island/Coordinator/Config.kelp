@@ -85,10 +85,9 @@ Config load[Go, Fail<ConfigError>](String path) {
     (Some(certificate), Some(key)) -> Some((certificate, key)),
     else -> None
   }
-  match tls {
-    Some((certificateFile, keyFile)) -> _ensureCertificate(certificateFile, keyFile),
-    None -> ()
-  }
+  Foldable.forEach(tls, ((certificateFile, keyFile)) ->
+    _ensureCertificate(certificateFile, keyFile)
+  )
   Config(
     settings = _settings(written),
     interface = written.interface,
@@ -183,8 +182,5 @@ _ensureCertificate[Go, Fail<ConfigError>](String certificateFile, String keyFile
 }
 
 Bool _isMissing[Go, Fail<FileError>](String path) {
-  match File.info(path) {
-    Some(found) -> found.size == 0,
-    None -> True
-  }
+  Foldable.all(File.info(path), (found) -> found.size == 0)
 }

@@ -3,6 +3,7 @@
 import Island.Destination
 import Island.Network (Edge, Hub, Machine, Network)
 import Island.Pool (Pool)
+import Island.Words
 import Lib.Ip
 import Std.Array
 import Std.String
@@ -36,45 +37,47 @@ Array<String> _machines(Array<Machine> before, Array<Machine> after) {
 }
 
 Array<String> _edge(Edge before, Edge after) {
-  _when(before.enrolment != after.enrolment, "Moves the edge's enrolment to ${after.enrolment}") ++
-    _when(before.certificate != after.certificate, "Replaces the edge's certificate") ++
-    _when(before.kem != after.kem, "Replaces the edge's enrolment key") ++
-    _when(before.publicKey != after.publicKey, "Replaces the edge's WireGuard key") ++
-    _when(before.address != after.address, "Moves the edge to ${after.address} on the island") ++
-    _when(
+  Words.when(
+    before.enrolment != after.enrolment,
+    "Moves the edge's enrolment to ${after.enrolment}"
+  ) ++
+    Words.when(before.certificate != after.certificate, "Replaces the edge's certificate") ++
+    Words.when(before.kem != after.kem, "Replaces the edge's enrolment key") ++
+    Words.when(before.publicKey != after.publicKey, "Replaces the edge's WireGuard key") ++
+    Words.when(
+      before.address != after.address,
+      "Moves the edge to ${after.address} on the island"
+    ) ++
+    Words.when(
       before.wireGuardPort != after.wireGuardPort,
       "Moves the edge's WireGuard port to ${after.wireGuardPort}"
     ) ++
-    _when(before.name != after.name, "Renames the edge to ${after.name}") ++
-    _when(before.port != after.port, "Moves the coordinator to port ${after.port}")
+    Words.when(before.name != after.name, "Renames the edge to ${after.name}") ++
+    Words.when(before.port != after.port, "Moves the coordinator to port ${after.port}")
 }
 
 Array<String> _hub(Hub before, Hub after) {
-  _when(before.publicKey != after.publicKey, "Replaces home's WireGuard key") ++
-    _when(before.address != after.address, "Moves home to ${after.address} on the island") ++
-    _when(before.directoryKey != after.directoryKey, "Replaces home's directory key") ++
-    _when(before.port != after.port, "Moves home's service to port ${after.port}")
+  Words.when(before.publicKey != after.publicKey, "Replaces home's WireGuard key") ++
+    Words.when(before.address != after.address, "Moves home to ${after.address} on the island") ++
+    Words.when(before.directoryKey != after.directoryKey, "Replaces home's directory key") ++
+    Words.when(before.port != after.port, "Moves home's service to port ${after.port}")
 }
 
 Array<String> _rest(Network before, Network after) {
   Pool(first, last) = after.pool
   startsElsewhere = before.floor != after.floor || before.firstRoster != after.firstRoster
-  _when(
+  Words.when(
     before.subnet != after.subnet,
     "Changes the island's subnet to /${Ip.bits(after.subnet)}"
   ) ++
-    _when(before.pool != after.pool, "Gives new devices addresses from ${first} to ${last}") ++
-    _when(
+    Words.when(before.pool != after.pool, "Gives new devices addresses from ${first} to ${last}") ++
+    Words.when(
       before.lockKeys != after.lockKeys,
       "Changes the lock keys a new device trusts before its first roster"
     ) ++
-    _when(startsElsewhere, "Changes the roster a new device starts from")
+    Words.when(startsElsewhere, "Changes the roster a new device starts from")
 }
 
 String _nameOf(Machine machine) {
   if String.isEmpty(machine.name) { "without a name" } else { machine.name }
-}
-
-Array<String> _when(Bool isSo, String words) {
-  if isSo { [words] } else { [] }
 }

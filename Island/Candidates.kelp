@@ -37,10 +37,8 @@ Bool isPrivate(Ip ip) {
 
 /// Whether two addresses are likely on one network: they share a /24, or a /64 in IPv6.
 Bool isNear(Ip one, Ip other) {
-  match Ip.prefix(one, if Ip.isV4(one) { 24 } else { 64 }) {
-    Some(network) -> Ip.contains(network, other),
-    None -> False
-  }
+  shared = Ip.prefix(one, if Ip.isV4(one) { 24 } else { 64 })
+  Foldable.any(shared, (network) -> Ip.contains(network, other))
 }
 
 /// The endpoint at which home saw a device, when it is one to try. A private one is no use unless
