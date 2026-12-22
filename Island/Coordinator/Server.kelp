@@ -1,23 +1,18 @@
 /// The running coordinator. One task owns what the edge knows: it takes one event after the other,
-/// asks `Step` what follows, and does it before the next. Every call is a task that sends an event
-/// and waits for what comes back.
+/// asks `Step` what follows, and brings the disk and WireGuard in line before anybody is answered.
+/// Every call is a task that sends an event and waits for what comes back.
 
-import Island.Code
-import Island.Coordinator.Call (Arrival, Caller, Enrolment, Question)
+import Island.Coordinator.Call (Origin)
 import Island.Coordinator.Config (Config)
-import Island.Coordinator.Edge (Action, Change, Deployment, Edge, Enrolled, Ticket)
-import Island.Coordinator.Step (Event, Peer)
+import Island.Coordinator.Edge (Delivery, Deployment, Edge, Secrets, Ticket)
+import Island.Coordinator.Methods (Method)
+import Island.Coordinator.Peers
+import Island.Coordinator.Step (Event)
 import Island.Coordinator.Store
-import Island.Links (Reading)
-import Island.Sealed (Purpose)
-import Island.Wire
-import Lib.Ip
-import Lib.MlKem (StoredKey)
-import Lib.Protobuf (Message, ProtobufError)
+import Lib.Protobuf (Message)
 import Lib.Rpc (Listen, Route, RpcError, Status, Streaming, Unary)
-import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
-import Lib.WireGuard (Device, DeviceChange, PeerSettings, WireGuard)
+import Lib.WireGuard (DeviceChange, PeerChange, WireGuard)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Chan (Chan)
@@ -31,13 +26,14 @@ import Std.Time (Clock)
 type ServerError = NotStored(SqliteError) | NotServed(RpcError)
 
 /// What the owner is told, with the mailbox of the call that waits for what comes of it.
-type _Letter = _Happened(Event event, Option<(Ticket, _Mailbox)> from) | _TimeToLook
+type _Letter = Happened(Event event, Option<(Ticket, _Mailbox)> from) | TimeToLook
 
-type _Mailbox = Chan<_Delivery>
+type _Mailbox = Chan<Delivery>
 
-type _Delivery = _Answered(Result<RpcError, Bytes>) | _More(Bytes) | _Over
+/// What the owner keeps between events.
+type _Open(Edge edge, Map<Ticket, _Mailbox> mailboxes)
 
-/// An answer that is a message already.
+/// A message as its bytes, which `Methods` reads and writes.
 type _Encoded(Bytes bytes)
 
 instance Message<_Encoded> {
@@ -45,22 +41,31 @@ instance Message<_Encoded> {
   fromBytes(bytes) { _Encoded(bytes) }
 }
 
+/// What the server works with.
+type Working = [
+  Async,
+  Sqlite,
+  WireGuard,
+  Deployment,
+  Secrets,
+  Clock,
+  Random,
+  Log,
+  Fail<ServerError>
+]
+
 /// Serves devices, home and the edge's own command line until the program is told to stop.
-run[Go, Async, Sqlite, WireGuard, Deployment, Clock, Random, Log, Fail<ServerError>](
-  Config config,
-  StoredKey kem,
-  Edge edge
-) {
+run[Go, Working](Config config, Edge edge) {
   letters = Chan.make(64)
-  island = _islandRoutes(letters)
   servers = [
-    (config.devices, island),
-    (config.home, island),
-    (config.ownSocket, island),
-    (config.enrolment, _enrolmentRoutes(letters, kem))
+    (config.devices, Methods.island),
+    (config.home, Methods.island),
+    (config.ownSocket, Methods.island),
+    (config.enrolment, Methods.enrolment)
   ]
   _ = runState(0, () -> Task.scope(() -> {
-    Foldable.forEach(servers, ((listen, routes)) -> {
+    Foldable.forEach(servers, ((listen, methods)) -> {
+      routes = Functor.map(methods, (method) -> _route(letters, method))
       _ = Task.spawn(() -> mapError(() -> Rpc.serve(listen, Rpc.defaults, routes), NotServed))
       ()
     })
@@ -69,9 +74,8 @@ run[Go, Async, Sqlite, WireGuard, Deployment, Clock, Random, Log, Fail<ServerErr
       () -> letters,
       Chan.close,
       (_) -> {
-        (actions, begun) = Step.begin(edge)
-        _perform(actions, config.interface, Empty.empty())
-        _own(letters, config.interface, begun, Empty.empty())
+        open = _Open(edge, mailboxes = Empty.empty())
+        _own(letters, config.interface, _follow(Started, config.interface, open))
       }
     )
   }))
@@ -87,238 +91,104 @@ String errorMessage(ServerError error) {
 
 // WireGuard announces nothing about handshakes, so its interface is read once a second.
 _keepLooking[Async](Chan<_Letter> letters) {
-  if Chan.send(letters, _TimeToLook) {
+  if Chan.send(letters, TimeToLook) {
     Task.sleep(Time.seconds(1))
     _keepLooking(letters)
   }
 }
 
-_own[Async, Sqlite, WireGuard, Deployment, Clock, Random, Log, Fail<ServerError>](
-  Chan<_Letter> letters,
-  String interface,
-  Edge edge,
-  Map<Ticket, _Mailbox> mailboxes
-) {
+_own[Working](Chan<_Letter> letters, String interface, _Open open) {
   match Chan.receive(letters) {
     None -> (),
-    Some(_TimeToLook) -> match WireGuard.read(interface) {
+    Some(TimeToLook) -> match WireGuard.read(interface) {
       Ok(device) -> {
-        after = _follow(Looked(_peersOf(device)), interface, edge, mailboxes)
-        _own(letters, interface, after, mailboxes)
+        _ = _change(interface, Peers.repairs(open.edge, device.peers))
+        _own(letters, interface, _follow(Looked(device.peers), interface, open))
       },
       Err(error) -> {
         Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
-        _own(letters, interface, edge, mailboxes)
+        _own(letters, interface, open)
       }
     },
-    Some(_Happened(event, from)) -> {
-      open = match (event, from) {
-        (_, Some((ticket, mailbox))) -> Map.insert(mailboxes, ticket, mailbox),
-        (Left(ticket), None) -> Map.remove(mailboxes, ticket),
-        else -> mailboxes
+    Some(Happened(event, from)) -> {
+      mailboxes = match (event, from) {
+        (_, Some((ticket, mailbox))) -> Map.insert(open.mailboxes, ticket, mailbox),
+        (Left(ticket), None) -> Map.remove(open.mailboxes, ticket),
+        else -> open.mailboxes
       }
-      after = _follow(event, interface, edge, open)
-      _own(letters, interface, after, open)
+      _own(letters, interface, _follow(event, interface, _Open(...open, mailboxes)))
     }
   }
 }
 
-Edge _follow[Async, Sqlite, WireGuard, Deployment, Clock, Random, Log, Fail<ServerError>](
-  Event event,
-  String interface,
-  Edge edge,
-  Map<Ticket, _Mailbox> mailboxes
-) {
-  (actions, after) = Step.step(edge, Clock.now(), event)
-  _perform(actions, interface, mailboxes)
-  after
+// A disk that fails stops the program, which starts again from what is there. A WireGuard that
+// fails is put right at the next look, and whoever waits is not told that all is well.
+_Open _follow[Working](Event event, String interface, _Open open) {
+  (told, edge) = Step.step(open.edge, Clock.now(), event)
+  mapError(() -> Store.save(open.edge, edge), NotStored)
+  isInLine = _change(interface, Peers.between(open.edge, edge))
+  Foldable.forEach(told, ((ticket, delivery)) -> match (Map.get(open.mailboxes, ticket), delivery) {
+    (Some(mailbox), Answered(Ok(_))) if !isInLine -> _put(mailbox, Answered(Err(_notInLine))),
+    (Some(mailbox), _) -> _put(mailbox, delivery),
+    (None, _) -> ()
+  })
+  _Open(...open, edge)
 }
 
-// What a reply promises is on disk and in the kernel before it goes out. A disk that fails stops
-// the program, which starts again from what is there.
-_perform[Async, Sqlite, WireGuard, Log, Fail<ServerError>](
-  Array<Action> actions,
-  String interface,
-  Map<Ticket, _Mailbox> mailboxes
-) {
-  changes = Array.filterMap(actions, (action) -> match action {
-    Save(change) -> Some(change),
-    else -> None
-  })
-  if !Array.isEmpty(changes) { mapError(() -> Store.save(changes), NotStored) }
-  deliver = (Ticket ticket, _Delivery delivery) -> match Map.get(mailboxes, ticket) {
-    Some(mailbox) -> {
-      _ = Chan.send(mailbox, delivery)
-      ()
-    },
-    None -> ()
-  }
-  _ = Foldable.fold(actions, True, (isDone, action) -> match action {
-    Save(_) -> isDone,
-    SetPeer(device) -> _setPeer(interface, device) && isDone,
-    SetHubKey(publicKey, key) ->
-      _change(
-        interface,
-        WireGuard.SetPeer(
-          publicKey,
-          settings = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key))
-        )
-      ) &&
-      isDone,
-    RemovePeer(publicKey) -> _change(interface, WireGuard.RemovePeer(publicKey)) && isDone,
-    Reply(ticket, message) -> {
-      deliver(ticket, _Answered(if isDone { message } else { Err(_notDone) }))
-      isDone
-    },
-    Send(ticket, message) -> {
-      deliver(ticket, _More(message))
-      isDone
-    },
-    EndStream(ticket) -> {
-      deliver(ticket, _Over)
-      isDone
-    },
-    Say(line) -> {
-      Log.info(line, [])
-      isDone
-    }
-  })
+_put[Async](Chan<a> channel, a value) {
+  _ = Chan.send(channel, value)
   ()
 }
 
-RpcError _notDone = RpcError(status = Internal, message = "the edge could not change its WireGuard")
-
-Bool _setPeer[WireGuard, Log](String interface, Enrolled device) {
-  settings = PeerSettings(
-    ...WireGuard.unchanged,
-    presharedKey = Some(device.key),
-    allowed = Some([Ip.alone(device.address)])
-  )
-  _change(interface, WireGuard.SetPeer(publicKey = device.publicKey, settings))
-}
-
-Bool _change[WireGuard, Log](String interface, WireGuard.PeerChange change) {
-  match WireGuard.change(
-    interface,
-    DeviceChange(privateKey = None, listenPort = None, peers = [change])
-  ) {
-    Ok(()) -> True,
-    Err(error) -> {
-      Log.error("a peer was not changed: ${WireGuard.errorMessage(error)}", [])
-      False
+Bool _change[WireGuard, Log](String interface, Array<PeerChange> peers) {
+  if Array.isEmpty(peers) {
+    True
+  } else {
+    match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
+      Ok(()) -> {
+        Log.info("changed ${Array.length(peers)} peers of ${interface}", [])
+        True
+      },
+      Err(error) -> {
+        Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
+        False
+      }
     }
   }
 }
 
-Array<Peer> _peersOf(Device device) {
-  Functor.map(device.peers, (peer) -> Peer(
-    reading = Reading(peer = peer.publicKey, endpoint = peer.endpoint, handshake = peer.handshake),
-    allowed = peer.allowed,
-    key = peer.presharedKey
-  ))
-}
+RpcError _notInLine =
+  RpcError(status = Internal, message = "the edge could not change its WireGuard")
 
 // ---------------------------------------------------------------------------
 // Calls
 
-Array<Route<[State<Int>]>> _islandRoutes(Chan<_Letter> letters) {
-  [
-    _stream(letters, Wire.islandWatchHub, WatchHub),
-    _stream(letters, Wire.islandWatchPeers, WatchPeers),
-    _stream(letters, Wire.islandWatchMembers, WatchMembers),
-    _call(letters, Wire.islandInvite, (request) -> Invite(request, code = Code.random())),
-    _call(letters, Wire.islandMembers, (_) -> Members),
-    _call(letters, Wire.islandRevoke, (request) -> Revoke(request)),
-    _call(letters, Wire.islandDismiss, (request) -> Dismiss(request)),
-    _call(letters, Wire.islandRotate, (request) ->
-      Rotate(Functor.map(MlKem.parse(request.kemPublicKey), MlKem.encapsulate))
-    ),
-    _call(letters, Wire.islandConfirm, (request) -> Confirm(request)),
-    _call(letters, Wire.islandSign, (request) -> Sign(request)),
-    _call(letters, Wire.islandOfferLockKey, (request) -> OfferLockKey(request)),
-    _call(letters, Wire.islandPair, (request) -> Pair(request)),
-    _call(letters, Wire.islandAnswer, (request) -> Answer(request)),
-    _call(letters, Wire.islandOfferNetwork, (request) -> OfferNetwork(request)),
-    _call(letters, Wire.islandPublish, (request) -> Publish(request)),
-    _call(letters, Wire.islandHistory, (request) -> History(request)),
-    _call(letters, Wire.islandKeep, (request) -> Keep(request))
-  ]
-}
-
-Array<Route<[State<Int>]>> _enrolmentRoutes(Chan<_Letter> letters, StoredKey kem) {
-  [
-    _arrival(letters, Wire.enrolmentNetwork, (request) -> Network(request)),
-    _arrival(letters, Wire.enrolmentEnrol, (request) -> Enrol(_opened(kem, request))),
-    _arrival(letters, Wire.enrolmentRejoin, (request) -> Rejoin(request))
-  ]
-}
-
-// The device's secrets, and what its answer needs.
-Option<Enrolment> _opened[Go](StoredKey kem, Wire.EnrolRequest request) {
-  shared = MlKem.openStored(kem, request.edgeKemCiphertext)
-  message = Monad.flatMap(shared, (key) -> Sealed.open([key], EnrolRequest, request.sealed))
-  secrets = Monad.flatMap(message, _secretsIn)
-  device = Monad.flatMap(secrets, (found) -> MlKem.parse(found.kemPublicKey))
-  match (shared, secrets, device) {
-    (Some(key), Some(found), Some(publicKey)) -> Some(Enrolment(
-      secrets = found,
-      link = MlKem.encapsulate(publicKey),
-      shared = key,
-      nonce = Sealing.random()
-    )),
-    else -> None
+Route<[State<Int>]> _route(Chan<_Letter> letters, Method method) {
+  called = (Rpc.Call call, _Encoded request) -> {
+    origin = match call.caller {
+      Rpc.Remote(endpoint) ->
+        Address(address = endpoint.ip, proof = getOr(Map.get(call.headers, "island-call"), "")),
+      Rpc.Local -> OwnSocket
+    }
+    (Ticket ticket) -> Called(ticket, origin, method, request = request.bytes)
   }
-}
-
-Option<Wire.EnrolSecrets> _secretsIn(Bytes message) {
-  Result<ProtobufError, Wire.EnrolSecrets> read = try(() -> Protobuf.decode(message))
-  match read {
-    Ok(secrets) -> Some(secrets),
-    Err(_) -> None
-  }
-}
-
-Route<[State<Int>]> _call[Message<q>](
-  Chan<_Letter> letters,
-  Unary<q, a> method,
-  Question fn[Go](q) questionIn
-) {
-  Unary<q, _Encoded> encoded = Unary(path = method.path)
-  Rpc.unary(encoded, (call, request) -> {
-    (caller, question) = (_callerOf(call), questionIn(request))
-    _answerTo(letters, (ticket) -> Asked(ticket, caller, method = method.path, question))
-  })
-}
-
-Route<[State<Int>]> _arrival[Message<q>](
-  Chan<_Letter> letters,
-  Unary<q, a> method,
-  Arrival fn[Go](q) arrivalIn
-) {
-  Unary<q, _Encoded> encoded = Unary(path = method.path)
-  Rpc.unary(encoded, (call, request) -> match call.caller {
-    Rpc.Remote(endpoint) -> {
-      arrival = arrivalIn(request)
-      _answerTo(letters, (ticket) -> Arrived(ticket, source = endpoint.ip, arrival))
-    },
-    Rpc.Local -> fail(_stopping)
-  })
-}
-
-Route<[State<Int>]> _stream[Message<q>](
-  Chan<_Letter> letters,
-  Streaming<q, a> method,
-  Question question
-) {
-  Streaming<q, _Encoded> encoded = Streaming(path = method.path)
-  Rpc.streaming(encoded, (call, _, send) -> {
-    caller = _callerOf(call)
-    _withMailbox(
-      letters,
-      (ticket) -> Asked(ticket, caller, method = method.path, question),
-      (ticket, mailbox) -> _passOn(letters, ticket, mailbox, send)
+  if method.isStream {
+    Streaming<_Encoded, _Encoded> stream = Streaming(path = method.path)
+    Rpc.streaming(stream, (call, request, send) ->
+      _withMailbox(letters, called(call, request), (ticket, mailbox) ->
+        _passOn(letters, ticket, mailbox, send)
+      )
     )
-  })
+  } else {
+    Unary<_Encoded, _Encoded> unary = Unary(path = method.path)
+    Rpc.unary(unary, (call, request) -> _withMailbox(letters, called(call, request), (_, mailbox) ->
+      match Chan.receive(mailbox) {
+        Some(Answered(Ok(bytes))) -> _Encoded(bytes),
+        Some(Answered(Err(refusal))) -> fail(refusal),
+        else -> fail(RpcError(status = Unavailable, message = "the coordinator is stopping"))
+      }
+    ))
+  }
 }
 
 // Sends the caller every message, and tells the owner that it has it.
@@ -329,29 +199,18 @@ _passOn[Go, Async, Fail<RpcError>](
   fn[Go, Async, Fail<RpcError>](_Encoded) send
 ) {
   match Chan.receive(mailbox) {
-    Some(_More(bytes)) -> {
+    Some(More(bytes)) -> {
       send(_Encoded(bytes))
-      if Chan.send(letters, _Happened(event = Taken(ticket), from = None)) {
-        _passOn(letters, ticket, mailbox, send)
-      }
+      _put(letters, Happened(event = Taken(ticket), from = None))
+      _passOn(letters, ticket, mailbox, send)
     },
-    Some(_Answered(Err(refusal))) -> fail(refusal),
-    Some(_Answered(Ok(_))) | Some(_Over) | None -> ()
+    Some(Answered(Err(refusal))) -> fail(refusal),
+    Some(Answered(Ok(_))) | Some(Over) | None -> ()
   }
 }
 
-_Encoded _answerTo[Async, State<Int>, Fail<RpcError>](
-  Chan<_Letter> letters,
-  Event fn(Ticket) about
-) {
-  _withMailbox(letters, about, (_, mailbox) -> match Chan.receive(mailbox) {
-    Some(_Answered(Ok(bytes))) -> _Encoded(bytes),
-    Some(_Answered(Err(refusal))) -> fail(refusal),
-    else -> fail(_stopping)
-  })
-}
-
-// Sends the event, and says that the caller left when the action ends, however it does.
+// Sends the event, and says that the caller left when the action ends, however it does. The mailbox
+// has room for all that can come before the caller takes something: a message and the end.
 b _withMailbox[Async, State<Int>, r](
   Chan<_Letter> letters,
   Event fn(Ticket) about,
@@ -359,23 +218,9 @@ b _withMailbox[Async, State<Int>, r](
 ) {
   ticket = Ticket(State.modify((next) -> (next, next + 1)))
   mailbox = Chan.make(2)
-  post = (Event event, Option<(Ticket, _Mailbox)> from) -> {
-    _ = Chan.send(letters, _Happened(event, from))
-    ()
-  }
   using(
-    () -> post(about(ticket), Some((ticket, mailbox))),
-    (_) -> post(Left(ticket), None),
+    () -> _put(letters, Happened(event = about(ticket), from = Some((ticket, mailbox)))),
+    (_) -> _put(letters, Happened(event = Left(ticket), from = None)),
     (_) -> action(ticket, mailbox)
   )
 }
-
-Caller _callerOf(Rpc.Call call) {
-  match call.caller {
-    Rpc.Remote(endpoint) ->
-      Address(address = endpoint.ip, proof = getOr(Map.get(call.headers, "island-call"), "")),
-    Rpc.Local -> OwnSocket
-  }
-}
-
-RpcError _stopping = RpcError(status = Unavailable, message = "the coordinator is stopping")

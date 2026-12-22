@@ -35,6 +35,31 @@ filterMap", which does not compile either. Wished for: "import Std.Array first".
 line too long, and a line break inside the parentheses is a syntax error, "unclosed
 (". The module had to be written before each name instead.
 
+**Closing brackets take a fifth of the lines.** Of the coordinator's 1,694 lines, 370
+are only `)`, `}` or `),`. Each comes from a call whose arguments do not fit in 100
+characters, which then has a line for each argument and one for the bracket. Code
+that builds messages is mostly that. Worth trying: filling lines with arguments, or
+ending the last argument's line with the brackets.
+
+**A type that is a text has to say so to every library.** `Ip` has `parse` and
+`format`. JSON, a database column and a command-line option each want an instance of
+their own class, and a program cannot write one for a type and a class that are both
+the library's. JSON has it now for addresses and public keys; `Lib.Sqlite` has not,
+so `Store.kelp` has a second record of texts and two functions between the records.
+Wished for: one class, `Textual<a>`, with `parse` and `format`, that all of them use.
+
+**Two kinds of failure in one action.** `try(() -> ...)` takes the first `Fail` of
+the action's row, and which that is does not show in the code. With `Fail<A>` and
+`Fail<B>` in play, an annotation of the result did not choose the other one. The way
+out was one error type for the function.
+
+**An unused parameter needs a name.** `(Call _, Request request)` is refused, and so
+is `toJson(value, _)`, while a lambda takes `(_, request)`.
+
+**A name for the value of before.** `State.update((edge) -> ...)` is refused where
+`edge` is bound already, usually to `State.get()`, so the parameter is `before` or
+`current`, whichever reads less wrong.
+
 **A test cannot have a file of the project beside it.** Files from outside come
 through `testFiles` and the variable `KELP_TEST_FILES`, which outside the project's
 shell has to be set by hand.
@@ -43,6 +68,14 @@ shell has to be set by hand.
 `Option<Byte> fn[r](Int)`, `Some(b) if isEnd(byteAt) -> ...` is refused, since a
 guard must be pure and `r` could be anything. That is right, and the note says what
 to do, but every reader that is given to a function meets it.
+
+## Compiler bugs
+
+**A private variant type breaks builds one module at a time.** A type such as
+`type _Letter = _Happened(Event event) | _TimeToLook` compiles with `kelp build` and
+`kelp test`, and not under Nix: Go does not export names that begin with `_`, and
+the implementation is another Go package than the interface. Variants without the
+`_` get around it.
 
 ## Settled while writing
 

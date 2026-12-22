@@ -1,23 +1,22 @@
 /// The coordinator over real sockets and a real database, with a WireGuard that only remembers.
 
-import Island.Approval (Trust)
+import Island.Code
 import Island.Coordinator.Config (Config)
-import Island.Coordinator.Edge (Deployment, Edge, Settings)
+import Island.Coordinator.Edge (Deployment, Secrets)
 import Island.Coordinator.Server (ServerError)
 import Island.Coordinator.Store (StoreError)
-import Island.Pool (Pool)
-import Island.Roster (Policy)
+import Island.Coordinator.TestEdge
 import Island.TestKeys
 import Island.Wire
 import Lib.Ip (Endpoint)
 import Lib.MlKem
 import Lib.Rpc (Address, Connection, Listen, Options, RpcError, Security, SourcePort, Status, Target)
+import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
 import Lib.WireGuard (Device, WireGuard)
 import Std.File (FileError)
 import Std.Log (Log)
 import Std.Random (Random)
-import Std.Set
 import Std.String
 import Std.Task
 import Std.Time (Clock)
@@ -78,27 +77,24 @@ waitFor[Go, Async](String path) {
 serve[Go, Async](String folder, String socket) {
   local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
   config = Config(
-    settings,
+    settings = TestEdge.settings(),
     interface = "island",
     devices = local,
     home = local,
     ownSocket = UnixSocket(path = socket, mode = 0o600),
     enrolment = local,
     database = "${folder}/members.db",
-    kemFolder = folder,
-    hubKeyFile = None,
     network = None
   )
-  kem = MlKem.stored()
   stopped = try(() -> Sqlite.open(config.database, () -> try(() -> {
     edge = mapError(
       () -> {
         Store.prepare()
-        Store.load(settings)
+        Store.load(config.settings)
       },
       (StoreError error) -> NotStored(SqliteFailed(message = Store.errorMessage(error)))
     )
-    pretending(() -> Server.run(config, kem, edge))
+    pretending(() -> Server.run(config, edge))
   })))
   match stopped {
     Ok(Ok(())) -> (),
@@ -107,38 +103,17 @@ serve[Go, Async](String folder, String socket) {
   }
 }
 
-a pretending[Go, r](a fn[WireGuard, Deployment, Clock, Random, Log, r]() action) {
+a pretending[Go, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r]() action) {
   Time.runClock(() -> Random.run(() -> match action() {
     WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 0, peers = [])),
     WireGuard.change(_, _) -> Ok(()),
     Deployment.configured() -> None,
+    Secrets.code() -> Code.random(),
+    Secrets.nonce() -> Sealing.random(),
+    Secrets.secretFor(key) -> MlKem.encapsulate(key),
     Log.write(_, _, _) -> ()
   }))
 }
 
 Options options =
   Options(deadline = Some(Time.seconds(5)), headers = Empty.empty(), message = 65536)
-
-Settings settings = Settings(
-  hubKey = TestKeys.publicKey(1),
-  hubAddress = TestKeys.ip(1),
-  hubBase = None,
-  edgeKey = TestKeys.publicKey(3),
-  edgeAddress = TestKeys.ip(3),
-  host = "203.0.113.10",
-  wireGuardPort = 51820,
-  port = 7400,
-  prefix = 24,
-  dns = "10.20.0.1",
-  trust = Trust(
-    policy = Policy(
-      pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(20)),
-      reservedKeys = Set.fromArray([TestKeys.publicKey(1), TestKeys.publicKey(3)]),
-      reservedAddresses = Set.fromArray([TestKeys.ip(1), TestKeys.ip(3)]),
-      floor = 0
-    ),
-    genesis = [],
-    pinned = None
-  ),
-  limited = Empty.empty()
-)

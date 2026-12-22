@@ -1,7 +1,8 @@
 /// The streams that the edge keeps open: each caller is sent what concerns it at once, again
 /// whenever that changes, and otherwise often enough that a quiet stream means a lost one.
 
-import Island.Coordinator.Edge (Action, Audience, Edge, Plan, Stream, Ticket)
+import Island.Coordinator.Call (Call)
+import Island.Coordinator.Edge (Audience, Callers, Delivery, Edge, Stream, Ticket)
 import Island.Coordinator.Relay
 import Island.Coordinator.Rosters
 import Island.Limited
@@ -21,12 +22,18 @@ import Std.Time (Duration, Instant)
 Duration heartbeat = Time.seconds(25)
 
 /// Opens a stream, in place of the one that the audience had.
-open[State<Edge>, Plan](Audience audience, Ticket ticket, Instant now) {
+open[State<Edge>, Callers](Call call, Audience audience) {
   match Map.get(State.get().streams, audience) {
-    Some(old) -> Plan.add(EndStream(old.ticket)),
+    Some(old) -> Callers.tell(old.ticket, Over),
     None -> ()
   }
-  _set(audience, Stream(ticket, shown = None, at = now, isTaken = True))
+  _set(audience, Stream(ticket = call.ticket, shown = None, at = call.now, isTaken = True))
+}
+
+/// Keeps what home says of where everybody is, for the members' streams.
+Wire.PublishResponse publish[State<Edge>](Wire.PublishRequest request) {
+  State.update((edge) -> Edge(...edge, directory = request.directory))
+  Wire.PublishResponse
 }
 
 /// Forgets a stream whose caller went away.
@@ -48,14 +55,14 @@ taken[State<Edge>](Ticket ticket) {
 
 /// Sends every caller what it has not been shown yet, or what it was last shown when that is long
 /// ago.
-show[State<Edge>, Plan](Instant now) {
+show[State<Edge>, Callers](Instant now) {
   edge = State.get()
   Foldable.forEach(Map.toArray(edge.streams), ((audience, stream)) -> {
     current = _messageFor(edge, audience)
     isDue = Time.add(stream.at, heartbeat) <= now
     match current {
       Some(message) if stream.isTaken && (isDue || stream.shown != current) -> {
-        Plan.add(Send(ticket = stream.ticket, message))
+        Callers.tell(stream.ticket, More(message))
         _set(audience, Stream(...stream, shown = current, at = now, isTaken = False))
       },
       else -> ()

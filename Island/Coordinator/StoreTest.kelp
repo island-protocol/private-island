@@ -1,0 +1,54 @@
+/// What the edge knows outlives the program.
+
+import Island.Coordinator.Edge (Descriptors, Edge, Enrolled, LockKeyOwner)
+import Island.Coordinator.Store (StoreError)
+import Island.Coordinator.TestEdge
+import Island.Roster (NetworkDigest)
+import Island.TestKeys
+import Lib.Sqlite (SqliteError)
+import Std.Bytes (Bytes)
+import Std.Map
+import Std.SortedMap
+
+theEdgeIsAsItWasLeft[Test, Go, Async]() {
+  (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
+  empty = TestEdge.joinedBy([])
+  first = NetworkDigest(Bytes.fromString("first"))
+  roster = TestEdge.signed(TestEdge.firstRoster([ada]), [TestEdge.laptop])
+  full = Edge(
+    ...empty,
+    enrolled = TestEdge.joinedBy([ada, bob]).enrolled,
+    rosters = SortedMap.fromArray([(1, roster)]),
+    lockKeyOffers = Map.fromArray(
+      [(OfDevice(ada.publicKey), TestEdge.phone.key), (OfRecovery, TestEdge.laptop.key)]
+    ),
+    descriptors = Descriptors(
+      known = Map.fromArray([(first, Bytes.fromString("network"))]),
+      first = Some(first),
+      offered = []
+    )
+  )
+  moved = Enrolled(...ada, key = TestKeys.sharedKey(99), rejoined = Some(TestEdge.later(5)))
+  fewer = Edge(...full, enrolled = TestEdge.joinedBy([moved]).enrolled)
+  loaded = try(() -> Sqlite.inMemory(() -> try(() -> {
+    Store.prepare()
+    mapError(
+      () -> {
+        Store.save(empty, full)
+        Store.save(full, fewer)
+      },
+      (SqliteError error) -> Unavailable(error)
+    )
+    Store.load(empty.settings)
+  })))
+  match loaded {
+    Ok(Ok(edge)) -> {
+      Test.assert(edge.enrolled == fewer.enrolled)
+      Test.assertEqual(Some(roster), Functor.map(edge.approved, (approved) -> approved.signed))
+      Test.assertEqual(fewer.lockKeyOffers, edge.lockKeyOffers)
+      Test.assertEqual(fewer.descriptors, edge.descriptors)
+    },
+    Ok(Err(error)) -> Test.assertEqual("", Store.errorMessage(error)),
+    Err(error) -> Test.assertEqual("", Sqlite.errorMessage(error))
+  }
+}

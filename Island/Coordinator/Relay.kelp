@@ -1,8 +1,8 @@
 /// Pair offers and their answers, which the edge carries between two members or a member and home.
 /// Both prove themselves to the other end, so the edge can lose one and nothing else.
 
-import Island.Coordinator.Call (Identity)
-import Island.Coordinator.Edge (Action, Edge, PairOffer, Plan, Ticket)
+import Island.Coordinator.Call (Call, Identity)
+import Island.Coordinator.Edge (Callers, Delivery, Edge, PairOffer, Ticket)
 import Island.Limited
 import Island.Wire
 import Lib.MlKem
@@ -19,14 +19,9 @@ import Std.Time (Duration, Instant)
 Duration patience = Time.seconds(10)
 
 /// Shows the offer to its other end. The call stays open until that answers.
-offer[State<Edge>, Random, Fail<RpcError>](
-  Ticket ticket,
-  Identity caller,
-  Wire.PairRequest request,
-  Instant now
-) {
+offer[State<Edge>, Random, Fail<RpcError>](Call call, Wire.PairRequest request) {
   edge = State.get()
-  from = _keyOf(edge, caller)
+  from = _keyOf(edge, call)
   to = match X25519.parse(request.peerKey) {
     Some(peer) if peer != from && (peer == edge.settings.hubKey || Edge.isMember(edge, peer)) ->
       peer,
@@ -46,31 +41,29 @@ offer[State<Edge>, Random, Fail<RpcError>](
     proof = Bytes.slice(request.proof, 0, 32),
     issuedUnix = request.issuedUnix
   )
-  waiting = PairOffer(to, offer = relayed, ticket, made = now)
+  waiting = PairOffer(to, offer = relayed, ticket = call.ticket, made = call.now)
   State.update((before) ->
     Edge(...before, pairOffers = Map.insert(before.pairOffers, number, waiting))
   )
 }
 
 /// Takes the answer back to the call that made the offer.
-Wire.AnswerResponse answer[State<Edge>, Plan, Fail<RpcError>](
-  Identity caller,
+Wire.AnswerResponse answer[State<Edge>, Callers, Fail<RpcError>](
+  Call call,
   Wire.AnswerRequest request
 ) {
   edge = State.get()
-  answering = _keyOf(edge, caller)
+  answering = _keyOf(edge, call)
   match Map.get(edge.pairOffers, request.offer) {
     Some(offer) if offer.to == answering && Bytes.length(request.kemCiphertext) == 1088 -> {
       _drop([request.offer])
-      Plan.add(Reply(
-        ticket = offer.ticket,
-        message = Ok(Protobuf.encode(Wire.PairResponse(
-          kemCiphertext = request.kemCiphertext,
-          proof = request.proof,
-          ed25519Signature = request.ed25519Signature,
-          mlDsaSignature = request.mlDsaSignature
-        )))
-      ))
+      answer = Wire.PairResponse(
+        kemCiphertext = request.kemCiphertext,
+        proof = request.proof,
+        ed25519Signature = request.ed25519Signature,
+        mlDsaSignature = request.mlDsaSignature
+      )
+      Callers.tell(offer.ticket, Answered(Ok(Protobuf.encode(answer))))
       Wire.AnswerResponse
     },
     else -> Edge.refuse(NotFound, "no offer for this device has this number")
@@ -84,13 +77,13 @@ Array<Wire.PairOffer> offersFor(Edge edge, PublicKey publicKey) {
 }
 
 /// Gives up on the offers that waited too long. Whoever made one offers again at its next event.
-expire[State<Edge>, Plan](Instant now) {
+expire[State<Edge>, Callers](Instant now) {
   late = Map.filter(State.get().pairOffers, (_, one) -> Time.add(one.made, patience) <= now)
   _drop(Map.keys(late))
-  Foldable.forEach(late, (one) -> Plan.add(Reply(
-    ticket = one.ticket,
-    message = Err(RpcError(status = Unavailable, message = "the other side did not answer"))
-  )))
+  Foldable.forEach(late, (one) -> Callers.tell(
+    one.ticket,
+    Answered(Err(RpcError(status = Unavailable, message = "the other side did not answer")))
+  ))
 }
 
 /// Forgets the offer of a call whose caller went away.
@@ -100,11 +93,11 @@ withdraw[State<Edge>](Ticket ticket) {
   )
 }
 
-PublicKey _keyOf[Fail<RpcError>](Edge edge, Identity caller) {
-  match caller {
+PublicKey _keyOf[Fail<RpcError>](Edge edge, Call call) {
+  match call.caller {
     Home -> edge.settings.hubKey,
     Joined(device) -> device.publicKey,
-    TheEdge -> Edge.refuse(PermissionDenied, "only approved members pair")
+    TheEdge | Stranger(_) -> Edge.refuse(PermissionDenied, "only approved members pair")
   }
 }
 

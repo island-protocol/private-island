@@ -2,7 +2,7 @@
 /// from the other.
 
 import Island.Approval (Approved, SignedRoster)
-import Island.Coordinator.Edge (Change, Descriptors, Edge, Enrolled, LockKeyOwner, Settings)
+import Island.Coordinator.Edge (Descriptors, Edge, Enrolled, LockKeyOwner, Settings)
 import Island.LockKey (LockKey)
 import Island.Name
 import Island.Roster (NetworkDigest)
@@ -11,7 +11,7 @@ import Island.Wire
 import Lib.Ip
 import Lib.Key (Key)
 import Lib.Protobuf (ProtobufError)
-import Lib.Sqlite (Sqlite, SqliteError)
+import Lib.Sqlite (Sqlite, SqliteError, ToRow)
 import Lib.X25519
 import Std.Array
 import Std.Bytes (Bytes)
@@ -75,9 +75,12 @@ Edge load[Sqlite, Fail<StoreError>](Settings settings) {
   )
 }
 
-/// Writes the changes, all of them or none.
-save[Sqlite, Fail<SqliteError>](Array<Change> changes) {
-  Sqlite.transaction(() -> Foldable.forEach(changes, _write))
+/// Writes what the edge knows now and did not know before, all of it or nothing.
+save[Sqlite, Fail<SqliteError>](Edge before, Edge after) {
+  writes = _writes(before, after)
+  if !Array.isEmpty(writes) {
+    Sqlite.transaction(() -> Foldable.forEach(writes, (write) -> write()))
+  }
 }
 
 // The latest roster is the one in force, with the descriptor that it names.
@@ -93,40 +96,51 @@ String errorMessage(StoreError error) {
   }
 }
 
-_write[Sqlite, Fail<SqliteError>](Change change) {
-  _ = match change {
-    KeepDevice(device) -> Sqlite.execute(
-      "INSERT INTO members (public_key, name, address, hub_key, edge_key, edge_base, joined, rejoined) VALUES (:public_key, :name, :address, :hub_key, :edge_key, :edge_base, :joined, :rejoined)",
+Array<fn[Sqlite, Fail<SqliteError>]()> _writes(Edge before, Edge after) {
+  gone = Array.filter(Map.keys(before.enrolled), (key) -> !Map.contains(after.enrolled, key))
+  devices = Array.filter(Map.values(after.enrolled), (device) ->
+    Map.get(before.enrolled, device.publicKey) != Some(device)
+  )
+  // A roster or a descriptor never changes, so it is new when its version or digest is.
+  rosters = Array.filter(SortedMap.values(after.rosters), (signed) ->
+    !SortedMap.contains(before.rosters, signed.roster.version)
+  )
+  lockKeys = Array.filter(Map.toArray(after.lockKeyOffers), ((owner, key)) ->
+    Map.get(before.lockKeyOffers, owner) != Some(key)
+  )
+  descriptors = Array.filter(Map.toArray(after.descriptors.known), ((digest, _)) ->
+    !Map.contains(before.descriptors.known, digest)
+  )
+  Functor.map(gone, (key) -> () ->
+    _run("DELETE FROM members WHERE public_key = :key", (key = X25519.format(key)))
+  ) ++
+    Functor.map(devices, (device) -> () -> _run(
+      """
+        INSERT INTO members (public_key, name, address, hub_key, edge_key, edge_base, joined, rejoined)
+        VALUES (:public_key, :name, :address, :hub_key, :edge_key, :edge_base, :joined, :rejoined)
+        ON CONFLICT (public_key) DO UPDATE SET edge_key = excluded.edge_key, rejoined = excluded.rejoined
+        """,
       _member(device)
-    ),
-    Forget(publicKey) -> Sqlite.execute(
-      "DELETE FROM members WHERE public_key = :key",
-      (key = X25519.format(publicKey))
-    ),
-    Rekey(publicKey, key) -> Sqlite.execute(
-      "UPDATE members SET edge_key = :next WHERE public_key = :key",
-      (next = expose(Key.format(key)), key = X25519.format(publicKey))
-    ),
-    Rejoined(publicKey, issued) -> Sqlite.execute(
-      "UPDATE members SET edge_key = edge_base, rejoined = :issued WHERE public_key = :key",
-      (issued = issued, key = X25519.format(publicKey))
-    ),
-    KeepRoster(signed) -> Sqlite.execute(
-      "INSERT OR REPLACE INTO rosters (version, signed) VALUES (:version, :signed)",
+    )) ++
+    Functor.map(rosters, (signed) -> () -> _run(
+      "INSERT INTO rosters (version, signed) VALUES (:version, :signed)",
       (
         version = getOr(Int.fromUInt64(signed.roster.version), Bounded.maximum()),
         signed = Protobuf.encode(RosterMessage.toWire(signed))
       )
-    ),
-    KeepLockKey(owner, key) -> Sqlite.execute(
+    )) ++
+    Functor.map(lockKeys, ((owner, key)) -> () -> _run(
       "INSERT OR REPLACE INTO lock_offers (fingerprint, offered) VALUES (:owner, :key)",
       (owner = _ownerBytes(owner), key = Protobuf.encode(LockKey.toWire(key)))
-    ),
-    KeepDescriptor(digest = NetworkDigest(digest), bytes, isFirst) -> Sqlite.execute(
-      "INSERT OR IGNORE INTO networks (digest, network, first) VALUES (:digest, :network, :first)",
-      (digest = digest, network = bytes, first = isFirst)
-    )
-  }
+    )) ++
+    Functor.map(descriptors, ((NetworkDigest(digest) as name, network)) -> () -> _run(
+      "INSERT INTO networks (digest, network, first) VALUES (:digest, :network, :first)",
+      (digest = digest, network = network, first = after.descriptors.first == Some(name))
+    ))
+}
+
+_run[Sqlite, Fail<SqliteError>, ToRow<p>](String sql, p parameters) {
+  _ = Sqlite.execute(sql, parameters)
   ()
 }
 

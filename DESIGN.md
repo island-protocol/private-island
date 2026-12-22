@@ -38,26 +38,38 @@ is the machine the protocol calls the hub.
 
 ## Shape
 
-Every long-running program has the same three parts.
+Every long-running program has the same three parts. The coordinator is the first
+(`Island/Coordinator/`).
 
-- **The core** is pure: `(State, Array<Action>) step(State state, Instant now,
-  Event event)`, and `Option<Instant> deadline(State state)`, the next moment at
-  which time alone changes something.
-- **One owner task** holds the state. It waits in one place, for an event on its
-  channel or for the deadline, runs `step` and performs the actions in order, so
-  what a reply promises is on disk and in the kernel before the reply goes out.
-- **Sources and workers** are tasks that only send events: the RPC server, the
-  one WireGuard sampler, netlink, logind, file changes. A slow call to another
-  machine runs in a worker, and its result comes back as an event.
+- **The core** is one function, `step`: from the state, the moment and an event to
+  the next state and what the callers are told. It asks for what it cannot know,
+  such as an unguessable number or the operator's file, through small effects that a
+  test answers.
+- **One owner task** holds the state. It takes one event after the other and runs
+  `step`. **The state is the truth**: what to write to disk and what to change in
+  WireGuard is the difference between the state before and after, worked out in one
+  place for each. Only then does anybody get an answer, so what a reply promises is
+  on disk and in the kernel.
+- **Sources and workers** are tasks that only send events: the calls, netlink,
+  logind, file changes. A slow call to another machine runs in a worker, and its
+  result comes back as an event.
 
-A call from outside is an event with a ticket, answered by the action
-`Reply(ticket, ...)`; a stream is a ticket that gets several. Nothing else is
-shared, so there are no locks, no retry loops and no "changed" flags. Tests feed
-events and compare actions; time is an argument.
+**Time is an event too.** WireGuard announces nothing about handshakes, so its
+interface is read once a second, and everything that waits for a moment is looked at
+then. Nothing else keeps a clock.
+
+A call from outside is an event with a ticket, answered to that ticket, now or
+later; a stream is a ticket that gets several messages, the next only once its
+caller took the last. So nobody waits for a slow caller, and a slow one gets the
+state of now and not every one in between. **The methods of the protocol are one
+table**: the message types, who may call, and the function that answers.
+
+Nothing else is shared, so there are no locks, no retry loops and no "changed"
+flags. Tests send events and compare states; time is an argument.
 
 ## Programs
 
-| Program | State | Events | Actions |
+| Program | State | Events | What follows |
 |---|---|---|---|
 | `island-coordinator`, on the edge | members and their link keys, invitations, rosters, proposal, offers, rotations, attempts per source, last readings, open streams | a call, a WireGuard reading, a stream closed | store, set or remove a peer, send, reply, log |
 | `island-agent`, on the hub | roster history, members, pair keys (confirmed, pending), reported candidates, public address, edge link, open streams, SSH ledger | a call, a message or the end of `WatchPeers`, a reading, a network change, an address answer, drain keys changed | save, set, remove or restart a peer, call the edge, ask the address services, sign and send, reply, log |
@@ -86,7 +98,7 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 | A link goes silent or comes back | the sampler's transitions, a pure function of two readings |
 | Home's public address | news from the edge or netlink: ask both services, sign when they agree |
 | A machine's routes | worked out in `step`, changed only where they differ |
-| Backstops, the pairing ladder, key freshness | entries in `deadline`, each backstop logged when it fires |
+| Backstops, the pairing ladder, key freshness | moments in the state, looked at once a second, each backstop logged when it fires |
 
 ## Modules and size
 
@@ -100,13 +112,13 @@ Haskell is counted; "Kelp" is an estimate, to be replaced by real numbers.
 | Phrases and words | 177 | 25 | a library has BIP39 and its words |
 | Keys and crypto, with its C | 520 | 100 | OpenSSL bindings; Go has the algorithms |
 | Kernel: netlink, WireGuard, filter | 1,020 | 120 | the wire encoding of netlink and nftables |
-| Coordinator | 1,124 | 750 | shared variables, generation counters, table code |
+| Coordinator | 1,335 | **1,694** | shared variables, generation counters; see below |
 | Agent and log drain | 1,039 | 700 | the same, and the lock around WireGuard |
 | Member and machine | 994 | 600 | two sets of loops become one core; retry code |
 | SSH | 439 | 380 | the certificate parser |
 | Desktop helper | 1,090 | 650 | JSON written by hand, now derived |
 | Configuration, commands, install | 1,027 | 750 | flags repeated as records |
-| **Backend** | **8,618** | **5,455** | |
+| **Backend** | **8,829** | **6,399** | |
 | Go inside the apps | 369 | 200 | one packet reader for the filter and the resolver |
 | New wrappers in Kelp's own `lib/` | | 1,050 | for every Kelp program |
 
@@ -114,6 +126,23 @@ Haskell is counted; "Kelp" is an estimate, to be replaced by real numbers.
 Haskell it replaces, 139 of those the word list; the packet filter's rules are 51
 more. So pure rules do not shrink, as expected; the saving has to come from what
 surrounds them, which is not written yet. The message types are generated.
+
+**The coordinator is not smaller**, and the first estimate, 750, was wrong. It has
+1,694 lines, configuration and commands `run`, `invite` and `revoke` included,
+against 1,335 for the same work in Haskell without those, counted by module this
+time and not estimated. By characters it is 7 % less. The difference:
+
+- 370 of the lines, more than a fifth, hold nothing but closing brackets, against 38
+  in the Haskell. The formatter ends a line at 100 characters and gives each argument
+  its own when they do not fit; 143 lines of the Haskell are longer, up to 250.
+- Here an address, a key, a name and a time are types of their own. The Haskell
+  passes them as text, and checks them where somebody thought of it. Reading and
+  writing them at the edges of the program is code.
+
+What designing it again saved is the change written three times, once for the state,
+once for the disk and once for WireGuard, and the call named four times. The other
+estimates come from the same guess as the first, so the servers will likely be about
+as long as the Haskell ones too.
 
 ## Libraries
 
@@ -232,11 +261,26 @@ Each is a recommendation, open to a ruling.
 
 - A pin that is not four digits does not count as a wrong guess. It can match
   nothing, and the limit per source still counts it.
+- The coordinator takes over the database of a Haskell one that ran in its present
+  version. The older forms, which the Haskell converts at its start, it does not read.
+- The coordinator compares its WireGuard peers with its store every second, not once
+  a minute, and puts them right at once.
 - An address with leading zeros (`10.20.0.021`) is refused everywhere; the Haskell
   refuses it in a roster and takes it in a configuration.
 - A TCP packet from or to the edge whose header is cut off after the fields that the
   filter tests passes it, as it does in the kernel; the apps drop it today. Whoever
   receives such a packet drops it.
+
+## Missing in the coordinator
+
+- The certificate for enrolment, made at the first start. Until then it needs one
+  that exists, or enrolment without TLS.
+- Making its own tunnel, as `install` configures it. It refuses to start with one.
+- The check at the start that the network descriptor names the edge's own keys.
+- File modes: private files have the mode that the unit's `UMask` gives them.
+- The commands `install`, `locks`, `network`, `kem-keygen` and `offer-recovery`, the
+  QR code of an invitation, and options in any order.
+- Private island's machine tests.
 
 ## Questions about the protocol
 

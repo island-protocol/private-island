@@ -2,11 +2,13 @@
 /// together, and a signature counts only when both halves sign.
 
 import Island.Wire
+import Lib.Base64
 import Lib.Ed25519
 import Lib.Hash
 import Lib.Key (Key)
 import Lib.MlDsa
 import Std.Bytes (Bytes)
+import Std.Json (FromJson, JsonError)
 
 type LockKey(Ed25519.PublicKey ed25519, MlDsa.PublicKey mlDsa, String name, Role role)
 
@@ -72,4 +74,20 @@ Bool isSigned(LockKey key, Bytes message, Signature signature) {
   signer == fingerprintOf(key) &&
     Ed25519.isSigned(key.ed25519, message, ed25519) &&
     MlDsa.isSigned(key.mlDsa, message, mlDsa)
+}
+
+type _Written(String name, String ed25519, String mlDsa, Option<Bool> recovery)
+
+/// As configurations write a key, with its halves in base64.
+instance FromJson<LockKey> {
+  fromJson(value, options) {
+    _Written(name, ed25519, mlDsa, recovery) = FromJson.fromJson(value, options)
+    key = match (Base64.decode(ed25519), Base64.decode(mlDsa)) {
+      (Some(edBytes), Some(dsaBytes)) -> fromWire(
+        Wire.LockKey(ed25519 = edBytes, mlDsa = dsaBytes, name, recovery = getOr(recovery, False))
+      ),
+      else -> None
+    }
+    orFail(key, JsonMismatch(path = "", message = "expected a lock key"))
+  }
 }

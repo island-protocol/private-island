@@ -6,7 +6,7 @@
 /// approval, as those are that members bring.
 
 import Island.Approval (CarriedNetwork)
-import Island.Coordinator.Edge (Action, Change, Deployment, Descriptors, Edge, Plan)
+import Island.Coordinator.Edge (Deployment, Descriptors, Edge)
 import Island.Deployment (DeploymentError)
 import Island.Network (Network)
 import Island.NetworkChange
@@ -21,7 +21,7 @@ import Std.Log (Log)
 import Std.Map
 
 /// The descriptor in force, `None` when there is none yet or the edge does not have it.
-Option<Bytes> inForce[State<Edge>, Plan, Deployment]() {
+Option<Bytes> inForce[State<Edge>, Deployment, Log]() {
   edge = State.get()
   Descriptors(known, first, ...) = edge.descriptors
   named = Monad.flatMap(edge.approved, (approved) -> approved.signed.roster.network)
@@ -34,7 +34,7 @@ Option<Bytes> inForce[State<Edge>, Plan, Deployment]() {
 
 /// What waits for approval: the operator's descriptor when it says something else than the one in
 /// force, then those that members offered.
-Array<Bytes> offers[State<Edge>, Plan, Deployment]() {
+Array<Bytes> offers[State<Edge>, Deployment, Log]() {
   offered = State.get().descriptors.offered
   match _configuredOffer() {
     Some(bytes) -> [bytes] ++ Array.filter(offered, (other) -> other != bytes),
@@ -43,16 +43,17 @@ Array<Bytes> offers[State<Edge>, Plan, Deployment]() {
 }
 
 /// Says at the start what the operator's descriptor would change, when it waits for approval.
-announce[State<Edge>, Plan, Deployment]() {
+announce[State<Edge>, Deployment, Log]() {
   match _configuredOffer() {
     Some(bytes) -> {
-      Plan.add(Say(
-        "the configured network descriptor differs from the approved one, so it is offered as ${_named(bytes)} and waits for two trusted devices to approve it; until then devices keep the approved one"
-      ))
+      Log.info(
+        "the configured network descriptor differs from the approved one, so it is offered as ${_named(bytes)} and waits for two trusted devices to approve it; until then devices keep the approved one",
+        []
+      )
       match (Monad.flatMap(inForce(), read), read(bytes)) {
         (Some(before), Some(after)) ->
           Foldable.forEach(NetworkChange.between(before, after), (line) ->
-            Plan.add(Say("  ${line}"))
+            Log.info("  ${line}", [])
           ),
         else -> ()
       }
@@ -62,7 +63,7 @@ announce[State<Edge>, Plan, Deployment]() {
 }
 
 /// Takes a descriptor from a member, to be shown to those who may approve it.
-OfferNetworkResponse offer[State<Edge>, Plan, Deployment, Fail<RpcError>](
+OfferNetworkResponse offer[State<Edge>, Deployment, Log, Fail<RpcError>](
   OfferNetworkRequest request
 ) {
   bytes = request.network
@@ -79,20 +80,20 @@ OfferNetworkResponse offer[State<Edge>, Plan, Deployment, Fail<RpcError>](
       others = Array.filter(descriptors.offered, (other) -> other != bytes)
       Descriptors(...descriptors, offered = Array.slice([bytes] ++ others, 0, _mostOffered))
     })
-    Plan.add(
-      Say("a member offered a network descriptor; it waits for two trusted devices to approve it")
+    Log.info(
+      "a member offered a network descriptor; it waits for two trusted devices to approve it",
+      []
     )
   }
   OfferNetworkResponse
 }
 
 /// Keeps the descriptor that a new roster brought into force. What was offered before is settled.
-approve[State<Edge>, Plan](CarriedNetwork network) {
+approve[State<Edge>](CarriedNetwork network) {
   CarriedNetwork(bytes, digest, ...) = network
   _change((descriptors) ->
     Descriptors(...descriptors, known = Map.insert(descriptors.known, digest, bytes), offered = [])
   )
-  Plan.add(Save(KeepDescriptor(digest, bytes, isFirst = False)))
 }
 
 /// The operator's descriptor in a file. It is read whenever it is asked for, since the operator may
@@ -113,7 +114,7 @@ Option<Network> configuredIn[Go, Log](String path) {
   }
 }
 
-Bytes _keepFirst[State<Edge>, Plan](Network network) {
+Bytes _keepFirst[State<Edge>, Log](Network network) {
   bytes = Network.encode(network)
   digest = Network.digestOf(bytes)
   _change((descriptors) -> Descriptors(
@@ -121,15 +122,15 @@ Bytes _keepFirst[State<Edge>, Plan](Network network) {
     known = Map.insert(descriptors.known, digest, bytes),
     first = Some(digest)
   ))
-  Plan.add(Save(KeepDescriptor(digest, bytes, isFirst = True)))
-  Plan.add(Say(
-    "the configured network descriptor is the island's first: from now on a change to it waits for two trusted devices"
-  ))
+  Log.info(
+    "the configured network descriptor is the island's first: from now on a change to it waits for two trusted devices",
+    []
+  )
   bytes
 }
 
 // The operator's descriptor as one that replaces the one in force.
-Option<Bytes> _configuredOffer[State<Edge>, Plan, Deployment]() {
+Option<Bytes> _configuredOffer[State<Edge>, Deployment, Log]() {
   if State.get().approved == None {
     None
   } else {

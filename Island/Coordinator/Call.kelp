@@ -1,57 +1,22 @@
-/// The calls that the edge answers, who makes them, and who may.
+/// Who calls the edge.
 
-import Island.Code (Code)
-import Island.Coordinator.Edge (Edge, Enrolled)
+import Island.Coordinator.Edge (Edge, Enrolled, Ticket)
 import Island.EdgeLink
-import Island.Wire
 import Lib.Ip (Ip)
 import Lib.Key (Key)
-import Lib.MlKem (Encapsulated)
-import Lib.Sealing (Nonce)
 import Lib.X25519 (PublicKey)
 import Std.Time (Instant)
 
-/// What a call asks of the edge, on its island address. Whatever is drawn at random for the answer
-/// comes with it.
-type Question =
-  | WatchHub
-  | WatchPeers
-  | WatchMembers
-  | Invite(Wire.InviteRequest request, Code code)
-  | Members
-  | Revoke(Wire.RevokeRequest)
-  | Dismiss(Wire.DismissRequest)
-  /// `None` when the key in the request is none.
-  | Rotate(Option<Encapsulated>)
-  | Confirm(Wire.ConfirmRequest)
-  | Sign(Wire.SignRequest)
-  | OfferLockKey(Wire.OfferLockKeyRequest)
-  | Pair(Wire.PairRequest)
-  | Answer(Wire.AnswerRequest)
-  | OfferNetwork(Wire.OfferNetworkRequest)
-  | Publish(Wire.PublishRequest)
-  | History(Wire.IslandHistoryRequest)
-  | Keep(Wire.KeepRequest)
-
-/// A call on the edge's public address, by whoever knows it: before a device is enrolled, or while
-/// its link does not work.
-type Arrival =
-  | Network(Wire.NetworkRequest)
-  /// `None` when nothing in the request opens.
-  | Enrol(Option<Enrolment>)
-  | Rejoin(Wire.RejoinRequest)
-
-/// What a joining device sealed, and what its answer is made with: a secret for the device's own
-/// key, and what seals the answer.
-type Enrolment(Wire.EnrolSecrets secrets, Encapsulated link, Key shared, Nonce nonce)
+/// A call, once it is known who makes it.
+type Call(Ticket ticket, Identity caller, Instant now)
 
 /// Where a call comes from. An address is a claim, and the header `island-call` its proof.
-type Caller =
+type Origin =
   /// The edge's own command line, over a socket that only root can open.
   | OwnSocket
   | Address(Ip address, String proof)
 
-type Identity = TheEdge | Home | Joined(Enrolled)
+type Identity = TheEdge | Home | Joined(Enrolled) | Stranger(Ip)
 
 type Standing =
   | AsEdge
@@ -59,18 +24,19 @@ type Standing =
   | AsMember
   /// Enrolled, and in no roster yet.
   | AsWaiting
+  | AsStranger
 
-/// Who makes the call, `None` for a stranger.
-Option<Identity> identify(Edge edge, Caller caller, String method, Instant now) {
-  match caller {
-    OwnSocket -> Some(TheEdge),
+/// Who makes a call of the method with this path.
+Identity identify(Edge edge, Origin origin, String path, Instant now) {
+  match origin {
+    OwnSocket -> TheEdge,
     Address(address, proof) -> {
-      isProven = (Key base) -> EdgeLink.provesCall(base, method, now, proof)
+      isProven = (Key base) -> EdgeLink.provesCall(base, path, now, proof)
       device = Foldable.find(edge.enrolled, (one) -> one.address == address)
       match (device, edge.settings.hubBase) {
-        (_, Some(base)) if address == edge.settings.hubAddress && isProven(base) -> Some(Home),
-        (Some(enrolled), _) if isProven(enrolled.base) -> Some(Joined(enrolled)),
-        else -> None
+        (_, Some(base)) if address == edge.settings.hubAddress && isProven(base) -> Home,
+        (Some(enrolled), _) if isProven(enrolled.base) -> Joined(enrolled),
+        else -> Stranger(address)
       }
     }
   }
@@ -81,20 +47,23 @@ Standing standingOf(Edge edge, Identity identity) {
     TheEdge -> AsEdge,
     Home -> AsHome,
     Joined(enrolled) if Edge.isMember(edge, enrolled.publicKey) -> AsMember,
-    Joined(_) -> AsWaiting
+    Joined(_) -> AsWaiting,
+    Stranger(_) -> AsStranger
   }
 }
 
-/// Who may ask this.
-Array<Standing> callersOf(Question question) {
-  match question {
-    Revoke(_) -> [AsEdge],
-    WatchPeers | Publish(_) | Keep(_) -> [AsHome],
-    WatchHub | Invite(...) | Dismiss(_) | OfferLockKey(_) | OfferNetwork(_) -> [AsEdge, AsMember],
-    Members | History(_) -> [AsEdge, AsMember, AsWaiting],
-    WatchMembers -> [AsMember, AsWaiting],
-    Sign(_) -> [AsEdge, AsHome, AsMember],
-    Pair(_) | Answer(_) -> [AsHome, AsMember],
-    Rotate(_) | Confirm(_) -> [AsHome, AsMember, AsWaiting]
+/// The key of the device that calls, `None` for the edge, home and strangers.
+Option<PublicKey> deviceOf(Call call) {
+  match call.caller {
+    Joined(device) -> Some(device.publicKey),
+    TheEdge | Home | Stranger(_) -> None
+  }
+}
+
+/// Where the call comes from, for the log.
+String nameOf(Origin origin) {
+  match origin {
+    OwnSocket -> "the edge itself",
+    Address(address, ...) -> Ip.format(address)
   }
 }

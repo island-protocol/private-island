@@ -15,7 +15,7 @@ private island.
 | The rules of the protocol: rosters, invitations, links, pairs, sealing, recovery, SSH access | written, with tests on the protocol's vectors |
 | Comparison with the Haskell core on random inputs | written, in `Differential/` |
 | The filter for packets from and to the edge | its rules are written; nothing puts them in place yet |
-| The coordinator on the edge | runs in a test, over real sockets and a real database but without a kernel's WireGuard; not finished, see below |
+| The coordinator on the edge | runs in a test, over real sockets and a real database but without a kernel's WireGuard; not finished |
 | The server for home, the desktop helper, the command line | designed, not written |
 | The Go code inside the apps | designed, not written |
 
@@ -23,9 +23,8 @@ private island.
 - [`FINDINGS.md`](FINDINGS.md): what Kelp made hard, for the language to learn from.
 - `Island/`: the modules, each with its tests beside it.
 
-Missing in the coordinator: making its enrolment certificate and its own tunnel, the
-check at the start that the network descriptor names the edge's own keys, the
-machine tests of private island, and every command but `run`, `invite` and `revoke`.
+What the coordinator still lacks is listed in `DESIGN.md`, "Missing in the
+coordinator".
 
 ## Building
 
