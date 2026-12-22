@@ -110,7 +110,7 @@ _handOver[Go, Async, Log](EdgeAccess edge, Array<SignedRoster> newer, Array<Sign
     Foldable.forEach(newer, (signed) -> {
       request = Wire.SignRequest(roster = Some(RosterMessage.toWire(signed)))
       _ = EdgeCall.ask(edge, Wire.islandSign, request)
-      Log.info("handed the edge roster version ${signed.roster.version}", [])
+      Log.info("the edge follows roster version ${signed.roster.version} now", [])
     })
     Foldable.forEach(older, (signed) -> {
       request = Wire.KeepRequest(roster = Some(RosterMessage.toWire(signed)))

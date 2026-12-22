@@ -147,10 +147,7 @@ Bool _change[WireGuard, Log](String interface, Array<PeerChange> peers) {
     True
   } else {
     match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
-      Ok(()) -> {
-        Log.info("changed ${Array.length(peers)} peers of ${interface}", [])
-        True
-      },
+      Ok(()) -> True,
       Err(error) -> {
         Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
         False
