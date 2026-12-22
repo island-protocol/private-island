@@ -13,4 +13,5 @@ import (
 	_ "github.com/cosmos/go-bip39"
 	_ "golang.org/x/crypto/chacha20poly1305"
 	_ "golang.org/x/crypto/hkdf"
+	_ "golang.org/x/crypto/ssh"
 )

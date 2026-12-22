@@ -1,0 +1,97 @@
+/// Who is certified for SSH, and as whom.
+///
+/// A holder is known by the island address its tunnel authenticated, never by what it says. A
+/// member is certified as its roster name, a machine as the name home's configuration gives it, and
+/// a member with a machine's name not at all.
+
+import Island.Name (Label, Name)
+import Island.Roster (Member)
+import Lib.Ip (Ip)
+import Lib.Ssh (Certificate, Kind)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Time (Duration, Instant)
+
+/// Somebody the island certifies.
+type Holder(PublicKey key, Label name, Ip address, Standing standing)
+
+type Standing = Machine | Device
+
+/// A machine of home's configuration.
+type NamedMachine(PublicKey key, Label name, Ip address)
+
+/// A certificate that was issued, as the ledger keeps it.
+type Issued(
+  UInt64 serial,
+  PublicKey holder,
+  Kind kind,
+  Array<String> principals,
+  Instant validUntil
+)
+
+Duration lifetime = Time.hours(7 * 24)
+
+/// A certificate is valid from a little before its issue, since clocks differ.
+Duration headStart = Time.minutes(-5)
+
+Array<Holder> holders(Array<NamedMachine> machines, Array<Member> members) {
+  named = Functor.map(machines, (machine) -> Holder(...machine, standing = Machine))
+  devices = Functor.map(
+    members,
+    (
+      member
+    ) -> {
+      Holder(
+        key = member.publicKey,
+        name = Name.labelOf(member.name),
+        address = member.address,
+        standing = Device
+      )
+    }
+  )
+  isFree = (Holder device) -> !Foldable.any(machines, (machine) -> machine.name == device.name)
+  named ++ Array.filter(devices, isFree)
+}
+
+/// Whom the holder is certified as, in a domain such as `island`. `None` when it gets no
+/// certificate of that kind: only a machine is a host.
+Option<Array<String>> principals(Holder holder, Kind kind, String domain) {
+  name = Name.formatLabel(holder.name)
+  match (kind, holder.standing) {
+    (User, _) -> Some([name]),
+    (Host, Machine) -> Some([name, "${name}.${domain}", Ip.format(holder.address)]),
+    (Host, Device) -> None
+  }
+}
+
+/// Every name and address that a host certificate of the island may hold, machine by machine.
+Array<String> hosts(Array<Holder> holders, String domain) {
+  Monad.flatMap(holders, (holder) -> getOr(principals(holder, Host, domain), []))
+}
+
+/// From when to when a certificate issued now is valid.
+(Instant, Instant) validity(Instant now) {
+  (Time.add(now, headStart), Time.add(now, lifetime))
+}
+
+/// Whether to ask for a new certificate: of this one's time, as much is over as is left.
+Bool isDue(Certificate certificate, Instant now) {
+  Time.elapsed(certificate.validFrom, now) >= Time.elapsed(now, certificate.validUntil)
+}
+
+/// The serials to revoke: of certificates still valid whose holder is no longer what they say.
+Array<UInt64> revoked(Array<Issued> ledger, Array<Holder> holders, String domain, Instant now) {
+  isCurrent = (
+    Issued issued
+  ) -> Foldable.any(
+    holders,
+    (
+      holder
+    ) -> {
+      holder.key == issued.holder &&
+        principals(holder, issued.kind, domain) == Some(issued.principals)
+    }
+  )
+  outdated = Array.filter(ledger, (issued) -> issued.validUntil > now && !isCurrent(issued))
+  Functor.map(outdated, (issued) -> issued.serial)
+}

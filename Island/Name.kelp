@@ -36,6 +36,16 @@ Label labelOf(Name name) {
   Label(text = _withoutEndingDash(String.slice(slug, 0, 63)))
 }
 
+/// The label itself, as a configuration writes a machine's: `None` unless it is only lower-case
+/// letters, digits and `-`.
+Option<Label> parseLabel(String text) {
+  isLabel = Foldable.all(
+    String.toArray(text),
+    (character) -> { character == '-' || _isKept(character) && !Char.isUpper(character) }
+  )
+  if isLabel && !String.isEmpty(text) { Some(Label(text)) } else { None }
+}
+
 String formatLabel(Label label) {
   label.text
 }
