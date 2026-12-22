@@ -13,7 +13,6 @@ import Island.Roster (Policy, RosterDigest)
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.X25519 (PrivateKey)
-import Std.Bytes
 import Std.File (FileError)
 import Std.Json (JsonError)
 import Std.Map (Map)
@@ -93,7 +92,6 @@ Config load[Go, Fail<ConfigError>](String path) {
   isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
   bits = getOr(written.prefix, 24)
   island = orFail(Ip.prefix(written.hubAddress, bits), MalformedPrefix(prefix = bits))
-  pinned = written.rosterDigest
   Config(
     interface = written.interface,
     tunnel = written.tunnel,
@@ -108,7 +106,7 @@ Config load[Go, Fail<ConfigError>](String path) {
     ),
     drain = Functor.map(written.drain, (drain) -> Drain(url = drain.url, keys = drain.keys)),
     addressSources = written.publicAddressSources,
-    settings = (privateKey) -> _settings(written, Ip.network(island), pinned, privateKey)
+    settings = (privateKey) -> _settings(written, Ip.network(island), privateKey)
   )
 }
 
@@ -123,12 +121,7 @@ String errorMessage(ConfigError error) {
   }
 }
 
-Settings _settings(
-  _Written written,
-  Prefix island,
-  Option<RosterDigest> pinned,
-  PrivateKey privateKey
-) {
+Settings _settings(_Written written, Prefix island, PrivateKey privateKey) {
   publicKey = X25519.publicOf(privateKey)
   fixed = [written.edge] ++ written.machines
   keys = [publicKey] ++ Functor.map(fixed, (machine) -> machine.publicKey)
@@ -146,7 +139,7 @@ Settings _settings(
     name = written.name,
     island,
     domain = written.domain,
-    trust = Trust(policy, genesis = written.lockKeys, pinned),
+    trust = Trust(policy, genesis = written.lockKeys, pinned = written.rosterDigest),
     edge = written.edge,
     machines = written.machines,
     limited = getOr(written.limited, Empty.empty()),

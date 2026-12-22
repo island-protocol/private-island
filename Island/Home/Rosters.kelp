@@ -45,17 +45,20 @@ Wire.HistoryResponse history[State<Home>](Wire.HistoryRequest request) {
   )
 }
 
-/// Takes what the edge says about the members, and hands it the rosters that it lacks.
+/// Takes what the edge says about the members, and hands it the rosters that it lacks. An edge that is
+/// behind is no reason to say anything: its roster was good once.
 fromTheEdge[State<Home>, Secrets, Jobs, Log](Wire.WatchPeersResponse message) {
   if Home.isLockdown(State.get()) {
+    atTheEdge = getOr(Functor.map(message.roster, _versionOf), 0)
+    isBehind = atTheEdge < Chain.versionOf(State.get().approved)
     match message.roster {
-      Some(roster) -> {
+      Some(roster) if !isBehind -> {
         _ = _accept(roster)
         ()
       },
-      None -> ()
+      else -> ()
     }
-    _handOver(message)
+    _handOver(atTheEdge, message.earliest)
   } else {
     policy = State.get().settings.trust.policy
     named = Array.filterMap(message.peers, _memberIn)
@@ -93,15 +96,18 @@ Bool _refused[Log](String reason) {
   False
 }
 
-_handOver[State<Home>, Jobs](Wire.WatchPeersResponse message) {
-  home = State.get()
-  held = Functor.map(message.roster, (roster) -> try(() -> RosterMessage.fromWire(roster)))
-  atTheEdge = match held {
-    Some(Ok(signed)) -> signed.roster.version,
-    else -> 0
+// 0 for a roster that does not read.
+UInt64 _versionOf(Wire.SignedRoster roster) {
+  match try(() -> RosterMessage.fromWire(roster)) {
+    Ok(signed) -> signed.roster.version,
+    Err(_) -> 0
   }
+}
+
+_handOver[State<Home>, Jobs](UInt64 atTheEdge, UInt64 earliest) {
+  home = State.get()
   newer = _after(home, atTheEdge)
-  older = SortedMap.filter(home.rosters, (version, _) -> version < message.earliest)
+  older = SortedMap.filter(home.rosters, (version, _) -> version < earliest)
   isMissingSome = !Array.isEmpty(newer) || !SortedMap.isEmpty(older)
   if isMissingSome && !home.isHandingOver {
     State.update((before) -> Home(...before, isHandingOver = True))

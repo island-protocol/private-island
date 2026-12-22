@@ -10,6 +10,8 @@ import Island.Home.Server
 import Island.Home.Signing (SigningKey)
 import Island.Home.Step (News)
 import Island.Home.Store
+import Island.Journal
+import Island.Trouble (Trouble)
 import Lib.Http
 import Lib.Ip
 import Lib.Key
@@ -19,33 +21,23 @@ import Lib.WireGuard (Device, WireGuard)
 import Lib.X25519 (PrivateKey)
 import Linux.OwnInterface
 import Std.Array
-import Std.Log (Log, LogLevel)
+import Std.Log (Log)
 import Std.Process
 import Std.Task
 import Std.Time (Clock)
 
-/// Why the program cannot go on, in words for its operator.
-type Trouble(String words)
-
 main[Go, Async]() {
-  outcome = try(() -> match Process.arguments() {
+  Trouble.runProgram(() -> match Process.arguments() {
     ["run", path] -> _run(path),
     ["drain", path] -> _drain(path),
-    else -> fail(Trouble(words = "usage: island-agent run <configuration> | drain <configuration>"))
+    else -> Trouble.trouble("usage: island-agent run <configuration> | drain <configuration>")
   })
-  match outcome {
-    Ok(()) -> (),
-    Err(Trouble(words)) -> {
-      Process.printError(words)
-      Process.exit(1)
-    }
-  }
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
-  config = _or(try(() -> Config.load(path)), Config.errorMessage)
+  config = Trouble.orTrouble(try(() -> Config.load(path)), Config.errorMessage)
   match config.tunnel {
-    Some(tunnel) -> _or(
+    Some(tunnel) -> Trouble.orTrouble(
       try(() ->
         Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
       ),
@@ -59,17 +51,17 @@ _run[Go, Async, Fail<Trouble>](String path) {
     edge = Foldable.find(device.peers, (peer) -> peer.publicKey == settings.edge.publicKey)
     inUse = Monad.flatMap(edge, (peer) -> peer.presharedKey)
     loaded = try(() -> Store.load(config.places, settings, config.edgeBase, inUse, Clock.now()))
-    home = _or(loaded, Store.errorMessage)
+    home = Trouble.orTrouble(loaded, Store.errorMessage)
     network = (send) -> _watchNetwork(config.interface, send)
-    _or(try(() -> Server.run(config, home, network)), Server.errorMessage)
+    Trouble.orTrouble(try(() -> Server.run(config, home, network)), Server.errorMessage)
   })
 }
 
 _drain[Go, Async, Fail<Trouble>](String path) {
   outcome = try(() ->
-    Log.run(LogInfo, () -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
+    Journal.run(() -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
   )
-  _or(outcome, LogDrain.errorMessage)
+  Trouble.orTrouble(outcome, LogDrain.errorMessage)
 }
 
 // The real world behind the server's effects.
@@ -77,7 +69,7 @@ a _handled[Go, Async, r](
   SigningKey signing,
   a fn[Secrets, WireGuard, Http.Http, Clock, Log, r]() action
 ) {
-  Log.run(LogInfo, () -> Time.runClock(() -> WireGuard.run(() -> Http.run(_answerLimit, () ->
+  Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> Http.run(_answerLimit, () ->
     match action() {
       Secrets.unguessable() -> Key.random(),
       Secrets.secretFor(key) -> MlKem.encapsulate(key),
@@ -113,7 +105,7 @@ _watchNetwork[Go, Async](String interface, fn[Async](News) send) {
   match outcome {
     Ok(()) -> (),
     Err(error) -> {
-      Log.run(LogInfo, () ->
+      Journal.run(() ->
         Log.error("network changes are not watched: ${Network.errorMessage(error)}", [])
       )
       Task.sleep(Time.seconds(30))
@@ -126,13 +118,6 @@ Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
   others = Array.filter(interfaces, (one) -> one.name != island)
   usable = Array.filter(Monad.flatMap(others, (one) -> one.addresses), (one) -> one.isUsable)
   Functor.map(usable, (one) -> Ip.address(one.address))
-}
-
-a _or[Fail<Trouble>](Result<e, a> result, String fn(e) wordsFor) {
-  match result {
-    Ok(value) -> value,
-    Err(error) -> fail(Trouble(words = wordsFor(error)))
-  }
 }
 
 // More than any of the services has to say.

@@ -11,7 +11,7 @@ import Island.Home.Pairing
 import Island.Home.PublicAddress
 import Island.Home.Served (HomeMethod)
 import Island.Home.TheEdge
-import Island.Links (Reading)
+import Island.Links
 import Island.Methods
 import Island.Serving (Event)
 import Island.Streams
@@ -114,10 +114,8 @@ _hear[State<Home>, Jobs, Secrets, Log](News news, Instant started, Instant now) 
 }
 
 _look[State<Home>, Jobs, Log](Device device, Instant started, Instant now) {
-  readings = Functor.map(device.peers, (peer) ->
-    Reading(peer = peer.publicKey, endpoint = peer.endpoint, handshake = peer.handshake)
-  )
-  (transitions, links) = Links.read(State.get().links, now, readings)
+  (transitions, links) =
+    Links.read(State.get().links, now, Functor.map(device.peers, Links.readingOf))
   State.update((home) -> Home(...home, peers = device.peers, port = device.listenPort, links))
   Pairing.settle(started, now)
   Dialling.goOn(now)

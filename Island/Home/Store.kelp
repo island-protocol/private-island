@@ -180,7 +180,10 @@ Map<PublicKey, (Key, Trial)> _trials[Go, Fail<StoreError>](String state) {
         (Some(publicKey), (Some(old), Some(new)), Some(seconds)) -> {
           // The file has whole seconds, and a handshake in that one may still be on the old key.
           at = Time.fromUnix(seconds + 1)
-          Some((publicKey, (new, Trial(fallback = old, since = at, isRestarted = False, provenAfter = Some(at)))))
+          Some((
+            publicKey,
+            (new, Trial(fallback = old, since = at, isRestarted = False, provenAfter = Some(at)))
+          ))
         },
         else -> None
       }

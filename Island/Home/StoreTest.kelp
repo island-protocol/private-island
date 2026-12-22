@@ -22,7 +22,12 @@ homeIsAsItWasLeft[Test, Go]() {
         PairKeys(
           current = key(22),
           proven = Some(key(21)),
-          trial = Some(Trial(fallback = key(21), since = TestHome.later(5), isRestarted = True, provenAfter = None))
+          trial = Some(Trial(
+            fallback = key(21),
+            since = TestHome.later(5),
+            isRestarted = True,
+            provenAfter = None
+          ))
         )
       )
     ])
@@ -37,7 +42,12 @@ homeIsAsItWasLeft[Test, Go]() {
   Test.assertEqual(SortedMap.keys(full.rosters), SortedMap.keys(loaded.rosters))
   Test.assert(loaded.approved == paired.approved)
   Test.assert(Map.get(loaded.pairs, ada.publicKey) == Map.get(paired.pairs, ada.publicKey))
-  trial = Trial(fallback = key(21), since = TestHome.later(6), isRestarted = False, provenAfter = Some(TestHome.later(6)))
+  trial = Trial(
+    fallback = key(21),
+    since = TestHome.later(6),
+    isRestarted = False,
+    provenAfter = Some(TestHome.later(6))
+  )
   Test.assert(
     Map.get(loaded.pairs, bob.publicKey) ==
       Some(PairKeys(current = key(22), proven = Some(key(21)), trial = Some(trial)))
