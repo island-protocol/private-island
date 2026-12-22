@@ -116,7 +116,8 @@ a _asking[Go, Async, Fail<RpcError>, r](
   })
 }
 
-// Gives the user a key, once.
+// Gives the user a key, once. Whom it belongs to is set every time, in case that the program ended
+// before it was.
 _makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
   name = ClientFiles.nameOf(user)
   owner = orFail(Unix.userNamed(name), Trouble(words = "this machine has no such user"))
@@ -126,15 +127,12 @@ _makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
     Unix.setMode(folder, 0o755)
     File.info(key) == None
   })
-  if isNew {
-    _keygen(() -> Keygen.make(key, "${name}@island"))
-    _file(() -> {
-      Unix.setMode("${key}.pub", 0o644)
-      Unix.setMode(key, 0o600)
-      Unix.setOwner(key, owner)
-    })
-    Log.info("made an SSH key for ${name}", [])
-  }
+  _keygen(() -> Keygen.make(key, "${name}@island"))
+  _file(() -> {
+    Unix.setMode("${key}.pub", 0o644)
+    Unix.setOwner(key, owner)
+  })
+  if isNew { Log.info("made an SSH key for ${name}", []) }
 }
 
 // Asks for a new certificate unless the one that is there is good and has half its time left.
