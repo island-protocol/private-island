@@ -1,18 +1,22 @@
 /// What a member and a machine promise about their neighbours, and about the streams and rosters
 /// that they learn of them by.
 
-import Island.Approval
+import Island.Approval (SignedRoster, Trust)
 import Island.Calls (Delivery, Origin, Ticket, Told)
 import Island.Listing (Listing, Start)
+import Island.LockKey (Role)
 import Island.Member.Errand (Duty, Errand, Report, Way)
 import Island.Member.Node (Settings)
 import Island.Member.Peers
 import Island.Member.Step
 import Island.Member.TestIsland
 import Island.Member.TestStory (Story)
+import Island.Network
+import Island.NetworkTest
 import Island.Pair (Offer)
 import Island.PairMessage
 import Island.Roster (Roster)
+import Island.RosterMessage
 import Island.Serving (Event)
 import Island.TestKeys
 import Island.Wire
@@ -330,6 +334,46 @@ aDeviceThatIsAdmittedPairsWithHomeAtOnce[Test, Go]() {
     TestStory.comesBack(2, Members, members(Some(TestIsland.firstRoster([10])), []))
     Test.assert(TestStory.isBusy(HomeKey))
   })
+}
+
+aRosterThatNamesAnotherDescriptorSaysWhichToFollow[Test, Go]() {
+  own = NetworkTest.network
+  bytes = Network.encode(
+    Network.Network(...own, machines = [], previous = Some(Network.digestOf(NetworkTest.encoded)))
+  )
+  recovery = TestKeys.signer(103, "recovery", Recovery)
+  settings = TestIsland.member(10)
+  roster = Roster(
+    version = 1,
+    members = [TestIsland.admitted(10)],
+    lockKeys = [TestIsland.signer.key, recovery.key],
+    previous = None,
+    network = Some(Network.digestOf(bytes))
+  )
+  encoded = RosterMessage.encode(roster)
+  signed = SignedRoster(
+    bytes = encoded,
+    roster,
+    signature = LockKey.sign(recovery.signing, Approval.signedBytes(encoded)),
+    countersignatures = [],
+    carried = RosterMessage.carriedNetwork(bytes)
+  )
+  told = (Option<Network.Network> network) -> TestStory.of(
+    Settings(
+      ...settings,
+      network,
+      trust = Trust(...settings.trust, genesis = [TestIsland.signer.key, recovery.key])
+    ),
+    () -> {
+      TestStory.comesOnto(0, ["192.168.7.21"])
+      TestStory.comesBack(0, Rejoining, Done)
+      TestStory.comesBack(1, Members, members(Some(RosterMessage.toWire(signed)), []))
+      State.get().node.moved
+    }
+  )
+  Test.assertEqual(Some(bytes), told(Some(own)))
+  // A device that goes by single pins has nothing to replace.
+  Test.assertEqual(None, told(None))
 }
 
 anOlderDirectoryFromTheEdgeSaysNothing[Test, Go]() {
