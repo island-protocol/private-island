@@ -44,10 +44,6 @@ effect Outside {
 /// A process, and when it started in the system's own count, which together no other ever is.
 type Process(Int number, UInt64 started)
 
-/// A source of events other than the connections and the clock. It sends what it notices, and never
-/// ends.
-type Source<r> = fn[r](fn[Async](Event))
-
 type _Letter = Happened(Event event) | Opened(Ticket ticket, _Mailbox mailbox)
 
 type _Mailbox = Chan<Delivery>
@@ -59,10 +55,11 @@ type _Open(Helper helper, Map<Ticket, _Mailbox> mailboxes)
 Duration betweenLooks = Time.seconds(5)
 
 /// Serves the app until the program is told to stop. The tunnel stays then, as it is in the kernel.
-run[Go, Async, System, Outside, Files, Secrets, Clock, Log, Fail<SocketError>, r](
+/// The sources send what they notice, and never end.
+run[Go, Async, System, Outside, Files, Secrets, Clock, Log, Fail<SocketError>](
   Config config,
   Settings settings,
-  Array<fn[r](fn[Async](Event))> sources
+  Array<fn[Go, Async, Log](fn[Async](Event))> sources
 ) {
   letters = Chan.make(64)
   send = (Event event) -> _put(letters, Happened(event))
@@ -201,7 +198,7 @@ _connected[Go, Async, Outside, State<Int>](
 }
 
 _talk[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
-  match _receive(line.connection) {
+  match Message.receive(line.connection) {
     None -> (),
     Some(body) -> match try(() -> Request.parse(body)) {
       Err(error) -> {
@@ -272,13 +269,4 @@ _untilClosed[Go, Async](Connection connection) {
 
 Bool _send[Go, Async](_Line line, Bytes body) {
   LocalSocket.send(line.connection, Message.framed(body))
-}
-
-/// The next message, `None` when the other side is gone or announces more than the limit.
-Option<Bytes> _receive[Go, Async](Connection connection) {
-  length = Monad.flatMap(LocalSocket.receive(connection, Message.headerLength), Message.lengthIn)
-  match length {
-    Some(count) -> LocalSocket.receive(connection, count),
-    None -> None
-  }
 }

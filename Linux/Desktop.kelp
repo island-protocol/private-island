@@ -1,0 +1,73 @@
+/// `island tunneld run`: the desktop helper on a Linux machine.
+
+import Island.Desktop.Config (Config)
+import Island.Desktop.Folder
+import Island.Desktop.Helper (Settings)
+import Island.Desktop.Server
+import Island.Desktop.Step (Event)
+import Island.Desktop.Unguessable
+import Island.Journal
+import Island.Trouble (Trouble)
+import Lib.DBus (BusError, Member, Value)
+import Lib.LocalSocket (SocketError)
+import Lib.Network (Interface, NetworkError)
+import Linux.DesktopSystem
+import Std.Array
+import Std.Log (Log)
+import Std.Task
+import Std.Time (Clock)
+
+/// Serves the app until the program is told to stop.
+run[Go, Async, Fail<Trouble>](Config config) {
+  settings = Settings(forgetAfter = config.forgetAfter, zone = Time.localZone())
+  sources = [(send) -> _watchNetwork(config.interface, send), _watchSleep]
+  served = Journal.run(() -> Time.runClock(() -> Unguessable.run(() ->
+    Folder.run(config.state, () ->
+      DesktopSystem.run(config.interface, () -> try(() -> Server.run(config, settings, sources)))
+    )
+  )))
+  Trouble.orTrouble(served, LocalSocket.errorMessage)
+}
+
+// Of the helper's own interface it is not the app that has to hear, but the helper.
+_watchNetwork[Go, Async, Log](String own, fn[Async](Event) send) {
+  _ = runState(None, () -> _forever("network changes", () -> {
+    ended = try(() -> Network.watch(Time.seconds(1), (interfaces) -> {
+      others = Array.filter(interfaces, (one) -> one.name != own)
+      match State.modify((before) -> (before, Some(others))) {
+        Some(before) -> send(NetworkChanged(isElsewhere = before != others)),
+        None -> ()
+      }
+    }))
+    match ended {
+      Ok(()) -> "they ended",
+      Err(error) -> Network.errorMessage(error)
+    }
+  }))
+  ()
+}
+
+// logind says `False` when the machine is awake again.
+_watchSleep[Go, Async, Log](fn[Async](Event) send) {
+  signal = Member(
+    service = "org.freedesktop.login1",
+    object = "/org/freedesktop/login1",
+    interface = "org.freedesktop.login1.Manager",
+    name = "PrepareForSleep"
+  )
+  _forever("logind's sleep signals", () -> {
+    ended = try(() -> DBus.watch(signal, (values) -> if values == [OfBool(False)] { send(Awoke) }))
+    match ended {
+      Ok(()) -> "they ended",
+      Err(error) -> DBus.errorMessage(error)
+    }
+  })
+}
+
+// Without one of the sources the helper still does its work, a little later.
+_forever[Async, Log, r](String what, String fn[r]() watch) {
+  why = watch()
+  Log.warning("${what} are not watched, trying again in a minute: ${why}", [])
+  Task.sleep(Time.minutes(1))
+  _forever(what, watch)
+}

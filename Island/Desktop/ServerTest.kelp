@@ -102,9 +102,7 @@ String asked[Go, Async](Connection connection, String request) {
 }
 
 String heard[Go, Async](Connection connection) {
-  length = Monad.flatMap(LocalSocket.receive(connection, 4), Message.lengthIn)
-  body = Monad.flatMap(length, (count) -> LocalSocket.receive(connection, count))
-  match Monad.flatMap(body, String.fromBytes) {
+  match Monad.flatMap(Message.receive(connection), String.fromBytes) {
     Some(text) -> text,
     None -> unreachable("the helper closed the connection")
   }

@@ -3,6 +3,7 @@
 /// Dart and stays as it is, so the names in `Request`, `Reply`, `News` and `Problem` are its names.
 
 import Lib.Base64
+import Lib.LocalSocket (Connection)
 import Std.Bits (Bits)
 import Std.Bytes (Bytes)
 import Std.Char
@@ -30,6 +31,15 @@ Bytes framed(Bytes body) {
 Option<Int> lengthIn(Bytes header) {
   length = Foldable.fold(Bytes.toArray(header), 0, (sum, byte) -> sum * 256 + Int.fromUInt8(byte))
   if length <= limit { Some(length) } else { None }
+}
+
+/// The next message on the connection, `None` when the other side is gone or announces one above the
+/// limit.
+Option<Bytes> receive[Go, Async](Connection connection) {
+  match Monad.flatMap(LocalSocket.receive(connection, headerLength), lengthIn) {
+    Some(count) -> LocalSocket.receive(connection, count),
+    None -> None
+  }
 }
 
 /// Writes and reads variants with their name in this field, in camel case like all the others.
