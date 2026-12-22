@@ -2,6 +2,11 @@
 ///
 /// A new key is used at once, but only a handshake proves that the other end has it too. When none
 /// comes for three minutes, the link goes back to the last key that worked.
+///
+/// Which handshakes prove a key depends on how WireGuard got it. A peer that is started afresh with
+/// the key has forgotten every older handshake, so `since` is the moment of the change. A live link
+/// that is only given the key may end a handshake on the old one just then, so there `since` is a
+/// second later, long after the kernel has the key.
 
 import Island.Links
 import Lib.Key (Key)

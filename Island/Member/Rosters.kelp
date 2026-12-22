@@ -2,7 +2,8 @@
 
 import Island.Approval (Approved, CarriedNetwork)
 import Island.Chain
-import Island.Member.Node (Duty, Errand, Errands, Node, Way)
+import Island.Member.Errand (Duty, Errand, Errands, Way)
+import Island.Member.Node (Node)
 import Island.Network
 import Island.NetworkChange
 import Island.Roster (Member)

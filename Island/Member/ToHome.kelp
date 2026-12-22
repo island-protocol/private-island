@@ -7,7 +7,8 @@
 
 import Island.HomeSignature
 import Island.Links
-import Island.Member.Node (Duty, Errand, Errands, HomeLink, Node, OwnKeys, Way)
+import Island.Member.Errand (Duty, Errand, Errands, Way)
+import Island.Member.Node (HomeLink, Node, OwnKeys)
 import Island.Member.PairKey
 import Island.Member.Restarts
 import Island.Pair (Offer)

@@ -5,7 +5,8 @@ import Island.Calls (Call, Callers, Origin, Ticket, Told)
 import Island.DirectoryMessage
 import Island.Links (Change, Transition)
 import Island.Member.Neighbours
-import Island.Member.Node (Errand, Errands, Node, OwnKeys, Report)
+import Island.Member.Errand (Errand, Errands, Report)
+import Island.Member.Node (Node, OwnKeys)
 import Island.Member.Rosters
 import Island.Member.ToEdge
 import Island.Member.ToHome
@@ -65,9 +66,13 @@ Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
         State.update((before) -> Node(...before, addresses = Some(addresses)))
         _startOver(now)
       },
-      Happened(Reported(number, report)) -> match Node.reported(number, report) {
-        Some(errand) -> _hear(errand, report, now),
-        None -> ()
+      Happened(Reported(number, report)) -> {
+        (errand, errands) = Errand.reported(State.get().errands, number, report)
+        State.update((before) -> Node(...before, errands))
+        match errand {
+          Some(one) -> _hear(one, report, now),
+          None -> ()
+        }
       }
     }
     Neighbours.settle(now)

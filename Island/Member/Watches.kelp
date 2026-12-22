@@ -2,7 +2,8 @@
 /// edge's news of the roster, of offers, and of the directory while home cannot be reached.
 
 import Island.Candidates
-import Island.Member.Node (Duty, Errand, Errands, Node)
+import Island.Member.Errand (Duty, Errand, Errands)
+import Island.Member.Node (Node)
 import Island.Watching (Watching)
 import Std.Log (Log)
 import Std.Time (Duration, Instant)

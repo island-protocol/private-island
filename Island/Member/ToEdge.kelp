@@ -3,7 +3,8 @@
 
 import Island.EdgeKeys (EdgeKeys, Request)
 import Island.EdgeLink
-import Island.Member.Node (Duty, EdgeSide, Errand, Errands, Node, OwnKeys)
+import Island.Member.Errand (Duty, Errand, Errands)
+import Island.Member.Node (EdgeSide, Node, OwnKeys)
 import Island.Member.Restarts
 import Island.Wire
 import Lib.MlKem (OneTimeKey)

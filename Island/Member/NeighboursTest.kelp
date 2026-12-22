@@ -4,7 +4,8 @@
 import Island.Approval
 import Island.Calls (Delivery, Origin, Ticket, Told)
 import Island.Listing (Listing, Start)
-import Island.Member.Node (Duty, Errand, Report, Settings, Way)
+import Island.Member.Errand (Duty, Errand, Report, Way)
+import Island.Member.Node (Settings)
 import Island.Member.Peers
 import Island.Member.Step
 import Island.Member.TestIsland
@@ -23,7 +24,6 @@ import Lib.WireGuard (PeerChange)
 import Lib.X25519
 import Std.Array
 import Std.Bytes
-import Std.Map
 import Std.Set
 import Std.Time
 
@@ -159,6 +159,30 @@ aNeighboursKeyIsReplacedEveryTwoMinutesWhileTheLinkIsDirect[Test, Go]() {
     // It is set on the live link, which goes on.
     Test.assert(TestStory.keyWith(beta) != before && TestStory.isDirect(beta))
     Test.assertEqual([], TestStory.restartsOf(beta, 4))
+  })
+}
+
+aHandshakeOfTheMomentOfTheChangeProvesNothing[Test, Go]() {
+  linked(() -> {
+    before = TestStory.keyWith(beta)
+    TestStory.passes(4, 124)
+    TestStory.answers(124, NeighbourKey(TestIsland.keyOf(beta)), beta)
+    after = TestStory.keyWith(beta)
+    // 100 ms after the change it can still be one on the old key, which so stays the way back.
+    TestStory.shakes(124, beta)
+    TestStory.passes(125, 306)
+    Test.assert(after != before && TestStory.keyWith(beta) == before)
+  })
+}
+
+aLaterHandshakeProvesTheNewKeyOfALiveLink[Test, Go]() {
+  linked(() -> {
+    TestStory.passes(4, 124)
+    TestStory.answers(124, NeighbourKey(TestIsland.keyOf(beta)), beta)
+    after = TestStory.keyWith(beta)
+    TestStory.shakes(125, beta)
+    TestStory.passes(126, 320)
+    Test.assert(TestStory.keyWith(beta) == after)
   })
 }
 
@@ -325,7 +349,7 @@ anOlderDirectoryFromTheEdgeSaysNothing[Test, Go]() {
 aQuietStreamIsGivenUpAndOpenedAgain[Test, Go]() {
   TestStory.settled([], () -> {
     numberOf = () ->
-      Functor.map(Map.get(State.get().node.errands, Directory), (running) -> running.number)
+      Functor.map(Errand.running(State.get().node.errands, Directory), ((number, _)) -> number)
     first = numberOf()
     TestStory.passes(2, 61)
     Test.assertEqual(first, numberOf())

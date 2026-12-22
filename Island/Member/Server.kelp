@@ -3,7 +3,8 @@
 
 import Island.Calls (Delivery, Told)
 import Island.Member.Away (Access, Order)
-import Island.Member.Node (Errands, Node, OwnKeys, Settings)
+import Island.Member.Errand (Errands)
+import Island.Member.Node (Node, OwnKeys, Settings)
 import Island.Member.Peers
 import Island.Member.Step (News, NodeMethod)
 import Island.Methods (Method)

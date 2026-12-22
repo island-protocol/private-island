@@ -8,7 +8,8 @@ import Island.Directory (Directory)
 import Island.Ladder (Trial)
 import Island.Links
 import Island.Listing (Listing)
-import Island.Member.Node (Duty, Errand, Errands, Neighbour, Node, OwnKeys)
+import Island.Member.Errand (Duty, Errand, Errands)
+import Island.Member.Node (Neighbour, Node, OwnKeys)
 import Island.Member.PairKey (PairKey)
 import Island.Member.Rosters
 import Island.Pair (Answer, Offer)

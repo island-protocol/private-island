@@ -2,7 +2,7 @@
 /// docs/reactive.md state it. Every message is a real one, and time is an argument.
 
 import Island.Directory
-import Island.Member.Node (Duty, Errand, Report, Way)
+import Island.Member.Errand (Duty, Errand, Report, Way)
 import Island.Member.Restarts
 import Island.Member.TestIsland
 import Island.Member.TestStory (Story)

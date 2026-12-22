@@ -5,7 +5,7 @@ import Island.DirectoryMessage
 import Island.EdgeCall (EdgeAccess)
 import Island.EdgeLink (Rejoin)
 import Island.Listing (Start)
-import Island.Member.Node (Errand, Report, Way)
+import Island.Member.Errand (Errand, Report, Way)
 import Island.PairMessage
 import Island.Wire
 import Lib.Ip (Ip)

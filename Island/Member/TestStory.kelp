@@ -3,7 +3,8 @@
 
 import Island.Calls (Delivery, Ticket, Told)
 import Island.Listing (Listing)
-import Island.Member.Node (Duty, Errand, Errands, Node, OwnKeys, Report, Settings)
+import Island.Member.Errand (Duty, Errand, Errands, Report)
+import Island.Member.Node (Node, OwnKeys, Settings)
 import Island.Member.Peers
 import Island.Member.Step (News, NodeMethod)
 import Island.Member.TestIsland
@@ -18,7 +19,6 @@ import Lib.WireGuard (Peer, PeerChange)
 import Lib.X25519
 import Std.Array
 import Std.Log (Log)
-import Std.Map
 import Std.Time (Instant)
 
 /// A device in a story, its WireGuard, and which peers were started afresh, and when.
@@ -107,9 +107,9 @@ comesOnto[State<Story>, Go](Int second, Array<String> addresses) {
 
 /// The errand with this duty has something to say. Nothing happens when there is none.
 comesBack[State<Story>, Go](Int second, Duty duty, Report report) {
-  match Map.get(State.get().node.errands, duty) {
-    Some(running) -> {
-      _ = happens(second, Happened(Reported(number = running.number, report)))
+  match Errand.running(State.get().node.errands, duty) {
+    Some((number, _)) -> {
+      _ = happens(second, Happened(Reported(number, report)))
       ()
     },
     None -> ()
@@ -148,7 +148,7 @@ shakes[State<Story>](Int second, Int device) {
 
 /// What the device is busy with for this duty.
 Option<Errand> errand[State<Story>](Duty duty) {
-  Functor.map(Map.get(State.get().node.errands, duty), (running) -> running.errand)
+  Functor.map(Errand.running(State.get().node.errands, duty), ((_, errand)) -> errand)
 }
 
 Bool isBusy[State<Story>](Duty duty) {

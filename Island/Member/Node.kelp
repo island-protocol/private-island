@@ -6,20 +6,17 @@
 
 import Island.Approval (Approved, Trust)
 import Island.EdgeKeys (EdgeKeys)
-import Island.EdgeLink (Rejoin)
 import Island.Ladder (Trial)
 import Island.Links (Links)
 import Island.Listing (Listing, Start)
+import Island.Member.Errand (Busy, Duty, Errand, Errands)
 import Island.Member.PairKey (PairKey)
 import Island.Member.Restarts (Restarts)
 import Island.Network (DirectoryKey, Network)
-import Island.Pair (Answer, Offer)
 import Island.Watching (Watching)
-import Island.Wire
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.MlKem (Encapsulated, OneTimeKey)
-import Lib.Rpc (RpcError)
 import Lib.WireGuard (Device, Peer)
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
@@ -53,9 +50,8 @@ type Node(
   Set<PublicKey> taking,
   /// The offers that were answered, by their keys, until nobody could take them any more.
   Map<Bytes, Instant> answered,
-  /// What is being done elsewhere: one errand for each duty.
-  Map<Duty, Running> errands,
-  Int lastErrand,
+  /// What is being done elsewhere.
+  Busy errands,
   /// The network descriptor to follow from now on, once the roster names another.
   Option<Bytes> moved
 )
@@ -92,8 +88,10 @@ type EdgeSettings(PublicKey publicKey, Key base, Bool canRejoin)
 
 type HomeLink(
   PairKey keys,
+  /// `Peers` starts the link over whenever the count in it differs.
   Restarts restarts,
-  /// Home's public endpoint as last applied, and how often one was.
+  /// Home's public endpoint. `Peers` applies it whenever `aims`, which counts how often it was to be
+  /// applied, differs.
   Option<Endpoint> endpoint,
   Int aims,
   /// How often pairing failed in a row, and when to pair next.
@@ -103,6 +101,7 @@ type HomeLink(
 
 type EdgeSide(
   EdgeKeys keys,
+  /// `Peers` starts the link over whenever the count in it differs.
   Restarts restarts,
   /// When the last rejoin was issued.
   Option<Instant> rejoined
@@ -120,7 +119,7 @@ type Neighbour(
   Bool isDirect,
   /// When it moved or started again: only a later handshake counts.
   Option<Instant> left,
-  /// How often its peer was started afresh.
+  /// How often its peer was started afresh: `Peers` does so whenever this differs.
   Int starts,
   /// Whether a new key is wanted in place of the one there is.
   Bool isStale,
@@ -128,121 +127,12 @@ type Neighbour(
   Option<Instant> retry
 )
 
-// ---------------------------------------------------------------------------
-// Errands: calls to other machines
-
-/// What a device is busy with elsewhere. A new errand takes the place of the one with its duty.
-type Errand =
-  | WatchDirectory(Array<Endpoint> candidates, Start start)
-  | WatchMembers
-  | AskRejoin(Rejoin rejoin)
-  /// Asks the edge for the link's next key.
-  | AskEdgeKey(OneTimeKey own, MlKem.PublicKey kem)
-  | ConfirmEdgeKey(UInt64 number)
-  | PairWithHome(OneTimeKey own, Offer offer, Way way)
-  /// `at` is where a machine takes offers. A member's goes through the edge.
-  | PairWith(OneTimeKey own, Offer offer, Option<Ip> at)
-  /// Answers the offer that the edge relayed under this number.
-  | SendAnswer(UInt64 number, PublicKey to, Answer answer)
-  | ReadHistory(UInt64 after, Way way)
-
-type Running(Int number, Errand errand)
-
-/// How a call reaches home: over the link to it, or through the edge.
-type Way = Straight | ThroughEdge
-
-type Duty =
-  | Directory
-  | Members
-  | Rejoining
-  | EdgeKey
-  | HomeKey
-  | NeighbourKey(PublicKey)
-  | Answering(PublicKey)
-  | History
-
-/// What comes back from an errand.
-type Report =
-  | DirectoryCame(Wire.SignedDirectory)
-  | MembersCame(Wire.WatchMembersResponse)
-  | EdgeKeyCame(Wire.RotateResponse)
-  | AnswerCame(Wire.PairResponse)
-  | HistoryCame(Array<Wire.SignedRoster>)
-  /// It is done, or the stream has ended.
-  | Done
-  | Failed(RpcError)
-
-/// Runs errands beside the owner, each until it is done or cancelled.
-effect Errands {
-  begin(Int number, Errand errand),
-  cancel(Int number)
-}
-
 /// Keys that have to be unguessable.
 effect OwnKeys {
   (OneTimeKey, MlKem.PublicKey) oneTime(),
   /// A new secret for the owner of the key, and what tells it to them.
   Encapsulated secretFor(MlKem.PublicKey key)
 }
-
-Duty dutyOf(Errand errand) {
-  match errand {
-    WatchDirectory(...) -> Directory,
-    WatchMembers -> Members,
-    AskRejoin(...) -> Rejoining,
-    AskEdgeKey(...) | ConfirmEdgeKey(...) -> EdgeKey,
-    PairWithHome(...) -> HomeKey,
-    PairWith(offer, ...) -> NeighbourKey(offer.to),
-    SendAnswer(to, ...) -> Answering(to),
-    ReadHistory(...) -> History
-  }
-}
-
-/// Begins an errand, in place of the one with the same duty.
-begin[State<Node>, Errands](Errand errand) {
-  duty = dutyOf(errand)
-  stop(duty)
-  number = State.get().lastErrand + 1
-  State.update((node) -> Node(
-    ...node,
-    errands = Map.insert(node.errands, duty, Running(number, errand)),
-    lastErrand = number
-  ))
-  Errands.begin(number, errand)
-}
-
-/// Ends the errand with this duty. Whatever comes back from it is not heard.
-stop[State<Node>, Errands](Duty duty) {
-  match Map.get(State.get().errands, duty) {
-    Some(running) -> Errands.cancel(running.number),
-    None -> ()
-  }
-  _forget(duty)
-}
-
-/// The errand with this number, `None` when it was ended. One that is over is forgotten.
-Option<Errand> reported[State<Node>](Int number, Report report) {
-  running = Foldable.find(State.get().errands, (one) -> one.number == number)
-  isOver = match report {
-    DirectoryCame(_) | MembersCame(_) -> False,
-    EdgeKeyCame(_) | AnswerCame(_) | HistoryCame(_) | Done | Failed(_) -> True
-  }
-  match running {
-    Some(one) if isOver -> _forget(dutyOf(one.errand)),
-    else -> ()
-  }
-  Functor.map(running, (one) -> one.errand)
-}
-
-Bool isBusy(Node node, Duty duty) {
-  Map.contains(node.errands, duty)
-}
-
-_forget[State<Node>](Duty duty) {
-  State.update((node) -> Node(...node, errands = Map.remove(node.errands, duty)))
-}
-
-// ---------------------------------------------------------------------------
 
 /// A device that starts with the peers its WireGuard has.
 Node start(Settings settings, Device device, Instant now) {
@@ -284,7 +174,6 @@ Node start(Settings settings, Device device, Instant now) {
     taking = Empty.empty(),
     answered = Empty.empty(),
     errands = Empty.empty(),
-    lastErrand = 0,
     moved = None
   )
 }
@@ -316,4 +205,23 @@ changeNeighbour[State<Node>](PublicKey publicKey, Neighbour fn(Neighbour) change
     ...node,
     neighbours = Map.update(node.neighbours, publicKey, (one) -> Functor.map(one, change))
   ))
+}
+
+/// Begins an errand, in place of the one with the same duty.
+begin[State<Node>, Errands](Errand errand) {
+  busy = Errand.begin(State.get().errands, errand)
+  State.update((node) -> Node(...node, errands = busy))
+}
+
+/// Ends the errand with this duty.
+stop[State<Node>, Errands](Duty duty) {
+  busy = Errand.stop(State.get().errands, duty)
+  State.update((node) -> Node(...node, errands = busy))
+}
+
+Bool isBusy(Node node, Duty duty) {
+  match Errand.running(node.errands, duty) {
+    Some(_) -> True,
+    None -> False
+  }
 }
