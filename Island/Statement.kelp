@@ -1,0 +1,25 @@
+/// The bytes behind everything the island signs, hashes, authenticates or derives: `island/v1`, what
+/// it is for, and then each part after a zero byte. A value made for one purpose is therefore never
+/// good for another.
+
+import Lib.X25519 (PublicKey)
+import Std.Bytes (Bytes)
+import Std.Time (Instant)
+
+Bytes about(String purpose, Array<Bytes> parts) {
+  Foldable.fold(
+    parts,
+    Bytes.fromString("island/v1 ${purpose}"),
+    (statement, part) -> { statement ++ Bytes.fromArray([0]) ++ part }
+  )
+}
+
+/// A time as a part: seconds since 1970, in decimal.
+Bytes time(Instant instant) {
+  Bytes.fromString("${Time.toUnix(instant)}")
+}
+
+/// A WireGuard key as a part: its base64 text.
+Bytes key(PublicKey key) {
+  Bytes.fromString(X25519.format(key))
+}

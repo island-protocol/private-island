@@ -7,5 +7,8 @@
 package tools
 
 import (
+	_ "github.com/cloudflare/circl/kem"
+	_ "github.com/cloudflare/circl/kem/mlkem/mlkem768"
 	_ "github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	_ "golang.org/x/crypto/hkdf"
 )

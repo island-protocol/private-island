@@ -6,6 +6,7 @@
 
 import Island.LockKey (Fingerprint, LockKey, Role, Signature)
 import Island.Roster (NetworkDigest, Policy, Roster, RosterDigest, RosterError)
+import Island.Statement
 import Lib.Hash
 import Std.Array
 import Std.Bytes (Bytes)
@@ -83,7 +84,7 @@ RosterDigest digestOf(SignedRoster signed) {
 
 /// The bytes that a lock key signs for a roster.
 Bytes signedBytes(Bytes roster) {
-  Bytes.fromString("island/v1 roster\0") ++ roster
+  Statement.about("roster", [roster])
 }
 
 // The trusted keys that signed, each once however often it did. The first signature has to be good;

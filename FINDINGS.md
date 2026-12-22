@@ -56,6 +56,22 @@ needed the compiled `.proto` at run time. Generated types made it unnecessary, b
 a word list, a web page or a schema will need it. Wished for: a constant,
 `Bytes schema = File.embedded("schema.bin")`, read when the program is built.
 
+**Bytes cannot be given to Go as a string.** Go's `crypto/hkdf` takes its info as
+a `string` that holds any bytes, here two raw keys. A Kelp `String` is always valid
+UTF-8, so nothing can be passed. The wrapper uses the older `x/crypto/hkdf`, which
+takes bytes. Wished for: `Go.bytesAsString`, usable only as an argument to Go.
+
+**Go functions whose error never comes need the same four lines each time.** Every
+wrapper has a private helper that turns such an error into a crash with a reason.
+Wished for in `Std.Go`: `a Go.sure[r](String reason, a fn[Fail<Go.Error>, r]() action)`.
+
+**`kelp deps` gave advice that did not work.** It said `go get`, which leaves out
+what a module needs in turn; Go's own hint, `go mod tidy`, then dropped every
+requirement when run before `kelp deps`. Fixed on `s2-lib`: it says `go mod tidy`.
+
+**One missing Go package gives many errors.** Each use of the package adds its own
+"the type of this value is not known", which buries the first, useful one.
+
 **Effects as a type argument cannot be written.** `type Route<r>(String path,
 String fn[Go, Async, r](String) answer)` works, also in `Array<Route<r>>` and with
 `Store` inferred for `r`. A signature cannot say it, so a function that returns

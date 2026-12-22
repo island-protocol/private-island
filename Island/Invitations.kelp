@@ -4,6 +4,7 @@
 /// work only when it was opened with them, and five wrong guesses close it.
 
 import Lib.Ip (Ip)
+import Island.Statement
 import Lib.Hash
 import Std.Array
 import Std.Bytes (Bytes)
@@ -63,7 +64,7 @@ Option<Pin> pin(String text) {
 
 Token token(Code code) {
   Code(text) = code
-  Token(Hash.sha256(Bytes.fromString("island/v1 network request\0" ++ text)))
+  Token(Hash.sha256(Statement.about("network request", [Bytes.fromString(text)])))
 }
 
 /// Opens an invitation, with digits when it has a pin.
