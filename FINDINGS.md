@@ -31,6 +31,21 @@ Wished for in `Std.Go`: `a Go.sure[r](String reason, a fn[Fail<Go.Error>, r]() a
 without importing `Std.Array` is told "Array is a type, not a module: write
 filterMap", which does not compile either. Wished for: "import Std.Array first".
 
+**A variant cannot state its name in JSON.** `String id as "user_id"` names a field, and
+a variant has no such thing. The desktop app's protocol has a call, an answer and a piece
+of news named `state`, and two types of one module cannot both have a `State`. Each got a
+module of its own, which reads well: `Reply.State`, `News.State`. The code `nolock` had
+to become a variant `Nolock`. With `VariantAsField`, the three hundred lines of JSON of
+the Haskell helper became the types themselves.
+
+**Asking whether something is there needs it to be comparable.** `helper.tunnel != None`
+is refused when the tunnel holds a private key, which has no `Eq`. The question is not
+about the key. A `match` with two arms does it.
+
+**A name that two imported types share is ambiguous even where the type is known.**
+`match request { Handshakes -> ... }` is refused when another imported type has a
+`Handshakes` too, although `request` can only be of one of them.
+
 **An import list cannot go on in the next line.** Five names from one module make a
 line too long, and a line break inside the parentheses is a syntax error, "unclosed
 (". The module had to be written before each name instead.

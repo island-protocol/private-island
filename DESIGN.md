@@ -100,7 +100,7 @@ real rules.
 | `island-coordinator`, on the edge | members and their link keys, invitations, rosters, proposal, offers, rotations, attempts per source, last readings, open streams | a call, a WireGuard reading, a stream closed | store, set or remove a peer, send, reply, log |
 | `island-agent`, on the hub | roster history, members, pair keys (confirmed, pending), reported candidates, public address, edge link, open streams, SSH ledger | a call, a message or the end of `WatchPeers`, a reading, a network change, an address answer, drain keys changed | save, set, remove or restart a peer, call the edge, ask the address services, sign and send, reply, log |
 | `island follow`, `island machine` | roster, neighbours (key, ladder, trial), links to home and the edge, streams | a directory, a members message, a reading, a network change, a wake, a call answered or failed | set a peer, route or endpoint, open a stream, pair, rotate, rejoin, log |
-| `island tunneld`, the desktop helper | wanted and applied configuration, watchers, last error | a request, a reading, a network change, a wake, a line logged | configure, filter, DNS, push, reply, log |
+| `island tunneld`, the desktop helper | the tunnel as last applied, its interface and links, whose resolvers are used, the work under way, watchers, last error | a request, some seconds passed, a network change, a wake, an endpoint found, a confirmation, work done | configure, filter, DNS, reply, news, log |
 | `island` commands | none | none | read, sign, deliver, print |
 
 `follow` and `machine` are one core with two configurations: a machine has no
@@ -108,7 +108,7 @@ link to the edge, and its link to home is its operator's.
 
 **Effects:** `Kernel` (WireGuard, addresses, routes, filter), `Store` (the
 coordinator's database), `Files` (state on disk, with modes), `Peers` (calls to
-other machines), `Tools` (`ssh-keygen`, `resolvectl`, `pkcheck`, `systemctl`),
+other machines), `Tools` (`ssh-keygen`, `systemctl`),
 and `Clock`, `Random` and `Log` from the library.
 
 ## The chains of events
@@ -147,6 +147,29 @@ home have a handshake, and home answers.
   WireGuard's own affair after that. Two lost packets on each link still leave the
   device whole in time (`aMemberThatSleptIsWholeWithinFiveSeconds`). The price: on a
   network where a handshake takes longer than a second, the first three are wasted.
+
+## Who may ask the desktop helper what
+
+`island tunneld` is the one program of a desktop that may change its network, and it
+holds the keys. What it is asked is judged by who asks, and the kernel says who that
+is, for each connection.
+
+| Rule | Where it is kept | What tests it |
+|---|---|---|
+| Only root and the group `island` reach it | the socket, `0660` and root's, moved to its place when it has both; its folder, `0750` | the machine test; `Lib.LocalSocket`'s |
+| Whose request it is comes from the kernel, never from the request | `Server._connected` | the machine test |
+| One user's keys, secrets, log, links and choice are nobody else's | every file and exchange has the user's number in its name | `StepTest`: secrets, exchanges, links and log, choice |
+| Its files are root's alone | `Folder`, `0600` and `0700` | `FolderTest`, the machine test |
+| No key of the app's leads out of its folder | the file's name is the key in digits | `StepTest.noKeyLeadsOutOfItsUsersFolder` |
+| A lock key never leaves it, and signs only what its owner confirmed for the reason shown, each time | `Keys.sign` asks, `Keys.signConfirmed` signs; polkit's `auth_self`, for the process that connected | `StepTest`, `ServerTest`, `InstallTest`, the machine test |
+| A recovery phrase signs without a question: the words are the authority | `Keys.signWith` | `StepTest`, the machine test |
+| No default route, and no tunnel without the filter against the edge | `TunnelConfig`, `Tunnels.apply`; the filter is in place before the interface | `StepTest`, the machine test |
+| Off means off, for that user and across a restart | `Tunnels.start`, `Tunnels.proceed`; a choice that does not read counts as off | `StepTest`, the machine test |
+| A message has 8 MiB at most, and 64 connections are open at once | `Message.lengthIn`, `Lib.LocalSocket` | `MessageTest`, `ServerTest` |
+| It may change the network and nothing else | the unit: `CAP_NET_ADMIN` alone, no new privileges | `InstallTest` |
+
+The tunnel itself is the machine's: any user of the group may replace it, take it down
+and read its state, the age of its handshakes and why it did not start, as today.
 
 ## Modules and size
 
@@ -211,7 +234,9 @@ Each is wrapped once as `Lib.*`, with Kelp types only.
 | `Bip39` | `cosmos/go-bip39` | `tyler-smith/go-bip39` | the original repository is gone |
 | `Ssh` | `x/crypto/ssh` | our parser | reads keys and certificates; `ssh-keygen` still signs, as the protocol says |
 | `Flags` | `spf13/pflag` | `kong`, `cobra` | needs no struct tags |
-| `DBus`, `Watch`, `Qr` | `godbus/dbus`, `fsnotify`, `rsc.io/qr` | `busctl`, polling, `skip2/go-qrcode` | small |
+| `DBus` | `godbus/dbus` | `busctl`, `resolvectl`, `pkcheck` | the desktop helper asks resolved and polkit, and hears logind |
+| `LocalSocket` | `tailscale/peercred` | `Lib.Rpc` | the desktop app speaks JSON, and the kernel says who it is |
+| `Qr` | `rsc.io/qr` | `skip2/go-qrcode` | small |
 
 **Old key files.** OpenSSL wrote the edge's ML-KEM key (2,400 bytes) and the
 ML-DSA signing keys (4,032 bytes) in expanded form. Go's packages take only
@@ -360,6 +385,18 @@ Each is a recommendation, open to a ruling.
 - The units of `install` get no core dumps and no swap. `--recovery-key` is still
   taken there and has no effect; the Haskell checks its form and uses it no further.
 - `island roster show` needs no lock key.
+- The desktop helper takes the shapes of the Haskell one's messages, with the kind of an
+  object as its first field; the Haskell sorts all fields by name.
+- It puts the filter against the edge in place before it brings the interface up, and
+  takes a new interface away again when configuring it fails.
+- It looks up the names of endpoints when a configuration is applied. An interface that
+  it makes again later gets the same addresses; the Haskell looks them up again.
+- A resolver that did not switch is asked again after a minute or a network change, not
+  every five seconds.
+- An app that does not take its news has its connection closed after 256 messages. The
+  Haskell keeps them in memory for as long as it takes.
+- The log says that a peer is silent also when it never answered.
+- `--pkcheck` is read and ignored: polkit is asked over D-Bus.
 
 ## Missing in the member and the machine
 

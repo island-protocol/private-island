@@ -1,0 +1,85 @@
+/// `island tunneld install`: the helper as a service, on a machine without NixOS.
+
+import Island.Commands.Install as Steps
+import Island.Commands.Operator (Operator)
+import Island.Desktop.Policy
+import Island.Trouble (Trouble)
+import Lib.Command (CommandError, Commands)
+import Lib.Unix
+import Std.Array
+import Std.Bytes
+import Std.File (FileError)
+import Std.Process
+import Std.String
+
+/// Installs the program that runs now, makes the group whose users may ask the helper, and adds the
+/// user who called `sudo` to it. A temporary unit is gone at the next boot.
+run[Operator, Commands, Go, Fail<Trouble>](String binary, Bool isTemporary) {
+  Steps.requireRoot()
+  Steps.placeProgram(binary)
+  if Unix.groupNamed(group) == None { _tool("groupadd", ["--system", group]) }
+  match Process.variable("SUDO_USER") {
+    Some(user) if user != "root" && !String.isEmpty(user) -> {
+      _tool("usermod", ["-aG", group, user])
+      Operator.say("${user} is in the group ${group} from the next login")
+    },
+    else -> ()
+  }
+  _file(() -> {
+    File.createFolder(_policies)
+    Unix.replace("${_policies}/${Policy.action}.policy", Bytes.fromString(Policy.text), 0o644)
+  })
+  Steps.start("island-tunnel", unitText(binary), isTemporary)
+}
+
+String group = "island"
+
+/// The unit. The helper may change the network and nothing else of the system. The group enters the
+/// folder of its socket, and root alone that of its files.
+String unitText(String binary) {
+  lines =
+    [
+      "[Unit]",
+      "Description=The island app's tunnel helper",
+      "Wants=network-online.target",
+      "After=network-online.target",
+      "",
+      "[Service]",
+      "ExecStart=${binary} tunneld run --group ${group}",
+      "Group=${group}"
+    ] ++
+    Array.filter(Steps.hardening, (line) -> !_hidesProcesses(line)) ++
+    [
+      "StateDirectory=island-tunnel",
+      "StateDirectoryMode=0700",
+      "RuntimeDirectory=island",
+      "RuntimeDirectoryMode=0750",
+      "AmbientCapabilities=CAP_NET_ADMIN",
+      "CapabilityBoundingSet=CAP_NET_ADMIN",
+      "Restart=always",
+      "RestartSec=5",
+      "",
+      "[Install]",
+      "WantedBy=multi-user.target"
+    ]
+  String.join(Functor.map(lines, (line) -> "${line}\n"), "")
+}
+
+String _policies = "/usr/share/polkit-1/actions"
+
+// polkit is told when the asking process started, which the helper has to see.
+Bool _hidesProcesses(String line) {
+  String.startsWith(line, "ProtectProc=") || String.startsWith(line, "ProcSubset=")
+}
+
+_tool[Commands, Fail<Trouble>](String program, Array<String> arguments) {
+  _ = Trouble.orTrouble(
+    try(() -> Command.outputOf(Command.of(program, arguments))),
+    Command.errorMessage
+  )
+  ()
+}
+
+_file[Fail<Trouble>, r](fn[Fail<FileError>, r]() action) {
+  Trouble.orTrouble(try(action), File.errorMessage)
+}
