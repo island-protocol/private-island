@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/cloudflare/circl v1.6.5
+	github.com/cosmos/go-bip39 v1.0.0
 	golang.org/x/crypto v0.62.0
 )
 

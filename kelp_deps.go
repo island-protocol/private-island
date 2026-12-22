@@ -10,5 +10,7 @@ import (
 	_ "github.com/cloudflare/circl/kem"
 	_ "github.com/cloudflare/circl/kem/mlkem/mlkem768"
 	_ "github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	_ "github.com/cosmos/go-bip39"
+	_ "golang.org/x/crypto/chacha20poly1305"
 	_ "golang.org/x/crypto/hkdf"
 )
