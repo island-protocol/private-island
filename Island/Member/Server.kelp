@@ -1,17 +1,16 @@
 /// The running member or machine: what `Step` decides, brought to WireGuard, and then the calls that
 /// follow from it.
 
-import Island.Calls (Delivery, Told)
+import Island.Calls (Told)
+import Island.Interface
 import Island.Member.Away (Access, Order)
 import Island.Member.Errand (Errands)
 import Island.Member.Node (Node, OwnKeys, Settings)
 import Island.Member.Peers
 import Island.Member.Step (News, NodeMethod)
-import Island.Methods (Method)
 import Island.Serving (Event)
-import Lib.Rpc (Listen, RpcError, Status)
-import Lib.WireGuard (Device, DeviceChange, PeerChange, WireGuard)
-import Std.Array
+import Lib.Rpc (Listen, RpcError)
+import Lib.WireGuard (Device, WireGuard)
 import Std.Bytes (Bytes)
 import Std.Chan (Chan)
 import Std.Log (Log)
@@ -22,7 +21,9 @@ import Std.Time (Clock)
 /// addresses the device holds, at the start and after every change of its networks.
 type Source<r> = fn[Go, Async, Log, r](fn[Async](News))
 
-type _Signal = TimeToLook | Heard(News)
+// What stays the same while it runs. `moved` takes the network descriptor that the roster names, once
+// it is another one.
+type _Running(String interface, Chan<Order> orders, Chan<Bytes> moved)
 
 /// Takes part in the island until the program is told to stop, or until the roster names another
 /// network descriptor, which it then returns. The neighbours' peers are gone afterwards, so that
@@ -36,41 +37,25 @@ Option<Bytes> run[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<RpcError>, r](
   Array<Source<r>> outside
 ) {
   start = Node.start(settings, device, Clock.now())
-  orders = Chan.make(64)
-  moved = Chan.make(1)
-  // WireGuard announces nothing about handshakes, so its interface is read once a second.
-  own = [
-    Serving.every(Time.seconds(1), TimeToLook),
-    (send) -> Away.serve(access, orders, (number, report) -> send(Heard(Reported(number, report))))
-  ]
-  others = Functor.map(outside, (source) -> (fn[Async](_Signal) send) ->
-    source((news) -> send(Heard(news)))
-  )
+  running = _Running(interface, orders = Chan.make(64), moved = Chan.make(1))
+  others = Functor.map(outside, (source) -> (fn[Async](News) send) -> source(send))
+  calls = (send) ->
+    Away.serve(access, running.orders, (number, report) -> send(Reported(number, report)))
   using(
     () -> (),
     (_) -> _leave(interface, start),
     (_) -> Task.race(
       () -> {
-        Serving.serve(servers, own ++ others, start, (before, event) -> {
-          (told, after) = match event {
-            Called(ticket, origin, method, request) ->
-              _follow(interface, orders, before, Called(ticket, origin, method, request)),
-            Happened(Heard(news)) -> _follow(interface, orders, before, Happened(news)),
-            Happened(TimeToLook) -> _look(interface, orders, before),
-            Taken(_) | Left(_) -> ([], before)
-          }
-          match after.moved {
-            Some(network) if before.moved == None -> {
-              _ = Chan.send(moved, network)
-              ()
-            },
-            else -> ()
-          }
-          (told, after)
-        })
+        Serving.serve(
+          servers,
+          [calls] ++ others,
+          start,
+          (before, event) -> _follow(running, before, event),
+          (before) -> _look(running, before)
+        )
         None
       },
-      () -> Chan.receive(moved)
+      () -> Chan.receive(running.moved)
     )
   )
 }
@@ -79,8 +64,7 @@ Option<Bytes> run[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<RpcError>, r](
 // that all is well. The next look puts a neighbour right, and a new key the links to home and the
 // edge.
 (Array<Told>, Node) _follow[Async, WireGuard, OwnKeys, Clock, Log](
-  String interface,
-  Chan<Order> orders,
+  _Running running,
   Node before,
   Event<News, NodeMethod> event
 ) {
@@ -88,60 +72,39 @@ Option<Bytes> run[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<RpcError>, r](
     Errands.begin(number, errand) -> State.update((all) -> all ++ [Begin(number, errand)]),
     Errands.cancel(number) -> State.update((all) -> all ++ [Cancel(number)])
   })
-  isInLine = _change(interface, Peers.between(before, after))
+  isInLine = Interface.change(running.interface, Peers.between(before, after))
   Foldable.forEach(given, (order) -> {
-    _ = Chan.send(orders, order)
+    _ = Chan.send(running.orders, order)
     ()
   })
-  honest = Functor.map(told, ((ticket, delivery)) -> match delivery {
-    Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
-    else -> (ticket, delivery)
-  })
-  (honest, after)
+  match after.moved {
+    Some(network) if before.moved == None -> {
+      _ = Chan.send(running.moved, network)
+      ()
+    },
+    else -> ()
+  }
+  (Interface.honest(told, isInLine), after)
 }
 
-(Array<Told>, Node) _look[Async, WireGuard, OwnKeys, Clock, Log](
-  String interface,
-  Chan<Order> orders,
-  Node before
-) {
-  match WireGuard.read(interface) {
-    Ok(device) -> {
-      (told, after) = _follow(interface, orders, before, Happened(Looked(device.peers)))
-      _ = _change(interface, Peers.strangers(after))
+(Array<Told>, Node) _look[Async, WireGuard, OwnKeys, Clock, Log](_Running running, Node before) {
+  match Interface.read(running.interface) {
+    Some(device) -> {
+      (told, after) = _follow(running, before, Happened(Looked(device.peers)))
+      _ = Interface.change(running.interface, Peers.strangers(after))
       (told, after)
     },
-    Err(error) -> {
-      Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
-      ([], before)
-    }
+    None -> ([], before)
   }
 }
 
 _leave[WireGuard, Log](String interface, Node start) {
   match WireGuard.read(interface) {
     Ok(device) -> {
-      _ = _change(interface, Peers.strangers(Node(...start, peers = device.peers)))
+      _ = Interface.change(interface, Peers.strangers(Node(...start, peers = device.peers)))
       ()
     },
     // An interface that is gone has no peers.
     Err(_) -> ()
   }
 }
-
-Bool _change[WireGuard, Log](String interface, Array<PeerChange> peers) {
-  if Array.isEmpty(peers) {
-    True
-  } else {
-    match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
-      Ok(()) -> True,
-      Err(error) -> {
-        Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
-        False
-      }
-    }
-  }
-}
-
-RpcError _notInLine =
-  RpcError(status = Internal, message = "the machine could not change its WireGuard")

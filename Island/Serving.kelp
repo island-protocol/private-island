@@ -9,7 +9,7 @@ import Std.Bytes (Bytes)
 import Std.Chan (Chan)
 import Std.Map (Map)
 import Std.Task
-import Std.Time (Duration)
+import Std.Time
 
 /// What happens to a server: calls of the methods `m`, and events `e` of its own.
 type Event<e, m> =
@@ -22,12 +22,14 @@ type Event<e, m> =
 
 /// Serves the methods until the program is told to stop. `sources` are tasks that send events of
 /// their own. `follow` does all that follows from an event and gives the next state, with what the
-/// callers are told once it has returned.
+/// callers are told once it has returned. `look` does the same once a second, for what announces
+/// nothing itself, such as a handshake of WireGuard.
 serve[Go, Async, Fail<RpcError>, r](
   Array<(Listen, Array<Method<i, t, q>>)> servers,
   Array<fn[Go, Async, r](fn[Async](e))> sources,
   s state,
-  (Array<Told>, s) fn[Go, Async, r](s, Event<e, Method<i, t, q>>) follow
+  (Array<Told>, s) fn[Go, Async, r](s, Event<e, Method<i, t, q>>) follow,
+  (Array<Told>, s) fn[Go, Async, r](s) look
 ) {
   letters = Chan.make(64)
   _ = runState(0, () -> Task.scope(() -> {
@@ -36,29 +38,27 @@ serve[Go, Async, Fail<RpcError>, r](
       _ = Task.spawn(() -> Rpc.serve(listen, Rpc.defaults, routes))
       ()
     })
+    _ = Task.spawn(() -> _everySecond(() -> _put(letters, _Look)))
     Foldable.forEach(sources, (source) -> {
       send = (e event) -> _put(letters, _Letter(event = Happened(event), from = None))
       _ = Task.spawn(() -> source(send))
       ()
     })
-    using(() -> letters, Chan.close, (_) -> _own(letters, state, Empty.empty(), follow))
+    using(() -> letters, Chan.close, (_) -> _own(letters, state, Empty.empty(), follow, look))
   }))
   ()
 }
 
-/// A source that sends the same event again and again.
-fn[Go, Async, r](fn[Async](e)) every(Duration pause, e event) {
-  (send) -> _repeat(pause, () -> send(event))
-}
-
-_repeat[Async](Duration pause, fn[Async]() action) {
+_everySecond[Async](fn[Async]() action) {
   action()
-  Task.sleep(pause)
-  _repeat(pause, action)
+  Task.sleep(Time.seconds(1))
+  _everySecond(action)
 }
 
-/// An event, with the mailbox of the call that waits for what comes of it.
-type _Letter<e, m>(Event<e, m> event, Option<(Ticket, _Mailbox)> from)
+type _Letter<e, m> =
+  | _Look
+  /// An event, with the mailbox of the call that waits for what comes of it.
+  | _Letter(Event<e, m> event, Option<(Ticket, _Mailbox)> from)
 
 type _Mailbox = Chan<Delivery>
 
@@ -66,22 +66,26 @@ _own[Go, Async, r](
   Chan<_Letter<e, m>> letters,
   s state,
   Map<Ticket, _Mailbox> mailboxes,
-  (Array<Told>, s) fn[Go, Async, r](s, Event<e, m>) follow
+  (Array<Told>, s) fn[Go, Async, r](s, Event<e, m>) follow,
+  (Array<Told>, s) fn[Go, Async, r](s) look
 ) {
   match Chan.receive(letters) {
     None -> (),
-    Some(_Letter(event, from)) -> {
-      open = match (event, from) {
-        (_, Some((ticket, mailbox))) -> Map.insert(mailboxes, ticket, mailbox),
-        (Left(ticket), None) -> Map.remove(mailboxes, ticket),
+    Some(letter) -> {
+      open = match letter {
+        _Letter(from = Some((ticket, mailbox)), ...) -> Map.insert(mailboxes, ticket, mailbox),
+        _Letter(event = Left(ticket), ...) -> Map.remove(mailboxes, ticket),
         else -> mailboxes
       }
-      (told, after) = follow(state, event)
+      (told, after) = match letter {
+        _Letter(event, ...) -> follow(state, event),
+        _Look -> look(state)
+      }
       Foldable.forEach(told, ((ticket, delivery)) -> match Map.get(open, ticket) {
         Some(mailbox) -> _put(mailbox, delivery),
         None -> ()
       })
-      _own(letters, after, open, follow)
+      _own(letters, after, open, follow, look)
     }
   }
 }
