@@ -1,7 +1,7 @@
 name: compare
 
-# The machine test several times with each coordinator. It measures times, so
-# one run does not tell a difference from chance.
+# A machine test several times, with a program from here and without. It measures
+# times, so one run does not tell a difference from chance.
 on:
   workflow_dispatch:
 
@@ -10,12 +10,12 @@ permissions:
 
 jobs:
   machines:
-    name: ${{ matrix.coordinator }} ${{ matrix.run }}
+    name: ${{ matrix.test }} ${{ matrix.run }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        coordinator: [island, island-haskell]
+        test: [coordinator-island, haskell-island]
         run: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -24,4 +24,4 @@ jobs:
         with:
           name: island-vpn
           skipPush: true
-      - run: nix build --print-build-logs --no-link .#packages.x86_64-linux.machine-test-${{ matrix.coordinator }}
+      - run: nix build --print-build-logs --no-link .#machineTests.${{ matrix.test }}

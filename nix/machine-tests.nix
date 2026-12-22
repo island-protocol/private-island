@@ -1,36 +1,132 @@
-# Private island's own machine tests, unchanged, with the programs that are
-# written here in the place of the Haskell ones.
+# Private island's own machine tests, unchanged, with programs that are written
+# here in the place of the Haskell ones: each on its own, so that its author
+# sees its own result, and all together.
 {
   private-island,
-  programs,
+  # This repository's programs by name. One that is not there yet has no tests.
+  packages,
   system,
 }:
 let
   pkgs = private-island.inputs.nixpkgs.legacyPackages.${system};
+  inherit (pkgs) lib;
 
+  haskell = private-island.packages.${system}.island;
+
+  # Which commands of which program each part has taken over. The others are
+  # still answered by the Haskell program of the same name.
+  parts = {
+    coordinator.island-coordinator = [
+      "run"
+      "invite"
+      "revoke"
+    ];
+    home.island-agent = [ "run" ];
+    member.island = [ "follow" ];
+    machine.island = [ "machine" ];
+    desktop.island = [ "tunneld" ];
+  };
+
+  # Private island's tests, and the parts that each is about.
+  tests = {
+    island = {
+      file = "vm-test.nix";
+      check = "island-vm";
+      parts = [
+        "coordinator"
+        "home"
+        "member"
+      ];
+    };
+    lan-direct = {
+      file = "lan-vm-test.nix";
+      check = "island-lan-direct-vm";
+      parts = [
+        "coordinator"
+        "home"
+        "member"
+      ];
+    };
+    lan-machine = {
+      file = "lan-vm-test.nix";
+      check = "island-lan-machine-vm";
+      parts = [
+        "coordinator"
+        "home"
+        "machine"
+      ];
+    };
+    nat-direct = {
+      file = "lan-vm-test.nix";
+      check = "island-nat-direct-vm";
+      parts = [
+        "coordinator"
+        "home"
+        "member"
+      ];
+    };
+    ssh = {
+      file = "ssh-vm-test.nix";
+      check = "island-ssh-vm";
+      parts = [ "home" ];
+    };
+    tunneld = {
+      file = "tunneld-vm-test.nix";
+      check = "island-tunneld-vm";
+      parts = [ "desktop" ];
+    };
+  };
+
+  isThere = part: lib.all (program: packages ? ${program}) (lib.attrNames parts.${part});
+  written = lib.filter isThere (lib.attrNames parts);
+
+  # The Haskell programs, with the commands of these parts answered from here.
   islandWith =
-    programs:
+    chosen:
+    let
+      commands = lib.zipAttrsWith (_: lib.concatLists) (map (part: parts.${part}) chosen);
+      dispatch =
+        program: names:
+        pkgs.writeShellScript program ''
+          case "''${1-}" in
+            ${lib.concatStringsSep "|" names}) exec ${packages.${program}}/bin/${program} "$@" ;;
+            *) exec ${haskell}/bin/${program} "$@" ;;
+          esac
+        '';
+    in
     pkgs.runCommandLocal "island" { meta.mainProgram = "island"; } ''
       mkdir -p "$out/bin"
-      ln -s ${private-island.packages.${system}.island}/bin/* "$out/bin/"
-      ${pkgs.lib.concatMapStrings (program: ''
-        ln -sf ${program}/bin/* "$out/bin/"
-      '') programs}
+      ln -s ${haskell}/bin/* "$out/bin/"
+      ${lib.concatStrings (
+        lib.mapAttrsToList (program: names: ''
+          ln -sf ${dispatch program names} "$out/bin/${program}"
+        '') commands
+      )}
     '';
 
-  testsIn =
-    file: programs:
-    (import "${private-island}/nix/${file}" {
-      inherit pkgs;
-      inherit (pkgs) lib;
-      inherit (private-island.inputs) protocol;
-      self = private-island // {
-        packages.${system}.island = islandWith programs;
-      };
-    }).flake.output.checks;
+  run =
+    test: chosen:
+    let
+      checks =
+        (import "${private-island}/nix/${test.file}" {
+          inherit pkgs lib;
+          inherit (private-island.inputs) protocol;
+          self = private-island // {
+            packages.${system}.island = islandWith chosen;
+          };
+        }).flake.output.checks;
+    in
+    (checks.content or checks).${test.check};
 in
-{
-  machine-test-island = (testsIn "vm-test.nix" programs).island-vm;
-  # The same without anything from here, to tell a difference from chance.
-  machine-test-island-haskell = (testsIn "vm-test.nix" [ ]).island-vm;
-}
+lib.concatMapAttrs (
+  name: test:
+  let
+    there = lib.intersectLists test.parts written;
+  in
+  lib.genAttrs' there (part: lib.nameValuePair "${part}-${name}" (run test [ part ]))
+  // lib.optionalAttrs (lib.length there > 1) { "all-${name}" = run test there; }
+  # Without anything from here, to tell a difference from chance.
+  // {
+    "haskell-${name}" = run test [ ];
+  }
+) tests

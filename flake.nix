@@ -26,6 +26,13 @@
         main.island-coordinator = "Coordinator";
         testFiles."vectors.json" = protocol.lib.vectors;
       };
+      # `nix build .#machineTests.<part>-<test>`. Not among the checks: they take
+      # virtual machines and private island's Haskell, and CI runs them apart.
+      machineTests = import ./nix/machine-tests.nix {
+        inherit private-island;
+        system = "x86_64-linux";
+        packages = project.packages.x86_64-linux;
+      };
       messages =
         system:
         import ./nix/messages.nix {
@@ -35,15 +42,7 @@
     in
     project
     // {
-      # Not among the checks: they take a virtual machine and private island's
-      # Haskell, and CI runs them beside those.
-      packages = nixpkgs.lib.recursiveUpdate project.packages {
-        x86_64-linux = import ./nix/machine-tests.nix {
-          inherit private-island;
-          system = "x86_64-linux";
-          programs = [ project.packages.x86_64-linux.island-coordinator ];
-        };
-      };
+      inherit machineTests;
       checks = builtins.mapAttrs (
         system: checks: checks // { messages = (messages system).check; }
       ) project.checks;
@@ -55,6 +54,19 @@
             type = "app";
             program = nixpkgs.lib.getExe (messages system).write;
             meta.description = "Write Island/Wire.kelp from the protocol's .proto";
+          };
+          list-machine-tests = {
+            type = "app";
+            program = nixpkgs.lib.getExe (
+              nixpkgs.legacyPackages.${system}.writeShellScriptBin "list-machine-tests" ''
+                echo 'tests=${
+                  builtins.toJSON (
+                    builtins.filter (name: !nixpkgs.lib.hasPrefix "haskell-" name) (builtins.attrNames machineTests)
+                  )
+                }'
+              ''
+            );
+            meta.description = "Name the machine tests of what is written here, for CI";
           };
         }
       ) project.apps;
