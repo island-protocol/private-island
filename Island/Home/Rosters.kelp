@@ -1,7 +1,7 @@
 /// The signed rosters at home, which say who is a member. Home takes one from a member directly, so
 /// the edge cannot hold it back, or from the edge, and checks both alike.
 
-import Island.Approval (SignedRoster)
+import Island.Approval (Refusal, SignedRoster)
 import Island.Chain (NotTaken)
 import Island.Home.Home (Home, Job, Jobs, Secrets)
 import Island.LockKey (Fingerprint)
@@ -74,6 +74,9 @@ Bool _accept[State<Home>, Secrets, Log](Wire.SignedRoster roster) {
   home = State.get()
   match try(() -> Chain.take(home.settings.trust, home.approved, roster)) {
     Err(Malformed(error)) -> _refused("${error}"),
+    // The word is private island's, which its operators look for.
+    Err(Refused(NeedsSecondSignature)) ->
+      _refused("Incomplete: one more trusted key has to sign"),
     Err(Refused(refusal)) -> _refused("${refusal}"),
     Ok(approved) -> {
       version = approved.signed.roster.version
