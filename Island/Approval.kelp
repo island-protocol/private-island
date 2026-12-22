@@ -57,25 +57,16 @@ type Refusal =
 
 /// The chain with this roster at its end.
 Approved approve[Fail<Refusal>](Trust trust, Option<Approved> held, SignedRoster signed) {
-  current = Functor.map(held, (approved) -> approved.signed.roster)
-  trusted = match current {
-    Some(roster) -> roster.lockKeys,
+  trusted = match held {
+    Some(approved) -> approved.signed.roster.lockKeys,
     None -> trust.genesis
   }
   signers = _signersOf(trusted, signed)
   isRecovery = Foldable.any(signers, (key) -> key.role == Recovery)
-  _checkChain(trust, held, signed, isRecovery)
-  mapError(() -> Roster.check(trust.policy, current, signed.roster), BreaksRule)
-  network = _networkAfter(held, signed, isRecovery)
-  isKeyChange = _powers(trusted) != _powers(signed.roster.lockKeys)
-  isNetworkChange = signed.roster.network != _networkNamedBy(held)
-  if (isKeyChange || isNetworkChange) && !isRecovery && Array.length(signers) < 2 {
-    fail(NeedsSecondSignature)
-  }
-  Approved(
-    signed = SignedRoster(...signed, carried = if isNetworkChange { network } else { None }),
-    network
-  )
+  next = _following(trust, held, signed, isRecovery)
+  isEnough = isRecovery || Array.length(signers) >= 2 || !_takesTwo(trusted, held, signed.roster)
+  if !isEnough { fail(NeedsSecondSignature) }
+  next
 }
 
 RosterDigest digestOf(SignedRoster signed) {
@@ -104,6 +95,28 @@ Array<LockKey> _signersOf[Fail<Refusal>](Array<LockKey> trusted, SignedRoster si
   )
 }
 
+// May the roster follow the one held? The chain with it at the end, before asking whether enough
+// keys signed it. The recovery key may put it in place of a roster other than the one held.
+Approved _following[Fail<Refusal>](
+  Trust trust,
+  Option<Approved> held,
+  SignedRoster signed,
+  Bool isRecovery
+) {
+  _checkChain(trust, held, signed, isRecovery)
+  current = Functor.map(held, (approved) -> approved.signed.roster)
+  mapError(() -> Roster.check(trust.policy, current, signed.roster), BreaksRule)
+  network = _networkAfter(held, signed, isRecovery)
+  carried = if _isNetworkChange(held, signed.roster) { network } else { None }
+  Approved(signed = SignedRoster(...signed, carried), network)
+}
+
+// Who has to sign it? One trusted key for a change of members; two, or the recovery key, when the
+// lock keys or the network descriptor change.
+Bool _takesTwo(Array<LockKey> trusted, Option<Approved> held, Roster roster) {
+  _powers(trusted) != _powers(roster.lockKeys) || _isNetworkChange(held, roster)
+}
+
 _checkChain[Fail<Refusal>](
   Trust trust,
   Option<Approved> held,
@@ -121,6 +134,10 @@ _checkChain[Fail<Refusal>](
 }
 
 // The descriptor in force once this roster is.
+//
+// A new one always names the one it replaces. Only the island's first names none, and that is in
+// force without any roster naming it, so one that names none is no new version of this island's:
+// not even the recovery key may start over from it.
 Option<CarriedNetwork> _networkAfter[Fail<Refusal>](
   Option<Approved> held,
   SignedRoster signed,
@@ -137,6 +154,10 @@ Option<CarriedNetwork> _networkAfter[Fail<Refusal>](
     },
     else -> fail(NetworkMissing)
   }
+}
+
+Bool _isNetworkChange(Option<Approved> held, Roster roster) {
+  roster.network != _networkNamedBy(held)
 }
 
 Option<NetworkDigest> _networkNamedBy(Option<Approved> held) {
