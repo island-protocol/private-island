@@ -5,6 +5,8 @@ import Island.Commands.Join (Way)
 import Island.Commands.JoinTest (Running)
 import Island.Commands.LockFolder
 import Island.Commands.SigningTest
+import Island.Coordinator.TestEdge
+import Island.Destination (Destination)
 import Island.InviteLink
 import Island.LockKey (Role)
 import Island.Network
@@ -12,11 +14,15 @@ import Island.TestKeys
 import Island.Trouble (Trouble)
 import Lib.Base64
 import Lib.Flags
+import Lib.Ip (Endpoint)
 import Lib.MlKem
+import Lib.Rpc (Listen)
 import Lib.X25519
 import Std.Array
 import Std.File (FileError)
 import Std.String
+import Std.Task
+import Std.Time
 
 anInvitationIsShownWithItsCode[Test, Go, Async]() {
   JoinTest.withEdge(True, (edge) -> {
@@ -31,6 +37,27 @@ anInvitationIsShownWithItsCode[Test, Go, Async]() {
       else -> Test.assert(False)
     }
   })
+}
+
+aCoordinatorThatIsJustStartingIsWaitedFor[Test, Go, Async]() {
+  answered = try(() -> File.temporary((folder) -> {
+    edge = Running(folder, settings = TestEdge.settings())
+    local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
+    network = JoinTest.networkOf(
+      edge.settings,
+      Destination(host = "edge.example", port = 7443),
+      Empty.empty()
+    )
+    Task.race(
+      () -> {
+        Task.sleep(Time.milliseconds(200))
+        JoinTest.serve(folder, edge.settings, local, network)
+        unreachable("the coordinator stopped by itself")
+      },
+      () -> asking(edge, ShowLocks)
+    )
+  }))
+  Test.assertEqual(Ok(Ok([])), answered)
 }
 
 aRecoveryKeyIsOfferedAndListed[Test, Go, Async]() {

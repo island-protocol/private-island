@@ -21,8 +21,10 @@ import Lib.Qr
 import Lib.Rpc (Address, Connection, Options, RpcError, Security, SourcePort, Target)
 import Lib.X25519 (PublicKey)
 import Std.Bytes
+import Std.File
 import Std.String
-import Std.Time
+import Std.Task
+import Std.Time (Duration)
 
 type Request =
   /// Serves, by the configuration in this file.
@@ -189,12 +191,25 @@ _sayLockKey[Operator](Wire.LockKey wire) {
   }
 }
 
+/// How long a coordinator that is just starting may take to open its socket.
+Duration patience = Time.seconds(5)
+
 a _asked[Go, Async, Fail<Trouble>](
   String socket,
   a fn[Go, Async, Fail<RpcError>](Connection) question
 ) {
+  // Without it there, the call below says so. The question is asked only once: an invitation that
+  // was opened must not be opened again.
+  _ = Task.timeout(patience, () -> _untilThere(socket))
   target = Target(address = Socket(socket), security = Plaintext, source = AnyPort)
   Trouble.orTrouble(try(() -> Rpc.connect(target, question)), Rpc.errorMessage)
+}
+
+_untilThere[Go, Async](String path) {
+  if try(() -> File.info(path)) == Ok(None) {
+    Task.sleep(Time.milliseconds(50))
+    _untilThere(path)
+  }
 }
 
 Options _briefly =

@@ -390,6 +390,8 @@ Each is a recommendation, open to a ruling.
 - The units of `install` get no core dumps and no swap. `--recovery-key` is still
   taken there and has no effect; the Haskell checks its form and uses it no further.
 - `island roster show` needs no lock key.
+- The operator's commands wait up to 5 s for the socket of a coordinator that is just
+  starting, since systemd calls it started before it serves.
 - The desktop helper takes the shapes of the Haskell one's messages, with the kind of an
   object as its first field; the Haskell sorts all fields by name.
 - It puts the filter against the edge in place before it brings the interface up, and

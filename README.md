@@ -17,7 +17,9 @@ private island.
 | The filter for packets from and to the edge | its rules are written; nothing puts them in place yet |
 | The coordinator on the edge | runs in a test, over real sockets and a real database but without a kernel's WireGuard; not finished |
 | The desktop helper, `island tunneld` | written; private island's machine test passes with it |
-| The server for home, the command line | designed, not written |
+| The command line: joining, rosters, networks, recovery, the operator's commands, `install` | written; private island's machine tests pass with it |
+| SSH by identity, a machine's side | written; private island's SSH test passes with it |
+| The server for home | designed, not written |
 | The Go code inside the apps | designed, not written |
 
 - [`DESIGN.md`](DESIGN.md): how the code is written, the shape of the programs, and what is still open.
