@@ -76,7 +76,7 @@ Bool isDue(Certificate certificate, Instant now) {
 Array<UInt64> revoked(Array<Issued> ledger, Array<Holder> holders, String domain, Instant now) {
   isCurrent = (Issued issued) -> Foldable.any(holders, (holder) ->
     holder.key == issued.holder &&
-      principals(holder, issued.kind, domain) == Some(issued.principals)
+    principals(holder, issued.kind, domain) == Some(issued.principals)
   )
   outdated = Array.filter(ledger, (issued) -> issued.validUntil > now && !isCurrent(issued))
   Functor.map(outdated, (issued) -> issued.serial)

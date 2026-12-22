@@ -56,12 +56,14 @@ otherAddressesStartAnotherRound[Test]() {
 }
 
 homeGivesUpADayAfterItLastHeardOfTheMember[Test]() {
-  Foldable.forEach([(0, 86399, True), (0, 86400, False), (500, 86400, True)], (story) -> {
-    (reported, second, isTried) = story
-    heard = Report(...report, at = at(reported))
-    (outcome, _) = HomeDialling.next(None, silentSince(0), heard, home, at(second))
-    Test.assertEqual(isTried, outcome != None)
-  })
+  Foldable.forEach(
+    [(0, 86399, True), (0, 86400, False), (500, 86400, True)],
+    ((reported, second, isTried)) -> {
+      heard = Report(...report, at = at(reported))
+      (outcome, _) = HomeDialling.next(None, silentSince(0), heard, home, at(second))
+      Test.assertEqual(isTried, outcome != None)
+    }
+  )
 }
 
 Array<Ip> home = [TestKeys.ip(1)]

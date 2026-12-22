@@ -47,8 +47,7 @@ Duration silence = Time.seconds(180)
   after = Map.fromArray(Functor.map(readings, (reading) ->
     (reading.peer, _linkOf(Map.get(links.byPeer, reading.peer), now, reading))
   ))
-  seen = Monad.flatMap(Map.toArray(after), (entry) -> {
-    (peer, link) = entry
+  seen = Monad.flatMap(Map.toArray(after), ((peer, link)) -> {
     changes = _changesBetween(Map.get(links.byPeer, peer), link)
     Functor.map(changes, (change) -> Transition(peer, change))
   })

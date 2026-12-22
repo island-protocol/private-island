@@ -22,14 +22,8 @@ Duration oldest = Time.hours(6 * 24)
 /// A time ahead of now is a wrong clock's, and becomes now. Empty lines and old ones are left out.
 Push of(String device, Instant now, Array<String> lines) {
   spoken = Array.filter(lines, (line) -> !String.isEmpty(String.trim(line)))
-  recent = Array.filter(_timed(spoken, now), (entry) -> {
-    (at, _) = entry
-    Time.add(at, oldest) >= now
-  })
-  values = Functor.map(recent, (entry) -> {
-    (at, line) = entry
-    (_nanoseconds(at), line)
-  })
+  recent = Array.filter(_timed(spoken, now), ((at, _)) -> Time.add(at, oldest) >= now)
+  values = Functor.map(recent, ((at, line)) -> (_nanoseconds(at), line))
   if Array.isEmpty(values) {
     Push(streams = [])
   } else {

@@ -115,14 +115,12 @@ Result<NotOpened, Invitations> opening(
 }
 
 Invitations opened(Array<Invitation> invitations) {
-  Foldable.fold(invitations, Empty.empty(), (open, invitation) -> match opening(
-    open,
-    start,
-    invitation
-  ) {
-    Ok(more) -> more,
-    Err(reason) -> unreachable("the test's invitation was not opened: ${reason}")
-  })
+  Foldable.fold(invitations, Empty.empty(), (open, invitation) ->
+    match opening(open, start, invitation) {
+      Ok(more) -> more,
+      Err(reason) -> unreachable("the test's invitation was not opened: ${reason}")
+    }
+  )
 }
 
 Option<Place> redeemed(Invitations invitations, Instant now, Attempt attempt) {

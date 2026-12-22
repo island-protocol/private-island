@@ -63,15 +63,13 @@ String changes(TunnelConfig before, TunnelConfig after, Ip edge) {
     Functor.map(old, (found) -> (found, peer))
   })
   hasOtherKey = X25519.publicOf(before.privateKey) != X25519.publicOf(after.privateKey)
-  said = _when(hasOtherKey, "own key changed") ++
+  said =
+    _when(hasOtherKey, "own key changed") ++
     _when(before.addresses != after.addresses, "address now ${_listed(after.addresses)}") ++
     _when(before.resolvers != after.resolvers, "resolver now ${_listed(after.resolvers)}") ++
     _counted("added", Functor.map(added, (peer) -> nameOf(after, edge, peer))) ++
     _counted("removed", Functor.map(removed, (peer) -> _short(peer.publicKey))) ++
-    Monad.flatMap(kept, (pair) -> {
-      (old, new) = pair
-      _peerChanges(old, new, nameOf(after, edge, new))
-    })
+    Monad.flatMap(kept, ((old, new)) -> _peerChanges(old, new, nameOf(after, edge, new)))
   if Array.isEmpty(said) { "nothing changed" } else { String.join(said, "; ") }
 }
 

@@ -49,8 +49,8 @@ Bool _isPlain(String text, String signs) {
   !String.isEmpty(text) &&
     Foldable.all(String.toArray(text), (character) ->
       character <= '~' && Char.isLetter(character) ||
-        Char.isDigit(character) ||
-        String.contains(signs, String.fromArray([character]))
+      Char.isDigit(character) ||
+      String.contains(signs, String.fromArray([character]))
     )
 }
 

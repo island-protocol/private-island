@@ -67,20 +67,17 @@ TunnelPeer _peer[Fail<ConfigError>](_Section section) {
 Array<_Section> _sections(String text) {
   lines = Functor.map(String.lines(text), String.trim)
   pieces = String.split("\n${String.join(lines, "\n")}", "\n[")
-  Array.filterMap(Array.slice(pieces, 1, Array.length(pieces)), (piece) -> Functor.map(
-    String.splitOnce(piece, "]"),
-    (parts) -> {
-      (name, rest) = parts
+  Array.filterMap(Array.slice(pieces, 1, Array.length(pieces)), (piece) ->
+    Functor.map(String.splitOnce(piece, "]"), ((name, rest)) ->
       _Section(name, fields = Array.filterMap(String.lines(rest), _field))
-    }
-  ))
+    )
+  )
 }
 
 Option<(String, String)> _field(String line) {
-  Functor.map(String.splitOnce(line, "="), (parts) -> {
-    (name, value) = parts
+  Functor.map(String.splitOnce(line, "="), ((name, value)) ->
     (String.trim(name), String.trim(value))
-  })
+  )
 }
 
 a _required[Fail<ConfigError>](_Section section, String name, Option<a> fn(String) read) {

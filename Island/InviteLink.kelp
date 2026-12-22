@@ -48,12 +48,6 @@ Option<InviteLink> parse(String text) {
 String _beginning = "island:enrol?"
 
 Option<String> _valueOf(Array<(String, String)> fields, String name) {
-  found = Foldable.find(fields, (field) -> {
-    (label, _) = field
-    label == name
-  })
-  Functor.map(found, (field) -> {
-    (_, value) = field
-    value
-  })
+  found = Foldable.find(fields, ((label, _)) -> label == name)
+  Functor.map(found, ((_, value)) -> value)
 }

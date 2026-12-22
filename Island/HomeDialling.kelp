@@ -85,6 +85,6 @@ Option<Endpoint> target(Round round) {
 Array<Endpoint> _dialable(Array<Ip> own, Array<Endpoint> candidates) {
   Array.filter(candidates, (candidate) ->
     !Array.contains(own, candidate.ip) &&
-      Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip))
+    Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip))
   )
 }

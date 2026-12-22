@@ -43,10 +43,7 @@ eachRungHasTenSecondsThenTheSearchRestsTwoMinutes[Test]() {
     rungs =
       Functor.map(Array.range(0, Num.abs(count % 4) + 1), (number) -> at("192.168.1.${number}"))
     whole = Ladder(rungs, rest = at("203.0.113.1"))
-    expected = Functor.map(Array.indexed(rungs), (entry) -> {
-      (index, rung) = entry
-      (index * 10, rung)
-    })
+    expected = Functor.map(Array.indexed(rungs), ((index, rung)) -> (index * 10, rung))
     rest = Array.length(rungs) * 10
     again = (rest + 120, at("192.168.1.0"))
     Test.assertEqual(expected ++ [(rest, whole.rest), again], moves(whole, rest + 120))
@@ -64,15 +61,12 @@ anotherLadderStartsTheSearchAgain[Test]() {
 // Each second at which the search looks elsewhere, and where, up to the last second.
 Array<(Int, Endpoint)> moves(Ladder ladder, Int last) {
   begun = Ladder.start(ladder, second(0))
-  (_, found) = Foldable.fold(
-    Array.range(1, last + 1),
-    (begun, [(0, Ladder.target(begun))]),
-    (sofar, now) -> {
+  (_, found) =
+    Foldable.fold(Array.range(1, last + 1), (begun, [(0, Ladder.target(begun))]), (sofar, now) -> {
       (trial, seen) = sofar
       next = Ladder.climb(trial, ladder, second(now))
       if next == trial { sofar } else { (next, seen ++ [(now, Ladder.target(next))]) }
-    }
-  )
+    })
   found
 }
 

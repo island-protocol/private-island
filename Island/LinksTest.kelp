@@ -10,14 +10,13 @@ import Std.Time (Instant)
 
 nothingNewIsNoNews[Test]() {
   Test.forAll((Array<(Bool, Int)> peers) -> {
-    readings = Functor.map(Array.indexed(Array.slice(peers, 0, 6)), (entry) -> {
-      (index, (hasEndpoint, ago)) = entry
+    readings = Functor.map(Array.indexed(Array.slice(peers, 0, 6)), ((index, (hasEndpoint, ago))) ->
       Reading(
         peer = TestKeys.publicKey(index),
         endpoint = if hasEndpoint { Some(home) } else { None },
         handshake = Some(at(-(Num.abs(ago % 1000))))
       )
-    })
+    )
     (_, links) = Links.read(Empty.empty(), at(0), readings)
     (transitions, _) = Links.read(links, at(0), readings)
     Test.assertEqual([], transitions)

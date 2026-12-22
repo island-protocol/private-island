@@ -33,9 +33,8 @@ whatSshdWouldMisreadIsRefused[Test]() {
   Foldable.forEach(["", "a b", "#a", "a,b", "a\"", "é"], (principal) ->
     Test.assertEqual(Err(UnsafePrincipal(text = principal)), refused(Access(...alice, principal)))
   )
-  Foldable.forEach(
-    ["", "echo\n", "echo\r", "echo\0", "echo\u{7f}", "echo \\"],
-    (command) -> Test.assertEqual(
+  Foldable.forEach(["", "echo\n", "echo\r", "echo\0", "echo\u{7f}", "echo \\"], (command) ->
+    Test.assertEqual(
       Err(UnsafeCommand(text = command)),
       refused(Access(...alice, command = Some(command)))
     )

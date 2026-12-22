@@ -25,10 +25,9 @@ aLimitedMemberPairsWithTheHubAlone[Test]() {
 
 aLimitedMemberHearsOfNobodyButTheHub[Test]() {
   Test.forAll((Array<Bool> limits) -> {
-    devices = Functor.map(Array.indexed(limits), (entry) -> {
-      (index, isLimited) = entry
+    devices = Functor.map(Array.indexed(limits), ((index, isLimited)) ->
       Device(number = index % 200 + 1, isLimited)
-    })
+    )
     everyone = [home] ++ Array.slice(devices, 0, 200)
     free = Array.filter(everyone, (device) -> !device.isLimited)
     Foldable.forEach(everyone, (reader) -> {
