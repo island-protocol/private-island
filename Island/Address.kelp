@@ -1,0 +1,47 @@
+/// IPv4 addresses on the island, and the pool that new devices get theirs from.
+
+import Std.Array
+import Std.Int
+import Std.String
+
+/// An IPv4 address, ordered as its number.
+opaque type Address(Int)
+
+/// The address written as `10.20.0.1`. `None` for anything else, leading zeros included, so an
+/// address has one spelling.
+Option<Address> parse(String text) {
+  match Traversable.traverse(String.split(text, "."), _octet) {
+    Some([a, b, c, d]) -> Some(Address(((a * 256 + b) * 256 + c) * 256 + d)),
+    else -> None
+  }
+}
+
+/// The address as `parse` reads it.
+String format(Address address) {
+  Address(number) = address
+  octets = Functor.map([16777216, 65536, 256, 1], (unit) -> Show.show(number / unit % 256))
+  String.join(octets, ".")
+}
+
+Option<Int> _octet(String text) {
+  match Int.parse(text) {
+    Some(number) if number >= 0 && number <= 255 && Show.show(number) == text -> Some(number),
+    else -> None
+  }
+}
+
+instance Eq<Address> {
+  eq(left, right) { Ord.compare(left, right) == Equal }
+}
+
+instance Ord<Address> {
+  compare(left, right) {
+    Address(a) = left
+    Address(b) = right
+    Ord.compare(a, b)
+  }
+}
+
+instance Show<Address> {
+  show(address) { format(address) }
+}

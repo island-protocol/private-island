@@ -1,0 +1,157 @@
+/// The invitations the edge has open, and what it takes to join with one.
+///
+/// An invitation lives ten minutes and admits one device. Its long code always works. Four digits
+/// work only when it was opened with them, and five wrong guesses close it.
+
+import Island.Address (Address)
+import Lib.Hash
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Char
+import Std.Random (Random)
+import Std.String
+import Std.Time (Duration, Instant)
+
+/// The long code of an invitation, carried by its QR code. Whoever knows it may join, so it has no
+/// `Show` and cannot reach a log.
+opaque type Code(String)
+
+/// Four digits, for a person to type.
+opaque type Pin(String)
+
+/// What a code is known by: a device proves with it that it holds the code, without sending the
+/// code. The edge keeps only this.
+type Token(Bytes)
+
+/// Where the device that joins will live on the island.
+type Place = FirstFree | Reserved(Address)
+
+/// What a joining device shows.
+type Attempt = ByCode(Code) | ByPin(Pin)
+
+/// Every open invitation.
+opaque type Invitations(Array<_Invitation>)
+
+type _Invitation(Token token, Option<_Digits> digits, Place place, Instant expires)
+
+type _Digits(Pin pin, Int guessesLeft)
+
+/// Why an invitation was not opened.
+type NotOpened = TooManyOpen | PinInUse | AddressReserved
+
+Duration lifetime = Time.minutes(10)
+
+Int guesses = 5
+
+Int mostOpen = 16
+
+Invitations none = Invitations([])
+
+Code code(String text) {
+  Code(text)
+}
+
+/// `None` unless the text is exactly four digits.
+Option<Pin> pin(String text) {
+  characters = String.toArray(text)
+  if Array.length(characters) == 4 && Foldable.all(characters, Char.isDigit) {
+    Some(Pin(text))
+  } else {
+    None
+  }
+}
+
+Token token(Code code) {
+  Code(text) = code
+  Token(Hash.sha256(Bytes.fromString("island/v1 network request\0" ++ text)))
+}
+
+/// Opens an invitation, with digits when it has a pin.
+Invitations open[Fail<NotOpened>](
+  Invitations invitations,
+  Instant now,
+  Code code,
+  Option<Pin> pin,
+  Place place
+) {
+  current = _live(invitations, now)
+  if Array.length(current) >= mostOpen { fail(TooManyOpen) }
+  if Foldable.any(pin, (wanted) -> _pinInUse(current, wanted)) { fail(PinInUse) }
+  if place != FirstFree && Foldable.any(current, (other) -> other.place == place) {
+    fail(AddressReserved)
+  }
+  digits = Functor.map(pin, (chosen) -> _Digits(pin = chosen, guessesLeft = guesses))
+  expires = Time.add(now, lifetime)
+  Invitations(current ++ [_Invitation(token = token(code), digits, place, expires)])
+}
+
+/// Uses up the invitation the attempt fits, and tells where its device will live. `None` is a
+/// refusal, which reads the same whatever was wrong.
+(Option<Place>, Invitations) redeem(Invitations invitations, Instant now, Attempt attempt) {
+  current = _live(invitations, now)
+  match Foldable.find(current, (invitation) -> _admits(invitation, attempt)) {
+    Some(used) -> (Some(used.place), Invitations(Array.filter(current, (other) -> other != used))),
+    None -> (None, Invitations(_afterRefusal(current, attempt)))
+  }
+}
+
+/// Whether the token is that of an open invitation.
+Bool isOpen(Invitations invitations, Instant now, Token token) {
+  Foldable.any(_live(invitations, now), (invitation) -> invitation.token == token)
+}
+
+/// Closes the invitation that reserves the address, if there is one.
+Invitations withdraw(Invitations invitations, Address address) {
+  Invitations(all) = invitations
+  Invitations(Array.filter(all, (invitation) -> invitation.place != Reserved(address)))
+}
+
+/// A random pin that no open invitation has.
+Pin unusedPin[Random](Invitations invitations, Instant now) {
+  drawn = Pin(String.padStart(Show.show(Random.between(0, 10000)), 4, '0'))
+  if _pinInUse(_live(invitations, now), drawn) { unusedPin(invitations, now) } else { drawn }
+}
+
+Array<_Invitation> _live(Invitations invitations, Instant now) {
+  Invitations(all) = invitations
+  Array.filter(all, (invitation) -> now < invitation.expires)
+}
+
+Bool _admits(_Invitation invitation, Attempt attempt) {
+  match (attempt, invitation.digits) {
+    (ByCode(code), _) -> invitation.token == token(code),
+    (ByPin(pin), Some(digits)) -> digits.pin == pin,
+    (ByPin(_), None) -> False
+  }
+}
+
+Bool _pinInUse(Array<_Invitation> invitations, Pin pin) {
+  Foldable.any(invitations, (invitation) -> _admits(invitation, ByPin(pin)))
+}
+
+// A wrong pin counts against every invitation that has one, since nothing says which was meant.
+Array<_Invitation> _afterRefusal(Array<_Invitation> invitations, Attempt attempt) {
+  match attempt {
+    ByCode(_) -> invitations,
+    ByPin(_) -> Array.filterMap(invitations, _afterWrongPin)
+  }
+}
+
+Option<_Invitation> _afterWrongPin(_Invitation invitation) {
+  match invitation.digits {
+    None -> Some(invitation),
+    Some(_Digits(guessesLeft = 1, ...)) -> None,
+    Some(_Digits(pin, guessesLeft)) -> {
+      digits = Some(_Digits(pin, guessesLeft = guessesLeft - 1))
+      Some(_Invitation(...invitation, digits))
+    }
+  }
+}
+
+instance Eq<Pin> {
+  eq(left, right) {
+    Pin(a) = left
+    Pin(b) = right
+    a == b
+  }
+}
