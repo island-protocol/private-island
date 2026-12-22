@@ -204,7 +204,7 @@ Option<Membership> _membership[Go](OneTimeKey own, Key shared, Wire.EnrolRespons
 Option<Wire.Membership> _decoded(Bytes bytes) {
   match try(() -> Protobuf.decode(bytes)) {
     Ok(membership) -> Some(membership),
-    Err(ProtobufMalformed(...)) | Err(ProtobufTooDeep) -> None
+    Err(_) -> None
   }
 }
 

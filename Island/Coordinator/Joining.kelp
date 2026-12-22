@@ -189,7 +189,7 @@ Option<(Key, Wire.EnrolSecrets)> _opened(StoredKey kem, Wire.EnrolRequest reques
     Monad.flatMap(Sealed.open([shared], EnrolRequest, request.sealed), (message) ->
       match try(() -> Protobuf.decode(message)) {
         Ok(secrets) -> Some((shared, secrets)),
-        Err(ProtobufMalformed(...)) | Err(ProtobufTooDeep) -> None
+        Err(_) -> None
       }
     )
   )
