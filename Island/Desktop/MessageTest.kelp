@@ -6,6 +6,7 @@ import Island.Desktop.News
 import Island.Desktop.Problem
 import Island.Desktop.Reply (Halves, TunnelState)
 import Island.Desktop.Request (Request)
+import Island.TestKeys
 import Std.Bytes (Bytes)
 import Std.Json (JsonError)
 import Std.SortedMap
@@ -174,9 +175,8 @@ problemsHaveTheAppsCodes[Test]() {
   )
 }
 
-// The second is a line of the app's own test.
 newsIsWhatTheAppWaitsFor[Test]() {
-  key = "wRs65914Nvipn5KxpZYnwm7AI+kAjaWhUV55Ey5FQ1g="
+  key = "${TestKeys.publicKey(1)}"
   Foldable.forEach(
     [
       (News.State(state = Connected), "{\"event\":\"state\",\"state\":\"connected\"}"),
