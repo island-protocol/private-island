@@ -6,6 +6,7 @@ import Lib.Protobuf (Message, ProtobufError)
 import Lib.Rpc (RpcError, Status, Streaming, Unary)
 import Std.Array
 import Std.Bytes (Bytes)
+import Std.String
 
 /// `identity` says who calls, `standing` what they are to the server, and `r` what else answering
 /// takes.
@@ -67,6 +68,11 @@ Option<RpcError> answer[Eq<standing>, Callers, r](
       Some(refusal)
     }
   }
+}
+
+/// What the protocol calls it, without its service: `History`.
+String nameOf(Method<identity, standing, r> method) {
+  getOr(Array.last(String.split(method.path, "/")), method.path)
 }
 
 Method<identity, standing, r> _method[Message<q>](

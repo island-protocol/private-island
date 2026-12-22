@@ -11,6 +11,7 @@ import Island.Coordinator.Edge (Deployment, Secrets, Settings)
 import Island.Coordinator.Server
 import Island.Coordinator.Store (StoreError)
 import Linux.OwnInterface
+import Island.Journal
 import Island.Wire
 import Lib.MlKem
 import Lib.Network
@@ -19,7 +20,7 @@ import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
 import Lib.WireGuard (WireGuard)
 import Std.File (FileError)
-import Std.Log (Log, LogLevel)
+import Std.Log (Log)
 import Std.Process
 import Std.Random (Random)
 import Std.String
@@ -79,7 +80,7 @@ _checkDescriptor[Go, Fail<Trouble>](Config config) {
     if _or(try(() -> File.info(path)), File.errorMessage) == None { None } else { Some(path) }
   )
   match there {
-    Some(path) -> match Log.run(LogInfo, () -> Descriptors.configuredIn(path)) {
+    Some(path) -> match Journal.run(() -> Descriptors.configuredIn(path)) {
       Some(network) if Descriptors.isOfThisEdge(network, config.settings) -> (),
       Some(_) -> fail(Trouble(words = "${path} names other keys than this edge has")),
       None -> fail(Trouble(words = "${path} is no network descriptor"))
@@ -93,7 +94,7 @@ a _handled[Go, r](
   Option<String> network,
   a fn[Deployment, Secrets, WireGuard, Clock, Random, Log, r]() action
 ) {
-  Log.run(LogInfo, () -> Time.runClock(() -> Random.run(() -> WireGuard.run(() -> match action() {
+  Journal.run(() -> Time.runClock(() -> Random.run(() -> WireGuard.run(() -> match action() {
     Deployment.configured() -> Monad.flatMap(network, Descriptors.configuredIn),
     Secrets.code() -> Code.random(),
     Secrets.nonce() -> Sealing.random(),

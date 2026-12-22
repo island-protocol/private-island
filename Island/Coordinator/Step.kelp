@@ -71,7 +71,7 @@ _answer[State<Edge>, Callers, Deployment, Secrets, Random, Log](
   }
   // Anybody can make the others, as often as they like.
   if !Array.contains(method.callers, AsStranger) {
-    Log.info("${method.path} from ${Calls.nameOf(origin)}${refusal}", [])
+    Log.info("${Methods.nameOf(method)} from ${Calls.nameOf(origin)}${refusal}", [])
   }
 }
 
