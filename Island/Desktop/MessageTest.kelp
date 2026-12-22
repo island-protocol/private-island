@@ -1,0 +1,225 @@
+/// The messages of the Dart app, byte for byte. The app and the Haskell helper wrote these shapes;
+/// the values are invented.
+
+import Island.Desktop.Message (Binary)
+import Island.Desktop.News
+import Island.Desktop.Problem
+import Island.Desktop.Reply (Halves, TunnelState)
+import Island.Desktop.Request (Request)
+import Std.Bytes (Bytes)
+import Std.Json (JsonError)
+import Std.SortedMap
+import Std.String
+
+theAppsCallsAreRead[Test]() {
+  Foldable.forEach(
+    [
+      (
+        "{\"call\":\"apply\",\"config\":\"[Interface]\",\"edge\":\"10.20.0.3\"}",
+        Apply(config = "[Interface]", edge = Some("10.20.0.3"))
+      ),
+      (
+        "{\"call\":\"apply\",\"config\":\"[Interface]\",\"edge\":null}",
+        Apply(config = "[Interface]", edge = None)
+      ),
+      ("{\"call\":\"down\"}", Down),
+      ("{\"call\":\"running\"}", Running),
+      ("{\"call\":\"handshakes\"}", Handshakes),
+      ("{\"call\":\"state\"}", State),
+      ("{\"call\":\"lastError\"}", LastError),
+      ("{\"call\":\"wanted\"}", Wanted),
+      ("{\"call\":\"setWanted\",\"on\":false}", SetWanted(on = False)),
+      (
+        "{\"call\":\"log\",\"category\":\"follow\",\"message\":\"a line\",\"error\":true}",
+        Request.Log(category = "follow", message = "a line", error = Some(True))
+      ),
+      (
+        "{\"call\":\"log\",\"category\":\"follow\",\"message\":\"a line\"}",
+        Request.Log(category = "follow", message = "a line", error = None)
+      ),
+      ("{\"call\":\"readLog\"}", ReadLog),
+      ("{\"call\":\"watch\"}", Watch),
+      ("{\"call\":\"keyPair\"}", KeyPair),
+      ("{\"call\":\"publicKey\",\"private\":\"k\"}", Request.PublicKey(private = secret("k"))),
+      (
+        "{\"call\":\"x25519\",\"private\":\"k\",\"peer\":\"p\"}",
+        X25519(private = secret("k"), peer = "p")
+      ),
+      ("{\"call\":\"kemKeyPair\"}", KemKeyPair),
+      ("{\"call\":\"kemEncapsulate\",\"public\":\"AAE=\"}", KemEncapsulate(public = few)),
+      (
+        "{\"call\":\"kemDecapsulate\",\"handle\":7,\"ciphertext\":\"AAE=\"}",
+        KemDecapsulate(handle = 7, ciphertext = few)
+      ),
+      ("{\"call\":\"lockPublic\"}", LockPublic),
+      ("{\"call\":\"lockCreate\"}", LockCreate),
+      (
+        "{\"call\":\"lockSign\",\"message\":\"\",\"reason\":\"Admit laptop\"}",
+        LockSign(message = Binary(Empty.empty()), reason = "Admit laptop")
+      ),
+      (
+        "{\"call\":\"lockVerify\",\"ed25519Public\":\"AAE=\",\"mlDsaPublic\":\"AAE=\",\"message\":\"AAE=\",\"ed25519Signature\":\"AAE=\",\"mlDsaSignature\":\"AAE=\"}",
+        LockVerify(
+          ed25519Public = few,
+          mlDsaPublic = few,
+          message = few,
+          ed25519Signature = few,
+          mlDsaSignature = few
+        )
+      ),
+      (
+        "{\"call\":\"lockPublicFromSeeds\",\"seeds\":\"AAE=\"}",
+        LockPublicFromSeeds(seeds = secret(few))
+      ),
+      (
+        "{\"call\":\"lockSignWithSeeds\",\"seeds\":\"AAE=\",\"message\":\"AAE=\"}",
+        LockSignWithSeeds(seeds = secret(few), message = few)
+      ),
+      ("{\"call\":\"secretRead\",\"key\":\"a\"}", SecretRead(key = "a")),
+      (
+        "{\"call\":\"secretWrite\",\"key\":\"a\",\"value\":\"b\"}",
+        SecretWrite(key = "a", value = secret("b"))
+      ),
+      ("{\"call\":\"secretDelete\",\"key\":\"a\"}", SecretDelete(key = "a"))
+    ],
+    ((text, request)) -> {
+      Result<JsonError, Request> expected = Ok(request)
+      Test.assertEqual("${expected}", "${read(text)}")
+    }
+  )
+}
+
+otherCallsAreRefused[Test]() {
+  Foldable.forEach(
+    [
+      "{\"call\":\"format\"}",
+      "{\"call\":\"x25519\",\"private\":\"k\"}",
+      "{\"call\":\"kemEncapsulate\",\"public\":\"not base64\"}",
+      "[]",
+      "{}",
+      "not json"
+    ],
+    (text) -> Test.assert(match read(text) {
+      Err(_) -> True,
+      Ok(_) -> False
+    })
+  )
+}
+
+// Of an object's fields the order means nothing. The Haskell sorts them by name; here the kind comes
+// first.
+repliesHaveTheNamesTheAppReads[Test]() {
+  halves = Halves(ed25519 = few, mlDsa = few)
+  Foldable.forEach(
+    [
+      (Reply.Done, "{\"reply\":\"done\"}"),
+      (Reply.Digest(digest = None), "{\"reply\":\"digest\",\"digest\":null}"),
+      (Reply.Digest(digest = Some("00ff")), "{\"reply\":\"digest\",\"digest\":\"00ff\"}"),
+      (
+        Reply.Handshakes(handshakes = SortedMap.fromArray([("b=", 0), ("a=", 1796733575000)])),
+        "{\"reply\":\"handshakes\",\"handshakes\":{\"a=\":1796733575000,\"b=\":0}}"
+      ),
+      (
+        Reply.KeyPair(private = "k", public = "p"),
+        "{\"reply\":\"keyPair\",\"private\":\"k\",\"public\":\"p\"}"
+      ),
+      (Reply.PublicKey(public = "p"), "{\"reply\":\"publicKey\",\"public\":\"p\"}"),
+      (Reply.Shared(shared = few), "{\"reply\":\"shared\",\"shared\":\"AAE=\"}"),
+      (
+        Reply.KemKeyPair(handle = 1, public = few),
+        "{\"reply\":\"kemKeyPair\",\"handle\":1,\"public\":\"AAE=\"}"
+      ),
+      (
+        Reply.Sealed(ciphertext = few, secret = few),
+        "{\"reply\":\"sealed\",\"ciphertext\":\"AAE=\",\"secret\":\"AAE=\"}"
+      ),
+      (Reply.Secret(secret = few), "{\"reply\":\"secret\",\"secret\":\"AAE=\"}"),
+      (Reply.Lock(lock = None), "{\"reply\":\"lock\",\"lock\":null}"),
+      (
+        Reply.Lock(lock = Some(halves)),
+        "{\"reply\":\"lock\",\"lock\":{\"ed25519\":\"AAE=\",\"mlDsa\":\"AAE=\"}}"
+      ),
+      (
+        Reply.Signature(ed25519 = few, mlDsa = few),
+        "{\"reply\":\"signature\",\"ed25519\":\"AAE=\",\"mlDsa\":\"AAE=\"}"
+      ),
+      (Reply.Valid(valid = True), "{\"reply\":\"valid\",\"valid\":true}"),
+      (Reply.Kept(value = None), "{\"reply\":\"kept\",\"value\":null}"),
+      (Reply.Kept(value = Some("b")), "{\"reply\":\"kept\",\"value\":\"b\"}"),
+      (Reply.Applied(started = True), "{\"reply\":\"applied\",\"started\":true}"),
+      (Reply.Wanted(on = False), "{\"reply\":\"wanted\",\"on\":false}"),
+      (Reply.State(state = Connecting), "{\"reply\":\"state\",\"state\":\"connecting\"}"),
+      (Reply.Log(text = "a\n"), "{\"reply\":\"log\",\"text\":\"a\\n\"}"),
+      (Reply.LastError(error = None), "{\"reply\":\"lastError\",\"error\":null}"),
+      (Reply.Watching, "{\"reply\":\"watching\"}"),
+      (
+        Reply.Error(code = Problem.Nolock, message = "none"),
+        "{\"reply\":\"error\",\"code\":\"nolock\",\"message\":\"none\"}"
+      )
+    ],
+    ((reply, text)) -> Test.assertEqual(Some(text), String.fromBytes(Reply.encode(reply)))
+  )
+}
+
+problemsHaveTheAppsCodes[Test]() {
+  codes = Functor.map(
+    [Problem.Tunnel, Problem.Kem, Problem.Lock, Problem.Nolock, Problem.Cancelled, Problem.Request],
+    (code) -> String.fromBytes(Reply.encode(Reply.Error(code, message = "")))
+  )
+  Test.assertEqual(
+    Functor.map(["tunnel", "kem", "lock", "nolock", "cancelled", "request"], (code) ->
+      Some("{\"reply\":\"error\",\"code\":\"${code}\",\"message\":\"\"}")
+    ),
+    codes
+  )
+}
+
+// The second is a line of the app's own test.
+newsIsWhatTheAppWaitsFor[Test]() {
+  key = "wRs65914Nvipn5KxpZYnwm7AI+kAjaWhUV55Ey5FQ1g="
+  Foldable.forEach(
+    [
+      (News.State(state = Connected), "{\"event\":\"state\",\"state\":\"connected\"}"),
+      (
+        News.Link(handshake = 1796733575, key),
+        "{\"event\":\"link\",\"handshake\":1796733575,\"key\":\"${key}\"}"
+      ),
+      (News.Wake, "{\"event\":\"wake\"}"),
+      (News.Log(line = "a line"), "{\"event\":\"log\",\"line\":\"a line\"}")
+    ],
+    ((news, text)) -> Test.assertEqual(Some(text), String.fromBytes(News.encode(news)))
+  )
+}
+
+secretsAreReadAndNeverShown[Test]() {
+  Test.assertEqual(
+    Ok(Some("b")),
+    try(() -> match Request.parse(
+      Bytes.fromString("{\"call\":\"secretWrite\",\"key\":\"a\",\"value\":\"b\"}")
+    ) {
+      SecretWrite(value, ...) -> Some(expose(value)),
+      else -> None
+    })
+  )
+  Test.assertEqual(
+    "SecretWrite(key = \"a\", value = ***)",
+    "${SecretWrite(key = "a", value = secret("b"))}"
+  )
+}
+
+aFrameStatesItsLength[Test]() {
+  Test.assertEqual(
+    Bytes.fromArray([0, 0, 1, 2]),
+    Bytes.slice(Message.framed(Bytes.fromString(String.repeat("a", 258))), 0, 4)
+  )
+  Test.assertEqual(Some(258), Message.lengthIn(Bytes.fromArray([0, 0, 1, 2])))
+  Test.assertEqual(Some(Message.limit), Message.lengthIn(Bytes.fromArray([0, 0x80, 0, 0])))
+  Test.assertEqual(None, Message.lengthIn(Bytes.fromArray([0, 0x80, 0, 1])))
+  Test.assertEqual(None, Message.lengthIn(Bytes.fromArray([0xFF, 0xFF, 0xFF, 0xFF])))
+}
+
+Binary few = Binary(Bytes.fromArray([0, 1]))
+
+Result<JsonError, Request> read(String text) {
+  try(() -> Request.parse(Bytes.fromString(text)))
+}

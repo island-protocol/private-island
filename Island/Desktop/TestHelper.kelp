@@ -1,0 +1,71 @@
+/// A helper for tests, whose files and system only remember. Home is device 1, the edge device 3 and
+/// this device number 10.
+
+import Island.Desktop.Helper (Interface, Settings, Tunnel, User)
+import Island.TestKeys
+import Island.TunnelConfig (TunnelConfig)
+import Lib.Key
+import Lib.X25519
+import Std.Json
+import Std.Map
+import Std.String
+import Std.Time (Instant)
+
+User alice = User(number = 1000)
+
+User bob = User(number = 1001)
+
+Settings settings = Settings(forgetAfter = Time.minutes(5), zone = Time.utc)
+
+Instant start = Time.fromUnix(1795700000)
+
+Instant later(Int seconds) {
+  Time.add(start, Time.seconds(seconds))
+}
+
+/// A configuration as the app writes it, with home at this host and these further peers.
+String configTo(String home, Array<Int> neighbours) {
+  """
+    [Interface]
+    PrivateKey = ${expose(X25519.formatPrivate(TestKeys.privateKey(10)))}
+    Address = 10.20.0.10/24
+    DNS = 10.20.0.1
+
+    [Peer]
+    PublicKey = ${TestKeys.publicKey(1)}
+    PresharedKey = ${expose(Key.format(TestKeys.sharedKey(1)))}
+    AllowedIPs = 10.20.0.0/24
+    Endpoint = ${home}:51820
+    PersistentKeepalive = 25
+
+    [Peer]
+    PublicKey = ${TestKeys.publicKey(3)}
+    PresharedKey = ${expose(Key.format(TestKeys.sharedKey(3)))}
+    AllowedIPs = 10.20.0.3/32
+    Endpoint = 203.0.113.10:51820
+    PersistentKeepalive = 25
+    """ ++
+    String.join(Functor.map(neighbours, _neighbour), "")
+}
+
+String config = configTo("192.0.2.1", [])
+
+/// The app's request to apply it.
+String applyCall = applyCallTo("192.0.2.1")
+
+String applyCallTo(String home) {
+  Json.encode((call = "apply", config = configTo(home, []), edge = "10.20.0.3"))
+}
+
+/// The interface of a running tunnel, whose peers all had their last handshake then.
+Interface interfaceOf(Tunnel tunnel, Option<Instant> handshake) {
+  Interface(
+    index = 5,
+    handshakes =
+      Map.fromArray(Functor.map(tunnel.config.peers, (peer) -> (peer.publicKey, handshake)))
+  )
+}
+
+String _neighbour(Int number) {
+  "\n[Peer]\nPublicKey = ${TestKeys.publicKey(number)}\nAllowedIPs = 10.20.0.${number}/32\n"
+}

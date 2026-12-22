@@ -1,0 +1,156 @@
+/// What the desktop helper knows. It is the privileged half of the app on a Linux desktop: it has the
+/// tunnel, the keys and this device's lock key, for every user of the group `island`.
+///
+/// It serves the users of one machine, and what one of them keeps here no other gets: keys, secrets,
+/// the log, the news of the links. The tunnel itself is the machine's, as its network is.
+
+import Island.Desktop.News (News)
+import Island.Desktop.Reply (Reply, TunnelState)
+import Island.EdgeFilter (EdgeService)
+import Island.Links (Links)
+import Island.LockKey (Signature, SigningKey)
+import Island.TunnelConfig (TunnelConfig)
+import Lib.Ip (Ip)
+import Lib.MlKem (Encapsulated, OneTimeKey)
+import Lib.X25519 (PrivateKey, PublicKey)
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Map (Map)
+import Std.Time (Duration, Instant, Zone)
+
+type Helper(
+  Settings settings,
+  /// What was last applied. It stays when the interface goes away, and is then started again.
+  Option<Tunnel> tunnel,
+  /// The interface as the kernel had it before the event that is looked at, `None` without one.
+  Option<Interface> interface,
+  Links links,
+  /// Which handshakes the owner's app has been told of.
+  Map<PublicKey, Option<Instant>> told,
+  /// The interface whose names go to home's resolvers. Without it they go to the network's.
+  Option<HomeNames> names,
+  /// What is being done to the system. Nothing else happens before it is done.
+  Option<Work> work,
+  /// Not before this is a tunnel started again that would not start, or the resolver switched.
+  Instant startAgain,
+  Instant switchAgain,
+  /// Why the last configuration was not applied.
+  Option<String> failure,
+  /// The open streams of news.
+  Map<Ticket, User> watchers,
+  Option<TunnelState> shown,
+  /// When an app last said something.
+  Instant heard,
+  /// When the ages of the handshakes were last logged.
+  Instant agesLogged,
+  /// Keys for one exchange, by whom they were made for.
+  Map<(User, UInt64), (OneTimeKey, Instant)> exchanges,
+  UInt64 nextExchange
+)
+
+type Settings(
+  /// How long the tunnel keeps its direct neighbours without a word from an app. One that was
+  /// removed from the island meanwhile could reach this device for that long.
+  Duration forgetAfter,
+  /// Whose clock the log shows.
+  Zone zone
+)
+
+/// The number that the system gives a user.
+type User(UInt32 number)
+
+type Tunnel(
+  TunnelConfig config,
+  /// The SHA-256 of the configuration's text, by which the app knows it again.
+  String digest,
+  EdgeService edge,
+  /// The addresses of the endpoints that are names.
+  Map<String, Ip> places,
+  User owner,
+  /// Whether the neighbours were dropped since.
+  Bool isTrimmed
+)
+
+/// The kernel's WireGuard interface. A new one of the same name has another index.
+type Interface(Int index, Map<PublicKey, Option<Instant>> handshakes)
+
+type HomeNames(Int index, Array<Ip> resolvers)
+
+/// What the state asks of the system.
+type Work =
+  /// `running` is what the interface has now, `None` when there is none.
+  | Start(Tunnel tunnel, Option<Tunnel> running, Cause cause)
+  | Stop(Ticket)
+  /// Every name to home's resolvers, through the interface.
+  | NamesToHome(HomeNames)
+  | NamesToNetwork(Int index)
+
+type Cause = AskedBy(Ticket) | InterfaceGone | AppSilent
+
+/// Stands for an open connection.
+type Ticket(Int)
+
+/// What comes back to a connection. The last two are for its own task to do, since they take long,
+/// and come back as events.
+type Delivery =
+  | Answer(Reply)
+  | Tell(News)
+  /// To find the address of each host.
+  | Locate(Tunnel tunnel, Array<String> hosts)
+  /// To ask the user whether to sign the message.
+  | Confirm(Bytes message, String reason)
+
+/// The open connections.
+effect Callers {
+  tell(Ticket ticket, Delivery delivery)
+}
+
+/// The helper's own files, which only root can read, by their names in its folder.
+effect Files {
+  /// `None` when it is missing.
+  Result<FileError, Option<Secret<Bytes>>> read(String name),
+  Result<FileError, ()> write(String name, Secret<Bytes> bytes),
+  /// Nothing happens when it is missing.
+  Result<FileError, ()> remove(String name),
+  /// Adds a line. A file that has a megabyte is put aside first, as the name with `.1`.
+  Result<FileError, ()> append(String name, String line)
+}
+
+/// What is drawn at random and has to be unguessable.
+effect Secrets {
+  PrivateKey tunnelKey(),
+  /// A key for one exchange, and its public half.
+  (OneTimeKey, MlKem.PublicKey) exchangeKey(),
+  /// A new secret for the owner of the key, and what tells it to them.
+  Encapsulated secretFor(MlKem.PublicKey key),
+  /// The 64 bytes that a lock key is made from.
+  Secret<Bytes> seeds(),
+  Signature sign(SigningKey key, Bytes message)
+}
+
+/// A helper that has just started. What it had applied before is still in the kernel, and the app
+/// applies its configuration again when it finds that none is known to run.
+Helper starting(Settings settings, Instant now) {
+  Helper(
+    settings,
+    tunnel = None,
+    interface = None,
+    links = Empty.empty(),
+    told = Empty.empty(),
+    names = None,
+    work = None,
+    startAgain = now,
+    switchAgain = now,
+    failure = None,
+    watchers = Empty.empty(),
+    shown = None,
+    heard = now,
+    agesLogged = now,
+    exchanges = Empty.empty(),
+    nextExchange = 1
+  )
+}
+
+instance Show<User> {
+  show(user) { "${user.number}" }
+}

@@ -1,0 +1,158 @@
+/// The whole of the desktop helper as one function: from what it knows and what just happened to what
+/// it knows next, and what the connections are told.
+
+import Island.Desktop.Diary (Kind)
+import Island.Desktop.Helper (Callers, Delivery, Files, Helper, Secrets, Ticket, Tunnel, User)
+import Island.Desktop.Keys
+import Island.Desktop.Kept
+import Island.Desktop.News
+import Island.Desktop.Reply (Halves)
+import Island.Desktop.Request (Request)
+import Island.Desktop.Tunnels
+import Lib.Ip (Ip)
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+import Std.Map (Map)
+import Std.Time (Instant)
+
+type Event =
+  /// Some seconds passed. WireGuard announces nothing about handshakes, so this is also when they
+  /// are noticed.
+  | TimeToLook
+  /// An interface or an address of the machine changed, `isElsewhere` when it was not the tunnel's.
+  | NetworkChanged(Bool isElsewhere)
+  | Awoke
+  | Asked(Ticket ticket, User user, Request request)
+  /// The addresses of a configuration's endpoints, or why there are none.
+  | Located(Ticket ticket, Tunnel tunnel, Result<String, Map<String, Ip>> places)
+  /// Whether the user confirmed that the message may be signed, or why not.
+  | Confirmed(Ticket ticket, User user, Bytes message, Result<String, ()> answer)
+  | Left(Ticket)
+  /// The work that the state asked for is done, or was refused.
+  | Worked(Result<String, ()>)
+
+/// What follows from an event, when the interface is like this.
+(Array<(Ticket, Delivery)>, Helper) step[Files, Secrets, Log](
+  Helper helper,
+  Instant now,
+  Option<Helper.Interface> interface,
+  Event event
+) {
+  (((), told), after) = runState(helper, () -> runState([], () ->
+    match _follow(event, interface, now) {
+      Callers.tell(ticket, delivery) -> State.update((all) -> all ++ [(ticket, delivery)])
+    }
+  ))
+  (told, after)
+}
+
+_follow[State<Helper>, Callers, Files, Secrets, Log](
+  Event event,
+  Option<Helper.Interface> interface,
+  Instant now
+) {
+  _keepTime(now)
+  Tunnels.observe(interface, now)
+  match event {
+    TimeToLook -> Tunnels.logAges(now),
+    NetworkChanged(isElsewhere) -> {
+      State.update((before) -> Helper(...before, startAgain = now, switchAgain = now))
+      if isElsewhere { _wake("the network changed") }
+    },
+    Awoke -> _wake("the machine woke from sleep"),
+    Asked(ticket, user, request) -> {
+      _hear(now)
+      _answer(ticket, user, request, now)
+    },
+    Located(ticket, tunnel, places) -> Tunnels.located(ticket, tunnel, places, now),
+    Confirmed(ticket, user, message, answer) ->
+      Callers.tell(ticket, Answer(Keys.signConfirmed(user, message, answer))),
+    Left(ticket) -> if Map.contains(State.get().watchers, ticket) {
+      State.update((before) -> Helper(...before, watchers = Map.remove(before.watchers, ticket)))
+      _hear(now)
+    },
+    Worked(result) -> Tunnels.worked(result, now)
+  }
+  Tunnels.proceed(now)
+  Tunnels.announce()
+}
+
+_answer[State<Helper>, Callers, Files, Secrets, Log](
+  Ticket ticket,
+  User user,
+  Request request,
+  Instant now
+) {
+  reply = match request {
+    Apply(config, edge) -> {
+      Tunnels.apply(user, ticket, config, edge, now)
+      None
+    },
+    Down -> {
+      Tunnels.stop(user, ticket, now)
+      None
+    },
+    Watch -> {
+      Tunnels.watch(user, ticket)
+      None
+    },
+    LockSign(message, reason) -> Keys.sign(user, ticket, message, reason),
+    Running -> Some(Tunnels.running(State.get())),
+    Handshakes -> Some(Tunnels.handshakes(State.get())),
+    State -> Some(Reply.State(state = Tunnels.state(State.get()))),
+    LastError -> Some(Reply.LastError(error = State.get().failure)),
+    Wanted -> Some(Reply.Wanted(on = Kept.isOn(user))),
+    SetWanted(on) -> Some(Tunnels.choose(user, on, now)),
+    Log(category, message, error) -> {
+      kind = if getOr(error, False) { Failure } else { Information }
+      Diary.fromApp(user, category, kind, message, now)
+      Some(Reply.Done)
+    },
+    ReadLog -> Some(Reply.Log(text = Diary.read(user))),
+    KeyPair -> Some(Keys.newPair()),
+    PublicKey(private) -> Some(Keys.publicOf(private)),
+    X25519(private, peer) -> Some(Keys.agree(private, peer)),
+    KemKeyPair -> Some(Keys.newExchange(user, now)),
+    KemEncapsulate(public) -> Some(Keys.answerExchange(public)),
+    KemDecapsulate(handle, ciphertext) -> Some(Keys.openExchange(user, handle, ciphertext, now)),
+    LockPublic -> Some(Keys.lockKey(user)),
+    LockCreate -> Some(Keys.makeLockKey(user)),
+    LockVerify(ed25519Public, mlDsaPublic, message, ed25519Signature, mlDsaSignature) -> Some(
+      Keys.verify(
+        Halves(ed25519 = ed25519Public, mlDsa = mlDsaPublic),
+        message,
+        Halves(ed25519 = ed25519Signature, mlDsa = mlDsaSignature)
+      )
+    ),
+    LockPublicFromSeeds(seeds) -> Some(Keys.lockKeyOf(seeds)),
+    LockSignWithSeeds(seeds, message) -> Some(Keys.signWith(seeds, message)),
+    SecretRead(key) -> Some(Kept.read(user, key)),
+    SecretWrite(key, value) -> Some(Kept.write(user, key, value)),
+    SecretDelete(key) -> Some(Kept.delete(user, key))
+  }
+  match reply {
+    Some(answer) -> Callers.tell(ticket, Answer(answer)),
+    None -> ()
+  }
+}
+
+// The app looks at everything again when it hears this.
+_wake[State<Helper>, Callers, Log](String why) {
+  Log.info("${why}: telling the app", [])
+  Diary.tell(News.Wake, None)
+}
+
+_hear[State<Helper>](Instant now) {
+  State.update((helper) -> Helper(...helper, heard = now))
+}
+
+// A clock that was put back would keep everything waiting that waits for a moment.
+_keepTime[State<Helper>](Instant now) {
+  State.update((helper) -> Helper(
+    ...helper,
+    heard = Ord.min(helper.heard, now),
+    agesLogged = Ord.min(helper.agesLogged, now),
+    startAgain = Ord.min(helper.startAgain, Time.add(now, Tunnels.patience)),
+    switchAgain = Ord.min(helper.switchAgain, Time.add(now, Tunnels.patience))
+  ))
+}

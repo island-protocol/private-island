@@ -1,0 +1,284 @@
+/// The running helper. One task owns what it knows: it takes one event after the other, asks `Step`
+/// what follows, tells the connections, and does to the system what the state asks for. Each
+/// connection is a task that sends events and waits for what comes back.
+///
+/// Who may ask at all is decided by the socket, which belongs to root and to the group of the users
+/// who may. Who it is that asks comes from the kernel, never from the request.
+
+import Island.Desktop.Config (Config)
+import Island.Desktop.Helper (Callers, Delivery, Files, Helper, Secrets, Settings, Ticket, User, Work)
+import Island.Desktop.Message
+import Island.Desktop.News
+import Island.Desktop.Problem
+import Island.Desktop.Reply
+import Island.Desktop.Request (Request)
+import Island.Desktop.Step (Event)
+import Lib.Ip (Ip)
+import Lib.LocalSocket (Caller, Connection, Listen, SocketError)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Chan (Chan)
+import Std.Json
+import Std.Log (Log)
+import Std.Map (Map)
+import Std.Task
+import Std.Time (Clock, Duration, Instant)
+
+/// The machine's network, as far as the helper changes it. A failure is in words for the user's log.
+effect System {
+  /// The tunnel's interface, `None` when there is none.
+  Result<String, Option<Helper.Interface>> interface(),
+  Result<String, ()> perform(Work work)
+}
+
+/// What takes long, because somebody else has to answer.
+effect Outside {
+  /// Which process it is, `None` when it is gone. Asked when it connects, since its number can be
+  /// another's later.
+  Option<Process> process(Int number),
+  /// Has the user of the process confirm in person that their lock key may sign, for this reason.
+  Result<String, ()> confirm(Process process, User user, String reason),
+  Option<Ip> locate(String host)
+}
+
+/// A process, and when it started in the system's own count, which together no other ever is.
+type Process(Int number, UInt64 started)
+
+/// A source of events other than the connections and the clock. It sends what it notices, and never
+/// ends.
+type Source<r> = fn[r](fn[Async](Event))
+
+type _Letter = Happened(Event event) | Opened(Ticket ticket, _Mailbox mailbox)
+
+type _Mailbox = Chan<Delivery>
+
+/// What the owner keeps between events.
+type _Open(Helper helper, Map<Ticket, _Mailbox> mailboxes)
+
+/// How often the interface is read.
+Duration betweenLooks = Time.seconds(5)
+
+/// Serves the app until the program is told to stop. The tunnel stays then, as it is in the kernel.
+run[Go, Async, System, Outside, Files, Secrets, Clock, Log, Fail<SocketError>, r](
+  Config config,
+  Settings settings,
+  Array<fn[r](fn[Async](Event))> sources
+) {
+  letters = Chan.make(64)
+  send = (Event event) -> _put(letters, Happened(event))
+  _ = runState(0, () -> Task.scope(() -> {
+    _ = Task.spawn(() -> _serve(config, letters))
+    _ = Task.spawn(() -> _keepLooking(letters))
+    Foldable.forEach(sources, (source) -> {
+      _ = Task.spawn(() -> source(send))
+      ()
+    })
+    _own(letters, _Open(helper = Helper.starting(settings, Clock.now()), mailboxes = Empty.empty()))
+  }))
+  ()
+}
+
+_keepLooking[Async](Chan<_Letter> letters) {
+  _put(letters, Happened(event = TimeToLook))
+  Task.sleep(betweenLooks)
+  _keepLooking(letters)
+}
+
+// ---------------------------------------------------------------------------
+// The owner
+
+a _own[Async, System, Files, Secrets, Clock, Log](Chan<_Letter> letters, _Open open) {
+  match Chan.receive(letters) {
+    Some(Opened(ticket, mailbox)) ->
+      _own(letters, _Open(...open, mailboxes = Map.insert(open.mailboxes, ticket, mailbox))),
+    Some(Happened(event)) -> {
+      after = _follow(open, event)
+      mailboxes = match event {
+        Left(ticket) -> Map.remove(after.mailboxes, ticket),
+        else -> after.mailboxes
+      }
+      _own(letters, _Open(...after, mailboxes))
+    },
+    None -> unreachable("nobody closes the channel of events")
+  }
+}
+
+// Whatever happens, the interface is read first, so that nothing is decided on an old picture.
+_Open _follow[Async, System, Files, Secrets, Clock, Log](_Open open, Event event) {
+  interface = match System.interface() {
+    Ok(found) -> found,
+    Err(why) -> {
+      Log.warning("the tunnel's interface does not read: ${why}", [])
+      open.helper.interface
+    }
+  }
+  (told, helper) = Step.step(open.helper, Clock.now(), interface, event)
+  behind = Array.filterMap(told, ((ticket, delivery)) -> match Map.get(open.mailboxes, ticket) {
+    Some(mailbox) -> if _offer(mailbox, delivery) { None } else { Some(ticket) },
+    None -> None
+  })
+  next = Foldable.fold(behind, _Open(...open, helper), _letGo)
+  match helper.work {
+    Some(work) -> _follow(next, Worked(System.perform(work))),
+    None -> next
+  }
+}
+
+// An app that takes nothing for this long has its connection closed. It then asks again, and is told
+// how everything is.
+_Open _letGo[Async, Log](_Open open, Ticket ticket) {
+  match Map.get(open.mailboxes, ticket) {
+    Some(mailbox) -> {
+      Log.warning("an app does not take its news: closing its connection", [])
+      Chan.close(mailbox)
+    },
+    None -> ()
+  }
+  _Open(...open, mailboxes = Map.remove(open.mailboxes, ticket))
+}
+
+// False when the mailbox is full or closed.
+Bool _offer[Async](_Mailbox mailbox, Delivery delivery) {
+  Chan.select([
+    Chan.onSend(mailbox, delivery, (isSent) -> isSent),
+    Chan.onTimeout(Time.milliseconds(10), () -> False)
+  ])
+}
+
+_put[Async](Chan<a> channel, a value) {
+  _ = Chan.send(channel, value)
+  ()
+}
+
+// ---------------------------------------------------------------------------
+// Connections
+
+_serve[Go, Async, Outside, Log, State<Int>, Fail<SocketError>](
+  Config config,
+  Chan<_Letter> letters
+) {
+  Log.info("serving ${config.socket}", [])
+  listen = Listen(path = config.socket, mode = 0o660, group = Some(config.group))
+  answer = (Connection connection, Caller caller) -> _connected(letters, connection, caller)
+  match try(() -> LocalSocket.serve(listen, _connections, answer)) {
+    Err(NoSuchGroup(...)) -> {
+      Log.warning("there is no group ${config.group}: only root can use the socket", [])
+      LocalSocket.serve(Listen(...listen, group = None), _connections, answer)
+    },
+    Err(error) -> fail(error),
+    Ok(()) -> ()
+  }
+}
+
+// An app has one for its news, and one for each request.
+Int _connections = 64
+
+// Room for the news of a while. The answer to a request always fits.
+Int _roomInMailbox = 256
+
+type _Line(
+  Connection connection,
+  Ticket ticket,
+  _Mailbox mailbox,
+  User user,
+  Option<Process> process
+)
+
+_connected[Go, Async, Outside, State<Int>](
+  Chan<_Letter> letters,
+  Connection connection,
+  Caller caller
+) {
+  ticket = Ticket(State.modify((next) -> (next, next + 1)))
+  mailbox = Chan.make(_roomInMailbox)
+  process = Monad.flatMap(caller.process, (number) -> Outside.process(number))
+  line = _Line(connection, ticket, mailbox, user = User(number = caller.user), process)
+  using(
+    () -> _put(letters, Opened(ticket, mailbox)),
+    (_) -> _put(letters, Happened(event = Left(ticket))),
+    (_) -> _talk(letters, line)
+  )
+}
+
+_talk[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
+  match _receive(line.connection) {
+    None -> (),
+    Some(body) -> match try(() -> Request.parse(body)) {
+      Err(error) -> {
+        refusal = Reply.Error(code = Problem.Request, message = Json.errorMessage(error))
+        if _send(line, Reply.encode(refusal)) { _talk(letters, line) }
+      },
+      Ok(request) -> {
+        _put(letters, Happened(event = Asked(ticket = line.ticket, user = line.user, request)))
+        match request {
+          Watch -> _passOn(line),
+          else -> if _waitForAnswer(letters, line) { _talk(letters, line) }
+        }
+      }
+    }
+  }
+}
+
+// Does what the owner leaves to this task, until there is an answer. False when the app is gone.
+Bool _waitForAnswer[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
+  _Line(ticket, mailbox, user, process, ...) = line
+  again = (Event event) -> {
+    _put(letters, Happened(event))
+    _waitForAnswer(letters, line)
+  }
+  match Chan.receive(mailbox) {
+    Some(Answer(reply)) -> _send(line, Reply.encode(reply)),
+    Some(Locate(tunnel, hosts)) -> again(Located(ticket, tunnel, places = _locate(hosts))),
+    Some(Confirm(message, reason)) -> {
+      answer = match process {
+        Some(asking) -> Outside.confirm(asking, user, reason),
+        None -> Err("the asking process is gone")
+      }
+      again(Confirmed(ticket, user, message, answer))
+    },
+    Some(Tell(_)) -> _waitForAnswer(letters, line),
+    None -> False
+  }
+}
+
+Result<String, Map<String, Ip>> _locate[Outside](Array<String> hosts) {
+  Foldable.fold(hosts, Ok(Empty.empty()), (found, host) -> match found {
+    Err(why) -> Err(why),
+    Ok(places) -> match Outside.locate(host) {
+      Some(ip) -> Ok(Map.insert(places, host, ip)),
+      None -> Err("${host} has no address")
+    }
+  })
+}
+
+// Sends the news until the app closes the connection. It says nothing more on it.
+_passOn[Go, Async](_Line line) {
+  Task.race(() -> _sendNews(line), () -> _untilClosed(line.connection))
+}
+
+_sendNews[Go, Async](_Line line) {
+  isSent = match Chan.receive(line.mailbox) {
+    Some(Answer(reply)) -> _send(line, Reply.encode(reply)),
+    Some(Tell(news)) -> _send(line, News.encode(news)),
+    Some(Locate(...)) | Some(Confirm(...)) -> True,
+    None -> False
+  }
+  if isSent { _sendNews(line) }
+}
+
+_untilClosed[Go, Async](Connection connection) {
+  if LocalSocket.receive(connection, 1) != None { _untilClosed(connection) }
+}
+
+Bool _send[Go, Async](_Line line, Bytes body) {
+  LocalSocket.send(line.connection, Message.framed(body))
+}
+
+/// The next message, `None` when the other side is gone or announces more than the limit.
+Option<Bytes> _receive[Go, Async](Connection connection) {
+  length = Monad.flatMap(LocalSocket.receive(connection, Message.headerLength), Message.lengthIn)
+  match length {
+    Some(count) -> LocalSocket.receive(connection, count),
+    None -> None
+  }
+}
