@@ -5,7 +5,8 @@ import Island.Deployment (DeploymentError)
 import Island.Destination (Destination)
 import Island.InviteLink (InviteLink)
 import Island.LockKey (Role)
-import Island.Network (Machine, Network, NetworkError)
+import Island.Network (Edge, Machine, Network, NetworkError)
+import Island.NetworkChange
 import Island.Pool (Pool)
 import Island.Roster (NetworkDigest)
 import Island.TestKeys
@@ -90,6 +91,32 @@ everyFieldMovesTheDigest[Test]() {
     (index, digest) = entry
     Test.assertEqual(Some(index), Array.findIndex(digests, (other) -> other == digest))
   })
+}
+
+aChangeIsToldInPlainWords[Test]() {
+  told = (Network after) -> NetworkChange.between(network, after)
+  machines = [Machine(name = "nas", address = TestKeys.ip(5), publicKey = TestKeys.publicKey(5))]
+  edge = Edge(...network.edge, name = "gateway", certificate = Empty.empty())
+  Test.assertEqual([], told(Network(...network, previous = Some(Network.digestOf(encoded)))))
+  Test.assertEqual(
+    ["Adds machine nas · 10.20.0.5", "Removes machine server · 10.20.0.2"],
+    told(Network(...network, machines))
+  )
+  Test.assertEqual(
+    ["Replaces the edge's certificate", "Renames the edge to gateway"],
+    told(Network(...network, edge))
+  )
+  Test.assertEqual(
+    ["Changes the roster a new device starts from"],
+    told(Network(...network, floor = 9))
+  )
+}
+
+onlyWhatADescriptorSaysMakesItAnother[Test]() {
+  Test.assert(
+    NetworkChange.isSame(network, Network(...network, previous = Some(Network.digestOf(encoded))))
+  )
+  Test.assert(!NetworkChange.isSame(network, Network(...network, floor = 9)))
 }
 
 aMistakeInTheFileNamesItsField[Test]() {

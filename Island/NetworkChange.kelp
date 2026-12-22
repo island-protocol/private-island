@@ -1,0 +1,80 @@
+/// What a new network descriptor changes, in plain words, for whoever is asked to approve it.
+
+import Island.Destination
+import Island.Network (Edge, Hub, Machine, Network)
+import Island.Pool (Pool)
+import Lib.Ip
+import Std.Array
+import Std.String
+
+/// A line for each change, none when both say the same.
+Array<String> between(Network before, Network after) {
+  _machines(before.machines, after.machines) ++
+    _edge(before.edge, after.edge) ++
+    _hub(before.hub, after.hub) ++
+    _rest(before, after)
+}
+
+/// Whether the two differ in anything but which descriptor they replace.
+Bool isSame(Network one, Network other) {
+  Network(...one, previous = None) == Network(...other, previous = None)
+}
+
+Array<String> _machines(Array<Machine> before, Array<Machine> after) {
+  in = (Array<Machine> machines, Machine machine) ->
+    Foldable.find(machines, (other) -> other.publicKey == machine.publicKey)
+  added = Array.filter(after, (machine) -> in(before, machine) == None)
+  removed = Array.filter(before, (machine) -> in(after, machine) == None)
+  changed = Array.filterMap(before, (old) -> match in(after, old) {
+    Some(new) if new != old ->
+      Some("Changes machine ${_nameOf(old)} to ${_nameOf(new)} · ${new.address}"),
+    else -> None
+  })
+  Functor.map(added, (one) -> "Adds machine ${_nameOf(one)} · ${one.address}") ++
+    Functor.map(removed, (one) -> "Removes machine ${_nameOf(one)} · ${one.address}") ++
+    changed
+}
+
+Array<String> _edge(Edge before, Edge after) {
+  _when(before.enrolment != after.enrolment, "Moves the edge's enrolment to ${after.enrolment}") ++
+    _when(before.certificate != after.certificate, "Replaces the edge's certificate") ++
+    _when(before.kem != after.kem, "Replaces the edge's enrolment key") ++
+    _when(before.publicKey != after.publicKey, "Replaces the edge's WireGuard key") ++
+    _when(before.address != after.address, "Moves the edge to ${after.address} on the island") ++
+    _when(
+      before.wireGuardPort != after.wireGuardPort,
+      "Moves the edge's WireGuard port to ${after.wireGuardPort}"
+    ) ++
+    _when(before.name != after.name, "Renames the edge to ${after.name}") ++
+    _when(before.port != after.port, "Moves the coordinator to port ${after.port}")
+}
+
+Array<String> _hub(Hub before, Hub after) {
+  _when(before.publicKey != after.publicKey, "Replaces home's WireGuard key") ++
+    _when(before.address != after.address, "Moves home to ${after.address} on the island") ++
+    _when(before.directoryKey != after.directoryKey, "Replaces home's directory key") ++
+    _when(before.port != after.port, "Moves home's service to port ${after.port}")
+}
+
+Array<String> _rest(Network before, Network after) {
+  Pool(first, last) = after.pool
+  startsElsewhere = before.floor != after.floor || before.firstRoster != after.firstRoster
+  _when(
+    before.subnet != after.subnet,
+    "Changes the island's subnet to /${Ip.bits(after.subnet)}"
+  ) ++
+    _when(before.pool != after.pool, "Gives new devices addresses from ${first} to ${last}") ++
+    _when(
+      before.lockKeys != after.lockKeys,
+      "Changes the lock keys a new device trusts before its first roster"
+    ) ++
+    _when(startsElsewhere, "Changes the roster a new device starts from")
+}
+
+String _nameOf(Machine machine) {
+  if String.isEmpty(machine.name) { "without a name" } else { machine.name }
+}
+
+Array<String> _when(Bool isSo, String words) {
+  if isSo { [words] } else { [] }
+}

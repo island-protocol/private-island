@@ -5,40 +5,6 @@ have been.
 
 ## Open
 
-**A wrapper cannot be pure.** HMAC, base64 decoding or `netip` give the same
-result for the same input, yet need `Go`. Agreed: `Go.pure(reason, action)` in
-`Std` and `Lib`.
-
-**An opaque type writes its own `Eq`.** Agreed: an instance without a body.
-
-```
-instance Eq<Pin> {                   instance Eq<Pin>
-  eq(left, right) {
-    Pin(a) = left
-    Pin(b) = right
-    a == b
-  }
-}
-```
-
-**`kelp fmt` breaks a long guard and a tuple arm inside the pattern.**
-
-```
-Reserved(                            Reserved(address)
-  address                              if Foldable.any(current, (other) -> other.place == place) -> {
-) if Foldable.any(                     fail(AlreadyReserved(address))
-  current,                           },
-  (other) -> other.place == place
-) -> { fail(AlreadyReserved(address)) },
-
-(                                    (Some(used), _) -> {
-  Some(used),                          (Some(used.place), Invitations(rest))
-  _                                  },
-) -> {
-  (Some(used.place), Invitations(rest))
-},
-```
-
 **A Go buffer cannot be read in place.** `Go.Bytes` has no length and no access
 by position, only copies, which a packet filter cannot afford. Wanted:
 `Go.bytesGet` and `Go.bytesLength`.
@@ -108,8 +74,21 @@ type Test(Int size)
 decides[Test]() { () }
 ```
 
+## Settled while writing
+
+- A wrapper could not be pure: `Go.pure(reason, action)`.
+- An opaque type wrote its own `Eq`, six lines each: an instance without a body.
+- The formatter took patterns apart: its new layout made these files 100 lines
+  shorter.
+
 ## Good
 
 - An opaque type without `Show` keeps a secret out of logs at compile time.
 - `Random.runSeeded` makes a test of drawing at random one line.
+- Exhaustive matches and opaque types moved mistakes to the compiler. Of the
+  mistakes that only tests found, one was the order of `None`, and one was a rule
+  copied without the time it depends on.
+- Derived JSON read `deployment.json` and wrote the log store's format on the
+  first run.
+- 150,000 random cases agree with the Haskell core.
 - Checking an unchanged module takes 0.03 s; the first tests ran in under 2 s.
