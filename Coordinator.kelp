@@ -10,7 +10,7 @@ import Island.Code
 import Island.Coordinator.Edge (Deployment, Secrets, Settings)
 import Island.Coordinator.Server
 import Island.Coordinator.Store (StoreError)
-import Island.OwnInterface
+import Linux.OwnInterface
 import Island.Wire
 import Lib.MlKem
 import Lib.Network

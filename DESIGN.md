@@ -70,6 +70,9 @@ shown, and when it hears again) and `Island.Serving` (the owner task, the calls
 around it and the sources). A server brings its state, its `step`, who its callers
 are, and how the disk and the kernel follow the state.
 
+`Linux/` has the modules that need Linux to compile, because they use `Lib.Network` or
+`Lib.Firewall`. Everything in `Island/` compiles and is tested on a Mac as well.
+
 Nothing else is shared, so there are no locks, no retry loops and no "changed"
 flags. Tests send events and compare states; time is an argument.
 
