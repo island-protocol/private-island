@@ -94,6 +94,30 @@ aMessageAboveTheLimitEndsTheConnection[Test, Go, Async]() {
   Test.assertEqual(None, answer)
 }
 
+// Each choice is a line in the user's log, which is news. The watcher reads none of it meanwhile.
+anAppThatTakesNoNewsIsLetGo[Test, Go, Async]() {
+  isLetGo = served((path) -> connected(path, (watcher) -> {
+    _ = asked(watcher, "{\"call\":\"watch\"}")
+    connected(path, (app) -> Foldable.forEach(Array.range(0, 1500), (count) -> {
+      _ = asked(
+        app,
+        "{\"call\":\"setWanted\",\"on\":${if count % 2 == 0 { "false" } else { "true" }}}"
+      )
+      ()
+    }))
+    endsWithin(watcher, 1400)
+  }))
+  Test.assert(isLetGo)
+}
+
+// Whether the helper closes the connection after fewer messages than that.
+Bool endsWithin[Go, Async](Connection connection, Int messages) {
+  match Message.receive(connection) {
+    None -> True,
+    Some(_) -> messages > 0 && endsWithin(connection, messages - 1)
+  }
+}
+
 // ---------------------------------------------------------------------------
 
 String asked[Go, Async](Connection connection, String request) {

@@ -46,7 +46,8 @@ type Process(Int number, UInt64 started)
 
 type _Letter = Happened(Event event) | Opened(Ticket ticket, _Mailbox mailbox)
 
-type _Mailbox = Chan<Delivery>
+/// `letGo` is closed when the owner has no more to say to the connection.
+type _Mailbox(Chan<Delivery> deliveries, Chan<()> letGo)
 
 /// What the owner keeps between events.
 type _Open(Helper helper, Map<Ticket, _Mailbox> mailboxes)
@@ -127,17 +128,17 @@ _Open _letGo[Async, Log](_Open open, Ticket ticket) {
   match Map.get(open.mailboxes, ticket) {
     Some(mailbox) -> {
       Log.warning("an app does not take its news: closing its connection", [])
-      Chan.close(mailbox)
+      Chan.close(mailbox.letGo)
     },
     None -> ()
   }
   _Open(...open, mailboxes = Map.remove(open.mailboxes, ticket))
 }
 
-// False when the mailbox is full or closed.
+// False when the mailbox is full.
 Bool _offer[Async](_Mailbox mailbox, Delivery delivery) {
   Chan.select([
-    Chan.onSend(mailbox, delivery, (isSent) -> isSent),
+    Chan.onSend(mailbox.deliveries, delivery, (isSent) -> isSent),
     Chan.onTimeout(Time.milliseconds(10), () -> False)
   ])
 }
@@ -187,7 +188,7 @@ _connected[Go, Async, Outside, State<Int>](
   Caller caller
 ) {
   ticket = Ticket(State.modify((next) -> (next, next + 1)))
-  mailbox = Chan.make(_roomInMailbox)
+  mailbox = _Mailbox(deliveries = Chan.make(_roomInMailbox), letGo = Chan.make(1))
   process = Monad.flatMap(caller.process, (number) -> Outside.process(number))
   line = _Line(connection, ticket, mailbox, user = User(number = caller.user), process)
   using(
@@ -223,7 +224,7 @@ Bool _waitForAnswer[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
     _put(letters, Happened(event))
     _waitForAnswer(letters, line)
   }
-  match Chan.receive(mailbox) {
+  match Chan.receive(mailbox.deliveries) {
     Some(Answer(reply)) -> _send(line, Reply.encode(reply)),
     Some(Locate(tunnel, hosts)) -> again(Located(ticket, tunnel, places = _locate(hosts))),
     Some(Confirm(message, reason)) -> {
@@ -248,13 +249,29 @@ Result<String, Map<String, Ip>> _locate[Outside](Array<String> hosts) {
   })
 }
 
-// Sends the news until the app closes the connection. It says nothing more on it.
+// Sends the news until the app closes the connection, on which it says nothing more, or until the
+// owner lets it go. Either way the connection is closed, which ends what still waits on it.
 _passOn[Go, Async](_Line line) {
-  Task.race(() -> _sendNews(line), () -> _untilClosed(line.connection))
+  untilLetGo = () -> {
+    _ = Chan.receive(line.mailbox.letGo)
+    ()
+  }
+  _firstOf(line, untilLetGo, () ->
+    _firstOf(line, () -> _sendNews(line), () -> _untilClosed(line.connection))
+  )
+}
+
+// Ends with the first of the two, and wakes the other by closing the connection.
+_firstOf[Go, Async](_Line line, fn[Go, Async]() one, fn[Go, Async]() other) {
+  closing = (fn[Go, Async]() action) -> {
+    action()
+    LocalSocket.close(line.connection)
+  }
+  Task.race(() -> closing(one), () -> closing(other))
 }
 
 _sendNews[Go, Async](_Line line) {
-  isSent = match Chan.receive(line.mailbox) {
+  isSent = match Chan.receive(line.mailbox.deliveries) {
     Some(Answer(reply)) -> _send(line, Reply.encode(reply)),
     Some(Tell(news)) -> _send(line, News.encode(news)),
     Some(Locate(...)) | Some(Confirm(...)) -> True,
