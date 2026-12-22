@@ -1,0 +1,28 @@
+/// Hosts and ports, as invitations and tunnel configurations write them.
+
+import Island.Destination
+import Std.Array
+import Std.Test
+
+aDestinationReadsBack[Test]() {
+  texts = ["edge.example:7443", "192.0.2.1:1", "[2001:db8::1]:65535"]
+  read = Array.filterMap(texts, Destination.parse)
+  Test.assertEqual(texts, Functor.map(read, Destination.format))
+}
+
+anythingElseIsRefused[Test]() {
+  others = [
+    "",
+    "edge.example",
+    ":7443",
+    "edge.example:",
+    "edge.example:0",
+    "edge.example:65536",
+    "edge.example:x",
+    "2001:db8::1:7443",
+    "[2001:db8::1]",
+    "[192.0.2.1]:7443",
+    "[]:7443"
+  ]
+  Test.assertEqual([], Array.filterMap(others, Destination.parse))
+}

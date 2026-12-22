@@ -1,0 +1,61 @@
+/// A device's log lines, as home hands them to its log store (Loki).
+
+import Std.Array
+import Std.String
+import Std.Time (Duration, Instant)
+
+/// The body of a push, in the store's own JSON.
+type Push(Array<Stream> streams)
+
+type Stream(
+  Labels labels as "stream",
+  /// The time in nanoseconds since 1970, and the line.
+  Array<(String, String)> values
+)
+
+type Labels(String job, String device)
+
+/// The store refuses lines older than a week.
+Duration oldest = Time.hours(6 * 24)
+
+/// The lines a device sent, each at its own time. A line without one belongs to the line before it.
+/// A time ahead of now is a wrong clock's, and becomes now. Empty lines and old ones are left out.
+Push of(String device, Instant now, Array<String> lines) {
+  spoken = Array.filter(lines, (line) -> !String.isEmpty(String.trim(line)))
+  recent = Array.filter(_timed(spoken, now), (entry) -> {
+    (at, _) = entry
+    Time.add(at, oldest) >= now
+  })
+  values = Functor.map(recent, (entry) -> {
+    (at, line) = entry
+    (_nanoseconds(at), line)
+  })
+  if Array.isEmpty(values) {
+    Push(streams = [])
+  } else {
+    Push(streams = [Stream(labels = Labels(job = "island-devices", device), values)])
+  }
+}
+
+Array<(Instant, String)> _timed(Array<String> lines, Instant now) {
+  (timed, _) = Foldable.fold(lines, ([], now), (sofar, line) -> {
+    (before, last) = sofar
+    at = match Time.parse(_firstWord(line)) {
+      Some(own) -> Ord.min(own, now),
+      None -> last
+    }
+    (before ++ [(at, line)], at)
+  })
+  timed
+}
+
+String _firstWord(String line) {
+  match String.splitOnce(line, " ") {
+    Some((word, _)) -> word,
+    None -> line
+  }
+}
+
+String _nanoseconds(Instant at) {
+  "${Time.toMilliseconds(Time.elapsed(Time.fromUnix(0), at)) * 1000000}"
+}

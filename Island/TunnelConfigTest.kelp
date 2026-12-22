@@ -1,0 +1,75 @@
+/// Reading the configuration that the app hands to the desktop helper.
+
+import Island.Destination (Destination)
+import Island.TestKeys
+import Island.TunnelConfig (ConfigError, TunnelConfig, TunnelPeer)
+import Lib.Ip
+import Lib.Key
+import Lib.X25519
+import Std.String
+import Std.Test
+
+theAppsConfigurationIsRead[Test]() {
+  hub = TunnelPeer(
+    publicKey = TestKeys.publicKey(1),
+    presharedKey = Some(TestKeys.sharedKey(9)),
+    allowed = [TestKeys.found(Ip.parsePrefix("10.20.0.0/24"))],
+    endpoint = Some(Destination(host = "192.0.2.1", port = 51820)),
+    keepalive = Some(25)
+  )
+  edge = TunnelPeer(
+    publicKey = TestKeys.publicKey(2),
+    presharedKey = None,
+    allowed = [Ip.alone(TestKeys.ip(3))],
+    endpoint = None,
+    keepalive = None
+  )
+  expected = TunnelConfig(
+    privateKey = TestKeys.found(X25519.parsePrivate(secret(ownKey))),
+    addresses = [TestKeys.found(Ip.parsePrefix("10.20.0.10/24"))],
+    resolvers = [TestKeys.ip(1)],
+    listenPort = None,
+    peers = [hub, edge]
+  )
+  Test.assertEqual(Ok(expected), read(written))
+}
+
+spacingCommentsAndUnknownFieldsDoNotMatter[Test]() {
+  loose = "# made by hand\n" ++ String.replace(written, " = ", "=") ++ "\n  MTU = 1280\n"
+  Test.assertEqual(read(written), read(loose))
+}
+
+whatIsWrongIsNamedWithoutItsValue[Test]() {
+  Test.assertEqual(Err(NoInterface), read("[Peer]\nPublicKey = x"))
+  Test.assertEqual(Err(Missing(field = "PrivateKey")), read("[Interface]\nDNS = 10.20.0.1"))
+  Test.assertEqual(Err(Malformed(field = "PrivateKey")), read("[Interface]\nPrivateKey = short"))
+  port = "[Interface]\nPrivateKey = ${ownKey}\nListenPort = soon"
+  Test.assertEqual(Err(Malformed(field = "ListenPort")), read(port))
+}
+
+aDefaultRouteIsRefused[Test]() {
+  Test.assertEqual(Err(DefaultRoute), read(String.replace(written, "10.20.0.3/32", "0.0.0.0/0")))
+}
+
+Result<ConfigError, TunnelConfig> read(String text) {
+  try(() -> TunnelConfig.parse(text))
+}
+
+String ownKey = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+
+String written = """
+  [Interface]
+  PrivateKey = ${ownKey}
+  Address = 10.20.0.10/24
+  DNS = 10.20.0.1
+
+  [Peer]
+  PublicKey = ${TestKeys.publicKey(1)}
+  PresharedKey = ${expose(Key.format(TestKeys.sharedKey(9)))}
+  AllowedIPs = 10.20.0.0/24
+  Endpoint = 192.0.2.1:51820
+  PersistentKeepalive = 25
+  [Peer]
+  PublicKey = ${TestKeys.publicKey(2)}
+  AllowedIPs = 10.20.0.3/32
+  """
