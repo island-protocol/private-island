@@ -14,6 +14,7 @@ import Island.InviteLink
 import Island.Network (DirectoryKey, Edge, Hub, Network)
 import Island.Pin
 import Island.TestKeys
+import Island.TestServer
 import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Certificate (Certificate, Identity)
@@ -147,6 +148,11 @@ withEdge[Test, Go, Async](Bool hasTls, fn[Test, Go, Async](Running) action) {
       },
       () -> {
         ServerTest.waitFor("${folder}/admin.sock")
+        TestServer.waitFor(Target(
+          address = Host(host = "127.0.0.1", port),
+          security = if hasTls { Pinned(der) } else { Plaintext },
+          source = AnyPort
+        ))
         action(Running(folder, settings))
       }
     )
