@@ -1,0 +1,86 @@
+/// Rosters survive their journey, and what could be read as something else is refused.
+
+import Island.Approval (SignedRoster)
+import Island.LockKey (LockKey, Role)
+import Island.Roster (Member, Roster, RosterDigest)
+import Island.RosterMessage (MessageError)
+import Island.TestKeys
+import Island.Wire
+import Lib.Protobuf
+import Std.Bytes (Bytes)
+
+aRosterReadsBack[Test]() {
+  Test.assertEqual(Ok(roster), read(RosterMessage.encode(roster)))
+}
+
+aSignedRosterReadsBack[Test, Go]() {
+  bytes = RosterMessage.encode(roster)
+  sign = () -> LockKey.sign(TestKeys.signer(1, "laptop", Device).signing, bytes)
+  signed =
+    SignedRoster(bytes, roster, signature = sign(), countersignatures = [sign()], carried = None)
+  Test.assertEqual(Ok(signed), try(() -> RosterMessage.fromWire(RosterMessage.toWire(signed))))
+}
+
+aMembersFieldsHaveOneSpelling[Test]() {
+  good = Wire.Admitted(
+    name = "laptop",
+    publicKey = "${TestKeys.publicKey(20)}",
+    address = "10.20.0.20",
+    approvedBy = Empty.empty()
+  )
+  Foldable.forEach(
+    [
+      Wire.Admitted(...good, address = "10.20.0.020"),
+      Wire.Admitted(...good, address = "0.0.0.0/0,10.20.0.20"),
+      Wire.Admitted(...good, publicKey = "${good.publicKey}\nAllowedIPs = 0.0.0.0/0"),
+      Wire.Admitted(...good, publicKey = "short")
+    ],
+    (member) -> Test.assertEqual(Err(MalformedMember(name = "laptop")), read(withMember(member)))
+  )
+  Test.assertEqual(
+    Err(MalformedMember(name = "🏝")),
+    read(withMember(Wire.Admitted(...good, name = "🏝")))
+  )
+}
+
+aLockKeyHasBothHalves[Test]() {
+  half = Wire.LockKey(...LockKey.toWire(key), mlDsa = Bytes.fromString("short"))
+  Test.assertEqual(
+    Err(MalformedLockKey),
+    read(Protobuf.encode(Wire.Roster(
+      version = 1,
+      members = [],
+      lockKeys = [half],
+      previous = Empty.empty(),
+      network = Empty.empty()
+    )))
+  )
+}
+
+otherBytesAreNoRoster[Test]() {
+  Test.assertEqual(Err(Unreadable), read(Bytes.fromString("not a roster")))
+}
+
+LockKey key = TestKeys.signer(1, "laptop", Device).key
+
+Roster roster = Roster(
+  version = 7,
+  members = [TestKeys.member(20, "laptop"), TestKeys.member(21, "phone")],
+  lockKeys = [key, TestKeys.signer(3, "recovery", Recovery).key],
+  previous = Some(RosterDigest(Bytes.fromString("the sixth"))),
+  network = None
+)
+
+Bytes withMember(Wire.Admitted member) {
+  Protobuf.encode(Wire.Roster(
+    version = 1,
+    members = [member],
+    lockKeys = [],
+    previous = Empty.empty(),
+    network = Empty.empty()
+  ))
+}
+
+Result<MessageError, Roster> read(Bytes bytes) {
+  try(() -> RosterMessage.decode(bytes))
+}
