@@ -111,16 +111,23 @@ _lookAtLinks[Deciding](Array<Transition> transitions, Instant now) {
   node = State.get()
   home = node.settings.hub.publicKey
   about = (Bool fn(Transition) holds) -> Foldable.any(transitions, holds)
-  isGood = (Transition one) -> Links.isEncouraging(one.change)
-  homeIsBack = about((one) -> one.peer == home && isGood(one))
-  edgeIsBack = about((one) -> Node.isEdge(node, one.peer) && isGood(one))
-  edgeHasNews = about((one) -> Node.isEdge(node, one.peer) && one.change != WentSilent)
+  homeHasNews = about((one) -> one.peer == home && _isNews(one.change))
+  edgeHasNews = about((one) -> Node.isEdge(node, one.peer) && _isNews(one.change))
   homeWentSilent = about((one) -> one.peer == home && one.change == WentSilent)
   edgeWentSilent = about((one) -> Node.isEdge(node, one.peer) && one.change == WentSilent)
-  if about(isGood) { Neighbours.tryAgain() }
-  ToHome.look(homeIsBack || edgeIsBack, homeWentSilent, now)
+  if about((one) -> Links.isEncouraging(one.change)) { Neighbours.tryAgain() }
+  ToHome.look(homeHasNews || edgeHasNews, homeWentSilent, now)
   ToEdge.look(edgeHasNews, edgeWentSilent, now)
-  Watches.look(homeIsBack || edgeIsBack, now)
+  Watches.look(homeHasNews || edgeHasNews, now)
+}
+
+// Whether a link carries something again. Every handshake counts, not only one that ends a silence: a
+// link that starts over between two looks seems never to have been silent.
+Bool _isNews(Change change) {
+  match change {
+    MovedTo(_) | Handshook(_) | CameAlive -> True,
+    WentSilent | Forgotten -> False
+  }
 }
 
 _hear[Deciding](Errand errand, Report report, Instant now) {

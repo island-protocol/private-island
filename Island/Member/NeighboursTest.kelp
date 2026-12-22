@@ -402,6 +402,19 @@ aQuietStreamIsGivenUpAndOpenedAgain[Test, Go]() {
   })
 }
 
+aStreamRefusedAtAWakeIsOpenedWithTheFirstHandshake[Test, Go]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.looks(100)
+    TestStory.comesBack(100, Directory, Failed(unavailable))
+    Test.assert(!TestStory.isBusy(Directory))
+    // The link started over and has its handshake before the next look, so it never seemed silent.
+    TestStory.shakes(100, TestIsland.home)
+    TestStory.looks(101)
+    Test.assert(TestStory.isBusy(Directory))
+  })
+}
+
 aStreamThatFailsWaitsForTheLinkOrHalfAMinute[Test, Go]() {
   TestStory.settled([], () -> {
     TestStory.comesBack(5, Directory, Failed(unavailable))
