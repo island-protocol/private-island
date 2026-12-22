@@ -143,7 +143,16 @@ let
     in
     (checks.content or checks).${test.check};
 in
-lib.concatMapAttrs (
+lib.optionalAttrs
+  (lib.all isThere [
+    "coordinator"
+    "home"
+    "commands"
+  ])
+  {
+    install = import ./install-vm-test.nix { inherit packages pkgs private-island; };
+  }
+// lib.concatMapAttrs (
   name: test:
   let
     there = lib.intersectLists test.parts written;
