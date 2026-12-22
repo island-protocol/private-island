@@ -67,11 +67,8 @@ aMoveIsToldOnce[Test]() {
 }
 
 aPeerWithoutItsEndpointIsForgottenOnce[Test]() {
-  story = [
-    (0, reading(Some(home), Some(0))),
-    (1, reading(None, Some(0))),
-    (2, reading(None, Some(0)))
-  ]
+  story =
+    [(0, reading(Some(home), Some(0))), (1, reading(None, Some(0))), (2, reading(None, Some(0)))]
   Test.assertEqual([[MovedTo(home), Handshook(at(0)), CameAlive], [Forgotten], []], told(story))
 }
 

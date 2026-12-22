@@ -33,12 +33,8 @@ String callHeader(Key base, String method, Instant now) {
 /// Whether the header is the device's, for this method and made within two minutes of now.
 Bool provesCall(Key base, String method, Instant now, String header) {
   match Monad.flatMap(String.splitOnce(header, "."), _stamped) {
-    Some(
-      (made, tag)
-    ) -> {
-      _isWithin(callWindow, made, now) &&
-        Key.isAuthentic(_callKey(base), _callBytes(method, made), tag)
-    },
+    Some((made, tag)) -> _isWithin(callWindow, made, now) &&
+      Key.isAuthentic(_callKey(base), _callBytes(method, made), tag),
     None -> False
   }
 }

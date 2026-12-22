@@ -27,9 +27,8 @@ String format(Destination destination) {
 Option<(String, String)> _split(String text) {
   match String.stripPrefix(text, "[") {
     Some(rest) -> match String.splitOnce(rest, "]:") {
-      Some(
-        (host, port)
-      ) if Functor.map(Ip.parse(host), Ip.isV4) == Some(False) -> Some((host, port)),
+      Some((host, port)) if Functor.map(Ip.parse(host), Ip.isV4) == Some(False) ->
+        Some((host, port)),
       else -> None
     },
     None -> String.splitOnce(text, ":")

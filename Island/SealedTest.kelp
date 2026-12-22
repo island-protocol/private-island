@@ -60,9 +60,8 @@ Key shared = TestKeys.found(Key.fromBytes(secret(counting(0, 32))))
 
 Nonce nonce = TestKeys.found(Sealing.parse(counting(160, 12)))
 
-Bytes message = Bytes.fromString(
-  "island sealed enrolment test, longer than one block of thirty-two bytes"
-)
+Bytes message =
+  Bytes.fromString("island sealed enrolment test, longer than one block of thirty-two bytes")
 
 String request = "oKGio6SlpqeoqaqrhhOJpex7T+6sGTJST0njpGQEOSl5SBjLQLah+EuYyHFtGO1fqK4GelKttpyWRUduYotUEfNm+75sk4XKRQJjsiKVlq9rCYNE6dncw54RhWjqH8m16uUh"
 

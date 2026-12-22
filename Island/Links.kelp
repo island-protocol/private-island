@@ -38,12 +38,9 @@ Duration silence = Time.seconds(180)
 
 /// The transitions that a new reading of the whole interface shows, each reported once.
 (Array<Transition>, Links) read(Links links, Instant now, Array<Reading> readings) {
-  after = Map.fromArray(
-    Functor.map(
-      readings,
-      (reading) -> { (reading.peer, _linkOf(Map.get(links.byPeer, reading.peer), now, reading)) }
-    )
-  )
+  after = Map.fromArray(Functor.map(readings, (reading) ->
+    (reading.peer, _linkOf(Map.get(links.byPeer, reading.peer), now, reading))
+  ))
   seen = Monad.flatMap(Map.toArray(after), (entry) -> {
     (peer, link) = entry
     changes = _changesBetween(Map.get(links.byPeer, peer), link)

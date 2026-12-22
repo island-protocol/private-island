@@ -117,12 +117,8 @@ descriptorsFormAChain[Test, Go]() {
 
 theDescriptorNeverGoesBackToTheFirst[Test, Go]() {
   held = approved(first(), naming("b", Some("a"))([laptop, phone]))
-  back = Roster(
-    ...second,
-    version = 3,
-    previous = Some(Approval.digestOf(held.signed)),
-    network = None
-  )
+  back =
+    Roster(...second, version = 3, previous = Some(Approval.digestOf(held.signed)), network = None)
   Test.assertEqual(Some(NetworkNotChained), outcome(trust, Some(held), signed(back, [recovery])))
 }
 
@@ -174,11 +170,8 @@ Approved first[Go]() {
   Approved(signed = signed(genesis, [laptop]), network = None)
 }
 
-Roster second = Roster(
-  ...genesis,
-  version = 2,
-  previous = Some(RosterDigest(Hash.sha256(bytesOf(genesis))))
-)
+Roster second =
+  Roster(...genesis, version = 2, previous = Some(RosterDigest(Hash.sha256(bytesOf(genesis)))))
 
 // Stands for the encoding of a roster, which is another module's.
 Bytes bytesOf(Roster roster) {
@@ -189,10 +182,8 @@ SignedRoster signed[Go](Roster roster, Array<Signer> signers) {
   bytes = bytesOf(roster)
   message = Approval.signedBytes(bytes)
   match Functor.map(signers, (signer) -> LockKey.sign(signer.signing, message)) {
-    [
-      signature,
-      ...countersignatures
-    ] -> { SignedRoster(bytes, roster, signature, countersignatures, carried = None) },
+    [signature, ...countersignatures] ->
+      SignedRoster(bytes, roster, signature, countersignatures, carried = None),
     [] -> unreachable("a roster has a signature")
   }
 }

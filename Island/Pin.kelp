@@ -1,0 +1,29 @@
+/// Four digits, for a person to read from one device and type on another.
+
+import Std.Array
+import Std.Char
+import Std.Random (Random)
+import Std.String
+
+/// It has no `Show`: whoever knows it may join.
+opaque type Pin(String digits)
+
+/// `None` unless the text is exactly four digits.
+Option<Pin> parse(String text) {
+  characters = String.toArray(text)
+  if Array.length(characters) == 4 && Foldable.all(characters, Char.isDigit) {
+    Some(Pin(digits = text))
+  } else {
+    None
+  }
+}
+
+String format(Pin pin) {
+  pin.digits
+}
+
+Pin random[Random]() {
+  Pin(digits = String.padStart("${Random.between(0, 10000)}", 4, '0'))
+}
+
+instance Eq<Pin>

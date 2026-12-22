@@ -31,9 +31,8 @@ aCandidateHasAPort[Test]() {
 
 aDeviceReportsEightAtMostAndEachOnce[Test]() {
   Test.forAll((Array<Int> numbers) -> {
-    offered = Functor.map(
-      numbers,
-      (number) -> { Endpoint(ip = ip("192.168.1.${Num.abs(number % 20)}"), port = 51820) }
+    offered = Functor.map(numbers, (number) ->
+      Endpoint(ip = ip("192.168.1.${Num.abs(number % 20)}"), port = 51820)
     )
     kept = Candidates.accepted(island, offered)
     Test.assert(Array.length(kept) <= 8)
@@ -50,10 +49,8 @@ aDeviceOffersItsNetworksAndNeverTheIsland[Test]() {
 aPrivateSightingCountsOnlyWhenReported[Test]() {
   reported = at(["192.168.1.47"])
   usable = (String seen) -> Candidates.usableSighting(endpoint(seen), reported) != None
-  tried = Array.filter(
-    ["192.168.1.1", "192.168.1.47", "fd00::7", "203.0.113.9", "2001:db8::9"],
-    usable
-  )
+  tried =
+    Array.filter(["192.168.1.1", "192.168.1.47", "fd00::7", "203.0.113.9", "2001:db8::9"], usable)
   Test.assertEqual(["192.168.1.47", "203.0.113.9", "2001:db8::9"], tried)
   elsewhere = Endpoint(ip = ip("192.168.1.47"), port = 40000)
   Test.assertEqual(None, Candidates.usableSighting(elsewhere, reported))

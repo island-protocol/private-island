@@ -28,9 +28,8 @@ String format(Name name) {
 /// Letters in lower case and digits stay, every run of anything else is one `-`, none of them at
 /// either end, and at most 63 characters are left.
 Label labelOf(Name name) {
-  spaced = Functor.map(
-    String.toArray(name.text),
-    (character) -> if _isKept(character) { Char.toLower(character) } else { ' ' }
+  spaced = Functor.map(String.toArray(name.text), (character) ->
+    if _isKept(character) { Char.toLower(character) } else { ' ' }
   )
   slug = String.join(String.words(String.fromArray(spaced)), "-")
   Label(text = _withoutEndingDash(String.slice(slug, 0, 63)))
@@ -39,9 +38,8 @@ Label labelOf(Name name) {
 /// The label itself, as a configuration writes a machine's: `None` unless it is only lower-case
 /// letters, digits and `-`.
 Option<Label> parseLabel(String text) {
-  isLabel = Foldable.all(
-    String.toArray(text),
-    (character) -> { character == '-' || _isKept(character) && !Char.isUpper(character) }
+  isLabel = Foldable.all(String.toArray(text), (character) ->
+    character == '-' || _isKept(character) && !Char.isUpper(character)
   )
   if isLabel && !String.isEmpty(text) { Some(Label(text)) } else { None }
 }
@@ -59,21 +57,15 @@ String _withoutEndingDash(String text) {
   getOr(String.stripSuffix(text, "-"), text)
 }
 
-instance Eq<Name> {
-  eq(left, right) { left.text == right.text }
-}
+instance Eq<Name>
 
 instance Show<Name> {
   show(name) { name.text }
 }
 
-instance Eq<Label> {
-  eq(left, right) { left.text == right.text }
-}
+instance Eq<Label>
 
-instance Hash<Label> {
-  hash(label, seed) { Hash.hash(label.text, seed) }
-}
+instance Hash<Label>
 
 instance Show<Label> {
   show(label) { label.text }

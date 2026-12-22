@@ -13,11 +13,8 @@ Int most = 8
 /// The candidates that may be believed, each once: addresses of local networks, outside the
 /// island's own, with a port.
 Array<Endpoint> accepted(Prefix island, Array<Endpoint> offered) {
-  believable = Array.filter(
-    offered,
-    (
-      candidate
-    ) -> { candidate.port > 0 && isLocal(candidate.ip) && !Ip.contains(island, candidate.ip) }
+  believable = Array.filter(offered, (candidate) ->
+    candidate.port > 0 && isLocal(candidate.ip) && !Ip.contains(island, candidate.ip)
   )
   Array.slice(Set.toArray(Set.fromArray(believable)), 0, most)
 }

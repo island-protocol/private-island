@@ -7,10 +7,8 @@ import Std.Bytes (Bytes)
 import Std.Time (Instant)
 
 Bytes about(String purpose, Array<Bytes> parts) {
-  Foldable.fold(
-    parts,
-    Bytes.fromString("island/v1 ${purpose}"),
-    (statement, part) -> { statement ++ Bytes.fromArray([0]) ++ part }
+  Foldable.fold(parts, Bytes.fromString("island/v1 ${purpose}"), (statement, part) ->
+    statement ++ Bytes.fromArray([0]) ++ part
   )
 }
 

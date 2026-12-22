@@ -99,13 +99,8 @@ Array<LockKey> _signersOf[Fail<Refusal>](Array<LockKey> trusted, SignedRoster si
     Some(_) -> fail(BadSignature(signer)),
     None -> fail(UnknownSigner(signer))
   }
-  Array.filter(
-    trusted,
-    (
-      key
-    ) -> {
-      Foldable.any([signature] ++ countersignatures, (one) -> LockKey.isSigned(key, message, one))
-    }
+  Array.filter(trusted, (key) ->
+    Foldable.any([signature] ++ countersignatures, (one) -> LockKey.isSigned(key, message, one))
   )
 }
 

@@ -36,19 +36,12 @@ Duration headStart = Time.minutes(-5)
 
 Array<Holder> holders(Array<NamedMachine> machines, Array<Member> members) {
   named = Functor.map(machines, (machine) -> Holder(...machine, standing = Machine))
-  devices = Functor.map(
-    members,
-    (
-      member
-    ) -> {
-      Holder(
-        key = member.publicKey,
-        name = Name.labelOf(member.name),
-        address = member.address,
-        standing = Device
-      )
-    }
-  )
+  devices = Functor.map(members, (member) -> Holder(
+    key = member.publicKey,
+    name = Name.labelOf(member.name),
+    address = member.address,
+    standing = Device
+  ))
   isFree = (Holder device) -> !Foldable.any(machines, (machine) -> machine.name == device.name)
   named ++ Array.filter(devices, isFree)
 }
@@ -81,16 +74,9 @@ Bool isDue(Certificate certificate, Instant now) {
 
 /// The serials to revoke: of certificates still valid whose holder is no longer what they say.
 Array<UInt64> revoked(Array<Issued> ledger, Array<Holder> holders, String domain, Instant now) {
-  isCurrent = (
-    Issued issued
-  ) -> Foldable.any(
-    holders,
-    (
-      holder
-    ) -> {
-      holder.key == issued.holder &&
-        principals(holder, issued.kind, domain) == Some(issued.principals)
-    }
+  isCurrent = (Issued issued) -> Foldable.any(holders, (holder) ->
+    holder.key == issued.holder &&
+      principals(holder, issued.kind, domain) == Some(issued.principals)
   )
   outdated = Array.filter(ledger, (issued) -> issued.validUntil > now && !isCurrent(issued))
   Functor.map(outdated, (issued) -> issued.serial)

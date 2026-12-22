@@ -47,8 +47,8 @@ Offer offer(Key proofKey, PublicKey from, PublicKey to, MlKem.PublicKey kem, Ins
 
 /// Whether the offer is its sender's own and was made within half a minute of now.
 Bool isAcceptable(Offer offer, Key proofKey, Instant now) {
-  isTimely = Time.add(offer.issued, offerWindow) >= now &&
-    Time.add(now, offerWindow) >= offer.issued
+  isTimely =
+    Time.add(offer.issued, offerWindow) >= now && Time.add(now, offerWindow) >= offer.issued
   isTimely && Key.isAuthentic(proofKey, _offerBytes(offer), offer.proof)
 }
 

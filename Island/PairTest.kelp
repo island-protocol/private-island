@@ -32,10 +32,8 @@ theProofKeyMatchesTheProtocolsVectorAtBothEnds[Test]() {
 proofsMatchTheProtocolsVectors[Test]() {
   proof = key("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=")
   words = Functor.map(["from", "to", "kem"], Bytes.fromString)
-  proven = (
-    String purpose,
-    Bytes last
-  ) -> { Hex.encode(Key.authenticate(proof, Statement.about(purpose, words ++ [last]))) }
+  proven = (String purpose, Bytes last) ->
+    Hex.encode(Key.authenticate(proof, Statement.about(purpose, words ++ [last])))
   Test.assertEqual(
     "e2b693216970bb378344ba9c8fe9ad43574a4a2685a78e2b07d74f9637a43b64",
     proven("pair offer", Statement.time(now))
@@ -73,9 +71,8 @@ anOfferIsNothingWithoutItsSendersKey[Test, Go]() {
 
 anOfferIsGoodForHalfAMinute[Test, Go]() {
   offer = aliceOffers()
-  accepted = Array.filter(
-    [-31, -30, 30, 31],
-    (seconds) -> { Pair.isAcceptable(offer, proofKey(), Time.add(now, Time.seconds(seconds))) }
+  accepted = Array.filter([-31, -30, 30, 31], (seconds) ->
+    Pair.isAcceptable(offer, proofKey(), Time.add(now, Time.seconds(seconds)))
   )
   Test.assertEqual([-30, 30], accepted)
 }

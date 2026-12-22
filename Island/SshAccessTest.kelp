@@ -30,24 +30,15 @@ anyCommandReadsBackAsItWasWritten[Test]() {
 
 whatSshdWouldMisreadIsRefused[Test]() {
   refused = (Access access) -> try(() -> SshAccess.format([access]))
-  Foldable.forEach(
-    ["", "a b", "#a", "a,b", "a\"", "é"],
-    (
-      principal
-    ) -> {
-      Test.assertEqual(Err(UnsafePrincipal(text = principal)), refused(Access(...alice, principal)))
-    }
+  Foldable.forEach(["", "a b", "#a", "a,b", "a\"", "é"], (principal) ->
+    Test.assertEqual(Err(UnsafePrincipal(text = principal)), refused(Access(...alice, principal)))
   )
   Foldable.forEach(
     ["", "echo\n", "echo\r", "echo\0", "echo\u{7f}", "echo \\"],
-    (
-      command
-    ) -> {
-      Test.assertEqual(
-        Err(UnsafeCommand(text = command)),
-        refused(Access(...alice, command = Some(command)))
-      )
-    }
+    (command) -> Test.assertEqual(
+      Err(UnsafeCommand(text = command)),
+      refused(Access(...alice, command = Some(command)))
+    )
   )
   Test.assertEqual(
     Err(UnsafePattern(text = "10.0.0.1\",x")),

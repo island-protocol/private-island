@@ -54,10 +54,8 @@ String nameOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
 
 /// What a new configuration changes.
 String changes(TunnelConfig before, TunnelConfig after, Ip edge) {
-  isAmong = (
-    TunnelPeer peer,
-    Array<TunnelPeer> peers
-  ) -> { Foldable.any(peers, (other) -> other.publicKey == peer.publicKey) }
+  isAmong = (TunnelPeer peer, Array<TunnelPeer> peers) ->
+    Foldable.any(peers, (other) -> other.publicKey == peer.publicKey)
   added = Array.filter(after.peers, (peer) -> !isAmong(peer, before.peers))
   removed = Array.filter(before.peers, (peer) -> !isAmong(peer, after.peers))
   kept = Array.filterMap(after.peers, (peer) -> {

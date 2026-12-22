@@ -43,11 +43,7 @@ TunnelConfig parse[Fail<ConfigError>](String text) {
   interface = orFail(Foldable.find(sections, (section) -> section.name == "Interface"), NoInterface)
   peers = Array.filter(sections, (section) -> section.name == "Peer")
   TunnelConfig(
-    privateKey = _required(
-      interface,
-      "PrivateKey",
-      (value) -> { X25519.parsePrivate(secret(value)) }
-    ),
+    privateKey = _required(interface, "PrivateKey", (value) -> X25519.parsePrivate(secret(value))),
     addresses = _list(interface, "Address", Ip.parsePrefix),
     resolvers = _list(interface, "DNS", Ip.parse),
     listenPort = _optional(interface, "ListenPort", _number),
@@ -71,15 +67,13 @@ TunnelPeer _peer[Fail<ConfigError>](_Section section) {
 Array<_Section> _sections(String text) {
   lines = Functor.map(String.lines(text), String.trim)
   pieces = String.split("\n${String.join(lines, "\n")}", "\n[")
-  Array.filterMap(
-    Array.slice(pieces, 1, Array.length(pieces)),
-    (piece) -> {
-      Functor.map(String.splitOnce(piece, "]"), (parts) -> {
-        (name, rest) = parts
-        _Section(name, fields = Array.filterMap(String.lines(rest), _field))
-      })
+  Array.filterMap(Array.slice(pieces, 1, Array.length(pieces)), (piece) -> Functor.map(
+    String.splitOnce(piece, "]"),
+    (parts) -> {
+      (name, rest) = parts
+      _Section(name, fields = Array.filterMap(String.lines(rest), _field))
     }
-  )
+  ))
 }
 
 Option<(String, String)> _field(String line) {

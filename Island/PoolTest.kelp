@@ -14,12 +14,10 @@ theLowestFreeAddressIsGiven[Test]() {
 aGivenAddressIsFreeAndInThePool[Test]() {
   Test.forAll((Array<Bool> pattern) -> {
     numbered = Array.indexed(Array.slice(pattern, 0, 3))
-    taken = Set.fromArray(
-      Array.filterMap(numbered, (entry) -> match entry {
-        (index, True) -> Some(at(10 + index)),
-        else -> None
-      })
-    )
+    taken = Set.fromArray(Array.filterMap(numbered, (entry) -> match entry {
+      (index, True) -> Some(at(10 + index)),
+      else -> None
+    }))
     match Pool.firstFree(pool, taken) {
       Some(ip) -> Test.assert(Pool.contains(pool, ip) && !Set.contains(taken, ip)),
       None -> Test.assertEqual(3, Set.length(taken))

@@ -40,10 +40,8 @@ theRoutersAddressSeenFromInsideIsNoRung[Test]() {
 
 eachRungHasTenSecondsThenTheSearchRestsTwoMinutes[Test]() {
   Test.forAll((Int count) -> {
-    rungs = Functor.map(
-      Array.range(0, Num.abs(count % 4) + 1),
-      (number) -> at("192.168.1.${number}")
-    )
+    rungs =
+      Functor.map(Array.range(0, Num.abs(count % 4) + 1), (number) -> at("192.168.1.${number}"))
     whole = Ladder(rungs, rest = at("203.0.113.1"))
     expected = Functor.map(Array.indexed(rungs), (entry) -> {
       (index, rung) = entry
@@ -66,10 +64,7 @@ anotherLadderStartsTheSearchAgain[Test]() {
 // Each second at which the search looks elsewhere, and where, up to the last second.
 Array<(Int, Endpoint)> moves(Ladder ladder, Int last) {
   begun = Ladder.start(ladder, second(0))
-  (
-    _,
-    found
-  ) = Foldable.fold(
+  (_, found) = Foldable.fold(
     Array.range(1, last + 1),
     (begun, [(0, Ladder.target(begun))]),
     (sofar, now) -> {

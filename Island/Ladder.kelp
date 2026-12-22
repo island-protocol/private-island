@@ -27,9 +27,7 @@ Option<Ladder> to(Array<Ip> own, Option<Endpoint> seen, Array<Endpoint> reported
   public = Monad.flatMap(seen, (endpoint) -> Candidates.usableSighting(endpoint, reported))
   // An address the device holds itself, such as a container bridge's, leads back to it.
   theirs = Array.filter(reported, (candidate) -> !Array.contains(own, candidate.ip))
-  isClose = (
-    Endpoint candidate
-  ) -> { Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip)) }
+  isClose = (Endpoint candidate) -> Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip))
   close = Array.filter(theirs, isClose)
   far = Array.filter(theirs, (candidate) -> !isClose(candidate))
   between = match public {

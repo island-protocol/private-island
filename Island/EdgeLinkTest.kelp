@@ -39,18 +39,16 @@ aCallIsProvenForItsMethodAndLinkAlone[Test]() {
   Test.assert(!EdgeLink.provesCall(base, "/island.v1.Island/Invite", now, header))
   Test.assert(!EdgeLink.provesCall(TestKeys.sharedKey(9), members, now, header))
   Test.assert(
-    !Foldable.any(
-      ["", ".", "1795700000.", "x.ff", header ++ "00"],
-      (malformed) -> { EdgeLink.provesCall(base, members, now, malformed) }
+    !Foldable.any(["", ".", "1795700000.", "x.ff", header ++ "00"], (malformed) ->
+      EdgeLink.provesCall(base, members, now, malformed)
     )
   )
 }
 
 aCallIsGoodForTwoMinutesEitherWay[Test]() {
   header = EdgeLink.callHeader(base, members, now)
-  accepted = Array.filter(
-    [-121, -120, 0, 120, 121],
-    (seconds) -> { EdgeLink.provesCall(base, members, later(seconds), header) }
+  accepted = Array.filter([-121, -120, 0, 120, 121], (seconds) ->
+    EdgeLink.provesCall(base, members, later(seconds), header)
   )
   Test.assertEqual([-120, 0, 120], accepted)
 }
@@ -65,9 +63,8 @@ aRejoinNeedsTheDevicesOwnBaseKey[Test]() {
 
 aRejoinIsGoodForAMinuteEitherWay[Test]() {
   rejoin = EdgeLink.rejoin(base, TestKeys.publicKey(1), now, None)
-  accepted = Array.filter(
-    [-61, -60, 60, 61],
-    (seconds) -> { EdgeLink.isAcceptable(rejoin, base, later(seconds), None) }
+  accepted = Array.filter([-61, -60, 60, 61], (seconds) ->
+    EdgeLink.isAcceptable(rejoin, base, later(seconds), None)
   )
   Test.assertEqual([-60, 60], accepted)
 }

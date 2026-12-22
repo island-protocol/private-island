@@ -35,9 +35,8 @@ leavingOrBeingRenamedRevokes[Test]() {
   laptop = TestKeys.member(20, "laptop")
   phone = TestKeys.member(21, "phone")
   ledger = [issued(1, laptop, day(3)), issued(2, phone, day(3)), issued(3, laptop, day(1))]
-  revoked = (
-    Array<Member> members
-  ) -> { SshIdentity.revoked(ledger, SshIdentity.holders([], members), "island", day(2)) }
+  revoked = (Array<Member> members) ->
+    SshIdentity.revoked(ledger, SshIdentity.holders([], members), "island", day(2))
   Test.assertEqual([], revoked([laptop, phone]))
   Test.assertEqual([1], revoked([phone]))
   renamed = Member(...phone, name = TestKeys.name("tablet"))

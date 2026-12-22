@@ -1,7 +1,8 @@
 /// What an invitation promises, as the protocol's SPEC.md states it under "Enrolment".
 
-import Lib.Ip (Ip)
-import Island.Invitations (Invitations, Attempt, NotOpened, Place, Pin, Token)
+import Island.Invitations (Attempt, Invitation, Invitations, NotOpened, Place, Token)
+import Island.Pin (Pin)
+import Island.TestKeys
 import Lib.Hex
 import Std.Array
 import Std.Random
@@ -9,117 +10,96 @@ import Std.Test
 import Std.Time (Instant)
 
 aCodeAdmitsOneDevice[Test]() {
-  (first, left) = Invitations.redeem(qrOnly(), soon, byCode("qr"))
-  (second, _) = Invitations.redeem(left, soon, byCode("qr"))
+  (first, left) = Invitations.redeem(opened([qr]), soon, ByCode(qr.code))
+  (second, _) = Invitations.redeem(left, soon, ByCode(qr.code))
   Test.assertEqual((Some(FirstFree), None), (first, second))
 }
 
 anInvitationLastsTenMinutes[Test]() {
-  Test.assertEqual(Some(FirstFree), redeemed(withPin(), after(599), byCode("pinned")))
-  Test.assertEqual(None, redeemed(withPin(), after(600), byCode("pinned")))
-  Test.assertEqual(None, redeemed(withPin(), after(600), byPin("1234")))
+  invitations = opened([pinned])
+  Test.assertEqual(Some(FirstFree), redeemed(invitations, after(599), ByCode(pinned.code)))
+  Test.assertEqual(None, redeemed(invitations, after(600), ByCode(pinned.code)))
+  Test.assertEqual(None, redeemed(invitations, after(600), ByPin(pin("1234"))))
 }
 
-digitsAdmitOnlyWhereTheyWereAskedFor[Test]() {
-  Test.assertEqual(Some(FirstFree), redeemed(withPin(), soon, byPin("1234")))
-  Test.assertEqual(None, redeemed(qrOnly(), soon, byPin("1234")))
+aPinAdmitsOnlyWhereItWasAskedFor[Test]() {
+  Test.assertEqual(Some(FirstFree), redeemed(opened([pinned]), soon, ByPin(pin("1234"))))
+  Test.assertEqual(None, redeemed(opened([qr]), soon, ByPin(pin("1234"))))
 }
 
 theFifthWrongPinClosesTheInvitation[Test]() {
-  fourTimes = guessed(withPin(), byPin("0000"), 4)
-  fiveTimes = guessed(withPin(), byPin("0000"), 5)
-  Test.assertEqual(Some(FirstFree), redeemed(fourTimes, soon, byPin("1234")))
-  Test.assertEqual(None, redeemed(fiveTimes, soon, byPin("1234")))
-  Test.assertEqual(None, redeemed(fiveTimes, soon, byCode("pinned")))
+  fourTimes = afterWrongPins(opened([pinned]), 4)
+  fiveTimes = afterWrongPins(opened([pinned]), 5)
+  Test.assertEqual(Some(FirstFree), redeemed(fourTimes, soon, ByPin(pin("1234"))))
+  Test.assertEqual(None, redeemed(fiveTimes, soon, ByPin(pin("1234"))))
+  Test.assertEqual(None, redeemed(fiveTimes, soon, ByCode(pinned.code)))
 }
 
-wrongPinsNeverCloseAQrInvitation[Test]() {
-  both = opened(qrOnly(), "pinned", Some("1234"), FirstFree)
-  Test.assertEqual(Some(FirstFree), redeemed(guessed(both, byPin("0000"), 50), soon, byCode("qr")))
-}
-
-aPinIsFourDigits[Test]() {
-  accepted = Array.filter(
-    ["0007", "123", "12345", "12a4", ""],
-    (text) -> { Invitations.pin(text) != None }
-  )
-  Test.assertEqual(["0007"], accepted)
+wrongPinsNeverCloseAnInvitationWithoutOne[Test]() {
+  tried = afterWrongPins(opened([qr, pinned]), 50)
+  Test.assertEqual(Some(FirstFree), redeemed(tried, soon, ByCode(qr.code)))
 }
 
 aReservedAddressGoesToItsInvitationAlone[Test]() {
-  tablet = Reserved(address("10.20.0.40"))
-  invitations = opened(qrOnly(), "tablet", None, tablet)
-  Test.assertEqual(Some(tablet), redeemed(invitations, soon, byCode("tablet")))
-  Test.assertEqual(Some(FirstFree), redeemed(invitations, soon, byCode("qr")))
-  Test.assertEqual(
-    Err(AddressReserved),
-    try(() -> Invitations.open(invitations, soon, Invitations.code("again"), None, tablet))
-  )
+  invitations = opened([qr, tablet])
+  Test.assertEqual(Some(tablet.place), redeemed(invitations, soon, ByCode(tablet.code)))
+  Test.assertEqual(Some(FirstFree), redeemed(invitations, soon, ByCode(qr.code)))
+  again = Invitation(...tablet, code = Invitations.codeOf("again"))
+  Test.assertEqual(Err(AddressReserved), opening(invitations, soon, again))
 }
 
 aWithdrawnReservationCanBeMadeAgain[Test]() {
-  place = Reserved(address("10.20.0.40"))
-  first = opened(qrOnly(), "first", None, place)
-  again = opened(Invitations.withdraw(first, address("10.20.0.40")), "again", None, place)
-  Test.assertEqual(None, redeemed(again, soon, byCode("first")))
-  Test.assertEqual(Some(place), redeemed(again, soon, byCode("again")))
-  Test.assertEqual(Some(FirstFree), redeemed(again, soon, byCode("qr")))
-}
-
-sixteenAreOpenAtMost[Test]() {
-  full = Foldable.fold(
-    Array.range(0, 16),
-    Invitations.none,
-    (invitations, number) -> { opened(invitations, "code ${number}", None, FirstFree) }
-  )
-  seventeenth = (
-    Instant now
-  ) -> { try(() -> Invitations.open(full, now, Invitations.code("one more"), None, FirstFree)) }
-  Test.assertEqual(Err(TooManyOpen), seventeenth(soon))
-  Test.assertNotEqual(Err(TooManyOpen), seventeenth(after(600)))
+  withdrawn = Invitations.withdraw(opened([qr, tablet]), TestKeys.ip(40))
+  Test.assertEqual(None, redeemed(withdrawn, soon, ByCode(tablet.code)))
+  Test.assertEqual(Some(FirstFree), redeemed(withdrawn, soon, ByCode(qr.code)))
+  Test.assertNotEqual(Err(AddressReserved), opening(withdrawn, soon, tablet))
 }
 
 aPinBelongsToOneInvitation[Test]() {
-  Test.assertEqual(
-    Err(PinInUse),
-    try(
-      () -> {
-        Invitations.open(
-          withPin(),
-          soon,
-          Invitations.code("again"),
-          Some(fourDigits("1234")),
-          FirstFree
-        )
-      }
-    )
-  )
+  again = Invitation(...pinned, code = Invitations.codeOf("again"))
+  Test.assertEqual(Err(PinInUse), opening(opened([pinned]), soon, again))
+}
+
+sixteenAreOpenAtMost[Test]() {
+  full = opened(Functor.map(Array.range(0, 16), (number) ->
+    Invitation(...qr, code = Invitations.codeOf("code ${number}"))
+  ))
+  Test.assertEqual(Err(TooManyOpen), opening(full, soon, qr))
+  Test.assertNotEqual(Err(TooManyOpen), opening(full, after(600), qr))
 }
 
 aDrawnPinIsUnused[Test]() {
   Test.forAll((Int seed) -> {
-    drawn = Random.runSeeded(seed, () -> Invitations.unusedPin(withPin(), soon))
-    Test.assertEqual(None, redeemed(withPin(), soon, ByPin(drawn)))
+    drawn = Random.runSeeded(seed, () -> Invitations.unusedPin(opened([pinned]), soon))
+    Test.assertEqual(None, redeemed(opened([pinned]), soon, ByPin(drawn)))
   })
 }
 
 aTokenProvesACodeWhileItsInvitationIsOpen[Test]() {
-  token = Invitations.token(Invitations.code("qr"))
-  Test.assert(Invitations.isOpen(qrOnly(), soon, token))
-  Test.assert(!Invitations.isOpen(qrOnly(), after(600), token))
-  Test.assert(!Invitations.isOpen(withPin(), soon, token))
+  token = Invitations.tokenOf(qr.code)
+  Test.assert(Invitations.isOpen(opened([qr]), soon, token))
+  Test.assert(!Invitations.isOpen(opened([qr]), after(600), token))
+  Test.assert(!Invitations.isOpen(opened([pinned]), soon, token))
 }
 
 tokensMatchTheProtocolsVector[Test]() {
-  code = Invitations.code("00112233445566778899aabbccddeeff0011223344556677")
-  Token(bytes) = Invitations.token(code)
+  code = Invitations.codeOf("00112233445566778899aabbccddeeff0011223344556677")
+  Token(bytes) = Invitations.tokenOf(code)
   Test.assertEqual(
     "41cce86e7ddfda8770fcdc7553927b3172036b7b8a85fba9142873a8ae98e1b4",
     Hex.encode(bytes)
   )
 }
 
-// The invitations the tests start from, opened at `start`.
+// Three invitations, opened at `start`.
+
+Invitation qr = Invitation(code = Invitations.codeOf("qr"), pin = None, place = FirstFree)
+
+Invitation pinned =
+  Invitation(code = Invitations.codeOf("pinned"), pin = Some(pin("1234")), place = FirstFree)
+
+Invitation tablet =
+  Invitation(code = Invitations.codeOf("tablet"), pin = None, place = Reserved(TestKeys.ip(40)))
 
 Instant start = Time.fromUnix(1795700000)
 
@@ -129,20 +109,27 @@ Instant after(Int seconds) {
   Time.add(start, Time.seconds(seconds))
 }
 
-Invitations qrOnly() {
-  opened(Invitations.none, "qr", None, FirstFree)
+Pin pin(String digits) {
+  TestKeys.found(Pin.parse(digits))
 }
 
-Invitations withPin() {
-  opened(Invitations.none, "pinned", Some("1234"), FirstFree)
+Result<NotOpened, Invitations> opening(
+  Invitations invitations,
+  Instant now,
+  Invitation invitation
+) {
+  try(() -> Invitations.open(invitations, now, invitation))
 }
 
-Invitations opened(Invitations invitations, String code, Option<String> pin, Place place) {
-  digits = Functor.map(pin, fourDigits)
-  match try(() -> Invitations.open(invitations, start, Invitations.code(code), digits, place)) {
+Invitations opened(Array<Invitation> invitations) {
+  Foldable.fold(invitations, Empty.empty(), (open, invitation) -> match opening(
+    open,
+    start,
+    invitation
+  ) {
     Ok(more) -> more,
-    Err(reason) -> unreachable("the test could not open ${code}: ${reason}")
-  }
+    Err(reason) -> unreachable("the test's invitation was not opened: ${reason}")
+  })
 }
 
 Option<Place> redeemed(Invitations invitations, Instant now, Attempt attempt) {
@@ -150,31 +137,9 @@ Option<Place> redeemed(Invitations invitations, Instant now, Attempt attempt) {
   place
 }
 
-Invitations guessed(Invitations invitations, Attempt wrong, Int times) {
-  Foldable.fold(Array.range(0, times), invitations, (left, _) -> {
-    (_, next) = Invitations.redeem(left, soon, wrong)
-    next
+Invitations afterWrongPins(Invitations invitations, Int times) {
+  Foldable.fold(Array.range(0, times), invitations, (open, _) -> {
+    (_, left) = Invitations.redeem(open, soon, ByPin(pin("0000")))
+    left
   })
-}
-
-Attempt byCode(String text) {
-  ByCode(Invitations.code(text))
-}
-
-Attempt byPin(String digits) {
-  ByPin(fourDigits(digits))
-}
-
-Pin fourDigits(String text) {
-  match Invitations.pin(text) {
-    Some(pin) -> pin,
-    None -> unreachable("${text} is not four digits")
-  }
-}
-
-Ip address(String text) {
-  match Ip.parse(text) {
-    Some(address) -> address,
-    None -> unreachable("${text} is not an address")
-  }
 }

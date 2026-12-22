@@ -19,9 +19,8 @@ versionsGoUpByOne[Test]() {
 
 theFirstRosterMayHaveAnyVersionFromTheFloorOn[Test]() {
   floored = Policy(...policy, floor = 5)
-  outcomes = Functor.map(
-    [0, 4, 5, 9],
-    (version) -> { try(() -> Roster.check(floored, None, Roster(...roster, version))) }
+  outcomes = Functor.map([0, 4, 5, 9], (version) ->
+    try(() -> Roster.check(floored, None, Roster(...roster, version)))
   )
   wrong = (UInt64 version) -> Err(WrongVersion(version))
   Test.assertEqual([wrong(0), wrong(4), Ok(()), Ok(())], outcomes)

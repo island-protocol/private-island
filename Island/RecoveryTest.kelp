@@ -15,7 +15,7 @@ type Vector(String entropy, String phrase, String seeds)
 phrasesMatchTheProtocolsVectors[Test]() {
   Foldable.forEach(vectors, (vector) -> {
     secret = TestKeys.found(
-      Monad.flatMap(Hex.decode(vector.entropy), (bytes) -> { Key.fromBytes(Prelude.secret(bytes)) })
+      Monad.flatMap(Hex.decode(vector.entropy), (bytes) -> Key.fromBytes(Prelude.secret(bytes)))
     )
     Test.assertEqual(vector.phrase, expose(Bip39.format(secret)))
     Test.assertEqual(Ok(secret), read(vector.phrase))
