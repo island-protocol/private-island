@@ -3,7 +3,7 @@
 /// An invitation lives ten minutes and admits one device. Its long code always works. Four digits
 /// work only when it was opened with them, and five wrong guesses close it.
 
-import Island.Address (Address)
+import Lib.Ip (Ip)
 import Lib.Hash
 import Std.Array
 import Std.Bytes (Bytes)
@@ -24,7 +24,7 @@ opaque type Pin(String)
 type Token(Bytes)
 
 /// Where the device that joins will live on the island.
-type Place = FirstFree | Reserved(Address)
+type Place = FirstFree | Reserved(Ip)
 
 /// What a joining device shows.
 type Attempt = ByCode(Code) | ByPin(Pin)
@@ -101,7 +101,7 @@ Bool isOpen(Invitations invitations, Instant now, Token token) {
 }
 
 /// Closes the invitation that reserves the address, if there is one.
-Invitations withdraw(Invitations invitations, Address address) {
+Invitations withdraw(Invitations invitations, Ip address) {
   Invitations(all) = invitations
   Invitations(Array.filter(all, (invitation) -> invitation.place != Reserved(address)))
 }

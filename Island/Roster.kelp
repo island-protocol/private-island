@@ -1,0 +1,94 @@
+/// Who is on the island: its members and its lock keys. Here is what a roster may say; who has to
+/// sign it is `Island.Approval`.
+
+import Island.LockKey (Fingerprint, LockKey, Role)
+import Island.Name (Label, Name)
+import Island.Pool (Pool)
+import Lib.Ip (Ip)
+import Lib.X25519 (PublicKey)
+import Std.Bytes (Bytes)
+import Std.Set (Set)
+
+type Roster(
+  UInt64 version,
+  Array<Member> members,
+  Array<LockKey> lockKeys,
+  /// The roster this one replaces, `None` for the first.
+  Option<RosterDigest> previous,
+  /// The network descriptor in force from this roster on, `None` while it is still the first.
+  Option<NetworkDigest> network
+)
+
+type Member(Name name, PublicKey publicKey, Ip address, Fingerprint approvedBy)
+
+/// The SHA-256 of a roster's bytes.
+type RosterDigest(Bytes)
+
+/// The digest of a network descriptor.
+type NetworkDigest(Bytes)
+
+/// What the network asks of every roster.
+type Policy(
+  Pool pool,
+  /// The keys of the hub, the edge and the machines, which are never members.
+  Set<PublicKey> reservedKeys,
+  Set<Ip> reservedAddresses,
+  /// The lowest version accepted.
+  UInt64 floor
+)
+
+/// A rule that a roster breaks.
+type RosterError =
+  /// It is not the one after the roster held, or it is below the floor.
+  | WrongVersion(UInt64 version)
+  /// Every lock key is a recovery key, or there is none.
+  | NoDeviceKey
+  | OutsidePool(Name name, Ip address)
+  | Reserved(Name name)
+  | SharedKey(PublicKey publicKey)
+  | SharedAddress(Ip address)
+  /// Two names give the same label.
+  | SharedLabel(Label label)
+
+/// Fails when the roster breaks a rule. `held` is the roster it would replace.
+check[Fail<RosterError>](Policy policy, Option<Roster> held, Roster roster) {
+  if !_isNext(held, roster.version) || roster.version < policy.floor {
+    fail(WrongVersion(version = roster.version))
+  }
+  if !Foldable.any(roster.lockKeys, (key) -> key.role == Device) { fail(NoDeviceKey) }
+  Foldable.forEach(roster.members, (member) -> _checkMember(policy, member))
+  _checkDistinct(roster.members, (member) -> member.publicKey, (publicKey) -> SharedKey(publicKey))
+  _checkDistinct(roster.members, (member) -> member.address, (address) -> SharedAddress(address))
+  _checkDistinct(
+    roster.members,
+    (member) -> Name.labelOf(member.name),
+    (label) -> SharedLabel(label)
+  )
+}
+
+Bool _isNext(Option<Roster> held, UInt64 version) {
+  match held {
+    Some(roster) -> version == roster.version + 1,
+    None -> version > 0
+  }
+}
+
+_checkMember[Fail<RosterError>](Policy policy, Member member) {
+  Member(name, publicKey, address, ...) = member
+  if !Pool.contains(policy.pool, address) { fail(OutsidePool(name, address)) }
+  if Set.contains(policy.reservedKeys, publicKey) { fail(Reserved(name)) }
+  if Set.contains(policy.reservedAddresses, address) { fail(Reserved(name)) }
+}
+
+_checkDistinct[Hash<k>, Fail<RosterError>](
+  Array<Member> members,
+  k fn(Member) keyOf,
+  RosterError fn(k) shared
+) {
+  _ = Foldable.fold(members, Empty.empty(), (seen, member) -> {
+    key = keyOf(member)
+    if Set.contains(seen, key) { fail(shared(key)) }
+    Set.insert(seen, key)
+  })
+  ()
+}

@@ -1,0 +1,46 @@
+/// Which address a joining device gets.
+
+import Island.Pool (Pool, PoolError)
+import Lib.Ip (Ip)
+import Std.Array
+import Std.Set (Set)
+import Std.Test
+
+theLowestFreeAddressIsGiven[Test]() {
+  Test.assertEqual(Some(at(12)), Pool.firstFree(pool, Set.fromArray([at(10), at(11)])))
+  Test.assertEqual(None, Pool.firstFree(pool, Set.fromArray([at(10), at(11), at(12)])))
+}
+
+aGivenAddressIsFreeAndInThePool[Test]() {
+  Test.forAll((Array<Bool> pattern) -> {
+    numbered = Array.indexed(Array.slice(pattern, 0, 3))
+    taken = Set.fromArray(
+      Array.filterMap(numbered, (entry) -> match entry {
+        (index, True) -> Some(at(10 + index)),
+        else -> None
+      })
+    )
+    match Pool.firstFree(pool, taken) {
+      Some(ip) -> Test.assert(Pool.contains(pool, ip) && !Set.contains(taken, ip)),
+      None -> Test.assertEqual(3, Set.length(taken))
+    }
+  })
+}
+
+aReservedAddressMustBeFreeAndInThePool[Test]() {
+  taken = Set.fromArray([at(11)])
+  claimed = Functor.map([9, 10, 11, 12, 13], (last) -> try(() -> Pool.claim(pool, taken, at(last))))
+  Test.assertEqual(
+    [Err(OutsidePool), Ok(at(10)), Err(AddressTaken), Ok(at(12)), Err(OutsidePool)],
+    claimed
+  )
+}
+
+Pool pool = Pool(first = at(10), last = at(12))
+
+Ip at(Int last) {
+  match Ip.parse("10.20.0.${last}") {
+    Some(ip) -> ip,
+    None -> unreachable("a test address")
+  }
+}

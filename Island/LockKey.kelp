@@ -1,0 +1,54 @@
+/// The keys that say who is on the island. A lock key is an Ed25519 key and an ML-DSA-65 key
+/// together, and a signature counts only when both halves sign.
+
+import Lib.Ed25519
+import Lib.Hash
+import Lib.Key (Key)
+import Lib.MlDsa
+import Std.Bytes (Bytes)
+
+type LockKey(Ed25519.PublicKey ed25519, MlDsa.PublicKey mlDsa, String name, Role role)
+
+type Role =
+  /// On a trusted device. Two of them together may change the lock keys.
+  | Device
+  /// Kept offline as words. It may change the lock keys on its own.
+  | Recovery
+
+/// What a lock key is known by: the SHA-256 of its two halves.
+type Fingerprint(Bytes)
+
+/// A signature by the key with this fingerprint.
+type Signature(Fingerprint signer, Bytes ed25519, Bytes mlDsa)
+
+/// The private half of a lock key. It has no `Show`.
+opaque type SigningKey(Ed25519.PrivateKey ed25519, MlDsa.PrivateKey mlDsa, Fingerprint fingerprint)
+
+/// The lock key that two seeds stand for, and what signs for it.
+(SigningKey, LockKey) fromSeeds((Key, Key) seeds, String name, Role role) {
+  (edSeed, dsaSeed) = seeds
+  ed25519 = Ed25519.fromSeed(edSeed)
+  (mlDsa, mlDsaPublic) = MlDsa.fromSeed(dsaSeed)
+  key = LockKey(ed25519 = Ed25519.publicOf(ed25519), mlDsa = mlDsaPublic, name, role)
+  (SigningKey(ed25519, mlDsa, fingerprint = fingerprintOf(key)), key)
+}
+
+Signature sign[Go](SigningKey key, Bytes message) {
+  Signature(
+    signer = key.fingerprint,
+    ed25519 = Ed25519.sign(key.ed25519, message),
+    mlDsa = MlDsa.sign(key.mlDsa, message)
+  )
+}
+
+Fingerprint fingerprintOf(LockKey key) {
+  Fingerprint(Hash.sha256(Ed25519.toBytes(key.ed25519) ++ MlDsa.toBytes(key.mlDsa)))
+}
+
+/// Whether the key made this signature of the message.
+Bool isSigned(LockKey key, Bytes message, Signature signature) {
+  Signature(signer, ed25519, mlDsa) = signature
+  signer == fingerprintOf(key) &&
+    Ed25519.isSigned(key.ed25519, message, ed25519) &&
+    MlDsa.isSigned(key.mlDsa, message, mlDsa)
+}

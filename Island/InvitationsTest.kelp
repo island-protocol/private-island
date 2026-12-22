@@ -1,6 +1,6 @@
 /// What an invitation promises, as the protocol's SPEC.md states it under "Enrolment".
 
-import Island.Address (Address)
+import Lib.Ip (Ip)
 import Island.Invitations (Invitations, Attempt, NotOpened, Place, Pin, Token)
 import Lib.Hex
 import Std.Array
@@ -172,8 +172,8 @@ Pin fourDigits(String text) {
   }
 }
 
-Address address(String text) {
-  match Address.parse(text) {
+Ip address(String text) {
+  match Ip.parse(text) {
     Some(address) -> address,
     None -> unreachable("${text} is not an address")
   }

@@ -1,0 +1,90 @@
+/// What a roster may say, as the protocol's SPEC.md states it under "Lockdown".
+
+import Island.LockKey (Role)
+import Island.Name
+import Island.Pool (Pool)
+import Island.Roster (Member, Policy, Roster, RosterError)
+import Island.TestKeys
+import Std.Set
+
+aRosterThatKeepsTheRulesIsAccepted[Test]() {
+  Test.assertEqual(Ok(()), checked(roster))
+}
+
+versionsGoUpByOne[Test]() {
+  outcomes = Functor.map([1, 2, 3, 4], (version) -> checked(Roster(...roster, version)))
+  wrong = (UInt64 version) -> Err(WrongVersion(version))
+  Test.assertEqual([wrong(1), Ok(()), wrong(3), wrong(4)], outcomes)
+}
+
+theFirstRosterMayHaveAnyVersionFromTheFloorOn[Test]() {
+  floored = Policy(...policy, floor = 5)
+  outcomes = Functor.map(
+    [0, 4, 5, 9],
+    (version) -> { try(() -> Roster.check(floored, None, Roster(...roster, version))) }
+  )
+  wrong = (UInt64 version) -> Err(WrongVersion(version))
+  Test.assertEqual([wrong(0), wrong(4), Ok(()), Ok(())], outcomes)
+}
+
+aRecoveryKeyAloneIsNotEnough[Test]() {
+  recovery = TestKeys.signer(3, "recovery", Recovery).key
+  Test.assertEqual(Err(NoDeviceKey), checked(Roster(...roster, lockKeys = [])))
+  Test.assertEqual(Err(NoDeviceKey), checked(Roster(...roster, lockKeys = [recovery])))
+}
+
+membersLiveInThePool[Test]() {
+  stray = TestKeys.member(3, "stray")
+  Test.assertEqual(
+    Err(OutsidePool(name = stray.name, address = stray.address)),
+    checked(Roster(...roster, members = [stray]))
+  )
+}
+
+nobodyTakesTheKeyOrAddressOfTheIslandsOwnMachines[Test]() {
+  hub = Member(...TestKeys.member(30, "hub"), publicKey = TestKeys.publicKey(1))
+  machine = Member(...TestKeys.member(30, "machine"), address = TestKeys.ip(25))
+  Test.assertEqual(Err(Reserved(name = hub.name)), checked(Roster(...roster, members = [hub])))
+  Test.assertEqual(
+    Err(Reserved(name = machine.name)),
+    checked(Roster(...roster, members = [machine]))
+  )
+}
+
+membersShareNothing[Test]() {
+  laptop = TestKeys.member(20, "laptop")
+  phone = TestKeys.member(21, "phone")
+  with = (Member other) -> checked(Roster(...roster, members = [laptop, other]))
+  Test.assertEqual(
+    Err(SharedKey(publicKey = laptop.publicKey)),
+    with(Member(...phone, publicKey = laptop.publicKey))
+  )
+  Test.assertEqual(
+    Err(SharedAddress(address = laptop.address)),
+    with(Member(...phone, address = laptop.address))
+  )
+  Test.assertEqual(
+    Err(SharedLabel(label = Name.labelOf(laptop.name))),
+    with(Member(...phone, name = TestKeys.name("LAPTOP!")))
+  )
+}
+
+Policy policy = Policy(
+  pool = Pool(first = TestKeys.ip(20), last = TestKeys.ip(250)),
+  reservedKeys = Set.fromArray([TestKeys.publicKey(1)]),
+  reservedAddresses = Set.fromArray([TestKeys.ip(25)]),
+  floor = 0
+)
+
+// The one after version 1.
+Roster roster = Roster(
+  version = 2,
+  members = [TestKeys.member(20, "laptop"), TestKeys.member(21, "phone")],
+  lockKeys = [TestKeys.signer(1, "laptop", Device).key],
+  previous = None,
+  network = None
+)
+
+Result<RosterError, ()> checked(Roster next) {
+  try(() -> Roster.check(policy, Some(Roster(...roster, version = 1)), next))
+}

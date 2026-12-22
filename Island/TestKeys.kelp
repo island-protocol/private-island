@@ -1,0 +1,58 @@
+/// Keys, names and addresses for tests, each made from a small number.
+
+import Island.LockKey (Fingerprint, LockKey, Role, SigningKey)
+import Island.Name (Name)
+import Island.Roster (Member)
+import Lib.Ip (Ip)
+import Lib.Key (Key)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.UInt8
+
+/// A lock key and what signs for it.
+type Signer(SigningKey signing, LockKey key)
+
+Signer signer(Int number, String name, Role role) {
+  (signing, key) = LockKey.fromSeeds((sharedKey(number), sharedKey(number + 100)), name, role)
+  Signer(signing, key)
+}
+
+Key sharedKey(Int number) {
+  found(Key.fromBytes(secret(_filled(number))))
+}
+
+PublicKey publicKey(Int number) {
+  found(X25519.fromBytes(_filled(number)))
+}
+
+Name name(String text) {
+  found(Name.parse(text))
+}
+
+/// `10.20.0.` and the number.
+Ip ip(Int last) {
+  found(Ip.parse("10.20.0.${last}"))
+}
+
+/// The member whose key and address come from its number.
+Member member(Int number, String called) {
+  Member(
+    name = name(called),
+    publicKey = publicKey(number),
+    address = ip(number),
+    approvedBy = Fingerprint(Empty.empty())
+  )
+}
+
+/// A value that the test knows is there.
+a found(Option<a> value) {
+  match value {
+    Some(present) -> present,
+    None -> unreachable("a value of the test is malformed")
+  }
+}
+
+Bytes _filled(Int number) {
+  Bytes.fromArray(Array.repeat(found(UInt8.fromInt(number)), 32))
+}

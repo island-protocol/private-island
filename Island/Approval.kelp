@@ -1,0 +1,153 @@
+/// Who has to sign a roster before anybody follows it.
+///
+/// Rosters form a chain. Each names the one it replaces and is signed by lock keys that the replaced
+/// one trusts, the first by keys the network itself pins. One trusted key may change the members.
+/// Changing the lock keys or the network descriptor takes two of them, or the recovery key.
+
+import Island.LockKey (Fingerprint, LockKey, Role, Signature)
+import Island.Roster (NetworkDigest, Policy, Roster, RosterDigest, RosterError)
+import Lib.Hash
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Set
+
+/// A roster as it travels.
+type SignedRoster(
+  /// What the signatures are over.
+  Bytes bytes,
+  /// What the bytes say.
+  Roster roster,
+  Signature signature,
+  Array<Signature> countersignatures,
+  /// The descriptor that the roster names, when it names a new one.
+  Option<CarriedNetwork> carried
+)
+
+/// A network descriptor as it travels, with its digest and that of the version before it.
+type CarriedNetwork(Bytes bytes, NetworkDigest digest, Option<NetworkDigest> previous)
+
+/// The latest roster of a verified chain, and the descriptor it carried or inherited.
+type Approved(SignedRoster signed, Option<CarriedNetwork> network)
+
+/// Where a chain starts.
+type Trust(
+  Policy policy,
+  Array<LockKey> genesis,
+  /// The only first roster accepted, `None` when any that the genesis keys signed will do.
+  Option<RosterDigest> pinned
+)
+
+/// Why a roster is not followed.
+type Refusal =
+  /// Everything is right except that one more trusted key has to sign.
+  | NeedsSecondSignature
+  | UnknownSigner(Fingerprint signer)
+  | BadSignature(Fingerprint signer)
+  | TooManySignatures
+  /// It is the first, and not the pinned one.
+  | NotPinned
+  /// It replaces another roster than the one held.
+  | NotChained
+  | BreaksRule(RosterError)
+  /// It names a new descriptor and does not bring it.
+  | NetworkMissing
+  /// It names a descriptor that does not follow the one in force.
+  | NetworkNotChained
+
+/// The chain with this roster at its end.
+Approved approve[Fail<Refusal>](Trust trust, Option<Approved> held, SignedRoster signed) {
+  current = Functor.map(held, (approved) -> approved.signed.roster)
+  trusted = match current {
+    Some(roster) -> roster.lockKeys,
+    None -> trust.genesis
+  }
+  signers = _signersOf(trusted, signed)
+  isRecovery = Foldable.any(signers, (key) -> key.role == Recovery)
+  _checkChain(trust, held, signed, isRecovery)
+  mapError(() -> Roster.check(trust.policy, current, signed.roster), BreaksRule)
+  network = _networkAfter(held, signed, isRecovery)
+  isKeyChange = _powers(trusted) != _powers(signed.roster.lockKeys)
+  isNetworkChange = signed.roster.network != _networkNamedBy(held)
+  if (isKeyChange || isNetworkChange) && !isRecovery && Array.length(signers) < 2 {
+    fail(NeedsSecondSignature)
+  }
+  Approved(
+    signed = SignedRoster(...signed, carried = if isNetworkChange { network } else { None }),
+    network
+  )
+}
+
+RosterDigest digestOf(SignedRoster signed) {
+  RosterDigest(Hash.sha256(signed.bytes))
+}
+
+/// The bytes that a lock key signs for a roster.
+Bytes signedBytes(Bytes roster) {
+  Bytes.fromString("island/v1 roster\0") ++ roster
+}
+
+// The trusted keys that signed, each once however often it did. The first signature has to be good;
+// a bad countersignature counts for nothing.
+Array<LockKey> _signersOf[Fail<Refusal>](Array<LockKey> trusted, SignedRoster signed) {
+  SignedRoster(bytes, signature, countersignatures, ...) = signed
+  if Array.length(countersignatures) >= Array.length(trusted) { fail(TooManySignatures) }
+  message = signedBytes(bytes)
+  signer = signature.signer
+  match Foldable.find(trusted, (key) -> LockKey.fingerprintOf(key) == signer) {
+    Some(key) if LockKey.isSigned(key, message, signature) -> (),
+    Some(_) -> fail(BadSignature(signer)),
+    None -> fail(UnknownSigner(signer))
+  }
+  Array.filter(
+    trusted,
+    (
+      key
+    ) -> {
+      Foldable.any([signature] ++ countersignatures, (one) -> LockKey.isSigned(key, message, one))
+    }
+  )
+}
+
+_checkChain[Fail<Refusal>](
+  Trust trust,
+  Option<Approved> held,
+  SignedRoster signed,
+  Bool isRecovery
+) {
+  match (held, trust.pinned) {
+    (Some(approved), _) -> {
+      follows = signed.roster.previous == Some(digestOf(approved.signed))
+      if !follows && !isRecovery { fail(NotChained) }
+    },
+    (None, Some(pinned)) -> if digestOf(signed) != pinned { fail(NotPinned) },
+    (None, None) -> ()
+  }
+}
+
+// The descriptor in force once this roster is.
+Option<CarriedNetwork> _networkAfter[Fail<Refusal>](
+  Option<Approved> held,
+  SignedRoster signed,
+  Bool isRecovery
+) {
+  before = _networkNamedBy(held)
+  match (signed.roster.network, signed.carried) {
+    (after, _) if after == before -> Monad.flatMap(held, (approved) -> approved.network),
+    (None, _) -> fail(NetworkNotChained),
+    (Some(digest), Some(carried)) if carried.digest == digest -> {
+      follows = before == None || carried.previous == before || isRecovery
+      if carried.previous == None || !follows { fail(NetworkNotChained) }
+      Some(carried)
+    },
+    else -> fail(NetworkMissing)
+  }
+}
+
+Option<NetworkDigest> _networkNamedBy(Option<Approved> held) {
+  Monad.flatMap(held, (approved) -> approved.signed.roster.network)
+}
+
+// What the keys may do, whatever they are called and in whichever order they are listed.
+Set.Set<(Fingerprint, Role)> _powers(Array<LockKey> keys) {
+  Set.fromArray(Functor.map(keys, (key) -> (LockKey.fingerprintOf(key), key.role)))
+}
