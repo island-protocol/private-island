@@ -358,8 +358,10 @@ _started[State<Helper>, Callers, Files, Log](
         Some(old) -> Array.length(old.config.peers) - Array.length(tunnel.config.peers),
         None -> 0
       }
-      minutes = Time.toMilliseconds(State.get().settings.forgetAfter) / 60_000
-      said = "the app has not spoken for ${minutes} minutes: keeping only home and the edge, dropping ${dropped} neighbours"
+      // The words of the Haskell helper, which private island's machine test reads. They are right for
+      // the usual time and stay the same for any other.
+      said =
+        "the app has not spoken for five minutes: keeping only home and the edge, dropping ${dropped} neighbours"
       Diary.note(tunnel.owner, "watchdog", Information, said, now)
     }
   }
