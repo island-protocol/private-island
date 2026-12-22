@@ -97,12 +97,12 @@ Bool _isOrdered(Certificate certificate, Order order, PublicKey signer) {
 }
 
 _run[Commands, Fail<KeygenError>](Array<String> arguments) {
-  _ = mapError(() -> Command.outputOf(Command.of("ssh-keygen", ["-q"] ++ arguments)), NotRun)
+  _ = mapError(NotRun, () -> Command.outputOf(Command.of("ssh-keygen", ["-q"] ++ arguments)))
   ()
 }
 
 a _file[Fail<KeygenError>, r](a fn[Fail<FileError>, r]() action) {
-  mapError(action, NotRead)
+  mapError(NotRead, action)
 }
 
 a _inFolder[Go, Fail<KeygenError>, r](a fn[Fail<KeygenError>, r](String) action) {

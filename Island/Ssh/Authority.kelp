@@ -14,7 +14,7 @@ import Std.UInt64
 /// The authority's public key. Its key is made when it is missing, which one task at a time may do:
 /// home does it when it starts.
 PublicKey prepare[Commands, Go, Fail<KeygenError>](String folder) {
-  mapError(() -> File.createPrivateFolder(folder), NotRead)
+  mapError(NotRead, () -> File.createPrivateFolder(folder))
   Keygen.make(_keyIn(folder), "island")
   Keygen.readPublic("${_keyIn(folder)}.pub")
 }

@@ -151,8 +151,8 @@ Option<Network> _inForce[Go, Fail<Trouble>](Approved held, Option<String> from) 
 SignedRoster _proposalIn[Go, Fail<Trouble>](String path) {
   bytes = _file(() -> File.readBytes(path))
   read = try(() -> {
-    Wire.SignedRoster wire = mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> ())
-    mapError(() -> RosterMessage.fromWire(wire), (_) -> ())
+    Wire.SignedRoster wire = mapError((ProtobufError _) -> (), () -> Protobuf.decode(bytes))
+    mapError((_) -> (), () -> RosterMessage.fromWire(wire))
   })
   Trouble.orTrouble(read, (_) -> "${path} holds no proposal")
 }
