@@ -100,6 +100,16 @@ shell has to be set by hand.
 guard must be pure and `r` could be anything. That is right, and the note says what
 to do, but every reader that is given to a function meets it.
 
+**Whether an `Option` has a value cannot be asked of every value.** `key != None` needs
+`Eq` of what is inside, which a secret and a type holding one do not have, though the
+question never looks inside. `Island/Member` has three functions of four lines each for
+it. Wished for: `Option.isSome`, or a test of a pattern as an expression.
+
+**A task cannot be told to stop.** A member that wakes ends the calls it made before the
+sleep. `Task` has no `cancel`, so each call races with a channel of its own that is
+closed to end it, and a map of those channels has to be kept (`Island.Member.Away`).
+Wished for: `Task.cancel(task)`.
+
 ## Compiler bugs
 
 **A constant takes the value of its namesake.** Under Nix, where each module is
