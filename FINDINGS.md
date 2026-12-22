@@ -81,6 +81,17 @@ routes needing `Store` has no type:
 Array<Route<[Store]>> routes() { ... }     // E0100: expected a type, found "["
 ```
 
+**A lambda cannot take a tuple apart in its parameters.** `Array.indexed`,
+`Map.toArray` and `Array.zip` give tuples, so every lambda over them starts with a
+line that only unpacks:
+
+```
+Functor.map(Array.indexed(limits), (entry) -> {      Functor.map(
+  (index, isLimited) = entry                           Array.indexed(limits),
+  Device(number = index, isLimited)                    ((index, isLimited)) -> Device(number = index, isLimited)
+})                                                   )
+```
+
 **`None` sorts after every `Some`.** The order follows the declaration,
 `Some(a) | None`, so `None < Some(1)` is false. Haskell and Rust have it the other
 way round, and "no handshake yet" reads as the earliest. A test found the mistake.
