@@ -56,6 +56,7 @@ let
       parts = [
         "coordinator"
         "home"
+        "member"
         "machine"
       ];
     };
