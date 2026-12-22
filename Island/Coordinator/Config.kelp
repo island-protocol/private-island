@@ -45,7 +45,6 @@ type ConfigError =
   | NotJson(JsonError)
   /// The file does not hold the key that it should.
   | NoKey(String path)
-  | MalformedDigest
 
 type _Written(
   String interface,
@@ -66,7 +65,7 @@ type _Written(
   Array<LockKey> lockKeys,
   String enrolmentKem,
   Option<UInt64> minRosterVersion,
-  Option<String> rosterDigest,
+  Option<RosterDigest> rosterDigest,
   Option<OwnTunnel> tunnel,
   Option<String> network,
   Option<Map<String, Ip>> limited
@@ -106,8 +105,7 @@ String errorMessage(ConfigError error) {
   match error {
     Unreadable(reason) -> File.errorMessage(reason),
     NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
-    NoKey(path) -> "${path} does not hold the key it should",
-    MalformedDigest -> "the configuration's rosterDigest is not 64 hexadecimal digits"
+    NoKey(path) -> "${path} does not hold the key it should"
   }
 }
 
@@ -131,20 +129,9 @@ Settings _settings[Go, Fail<ConfigError>](_Written written) {
     port = written.listen,
     prefix = written.prefix,
     dns = written.dns,
-    trust = Trust(
-      policy,
-      genesis = written.lockKeys,
-      pinned = Functor.map(written.rosterDigest, _digest)
-    ),
+    trust = Trust(policy, genesis = written.lockKeys, pinned = written.rosterDigest),
     limited = getOr(written.limited, Empty.empty())
   )
-}
-
-RosterDigest _digest[Fail<ConfigError>](String text) {
-  match Hex.decode(text) {
-    Some(digest) if Bytes.length(digest) == 32 -> RosterDigest(digest),
-    else -> fail(MalformedDigest)
-  }
 }
 
 Listen _listen(Option<(String, String)> tls, Ip ip, UInt16 port) {

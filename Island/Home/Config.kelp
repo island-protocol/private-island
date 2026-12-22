@@ -10,7 +10,6 @@ import Island.LockKey (LockKey)
 import Island.OwnTunnel (OwnTunnel)
 import Island.Pool (Pool)
 import Island.Roster (Policy, RosterDigest)
-import Lib.Hex
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.X25519 (PrivateKey)
@@ -51,7 +50,6 @@ type ConfigError =
   /// The file does not hold the key that it should.
   | NoKey(String path)
   | NoSigningKey(SigningError)
-  | MalformedDigest
   | MalformedPrefix(Int prefix)
   /// The edge refuses whoever cannot prove its calls.
   | EdgeKeyMissing
@@ -74,7 +72,7 @@ type _Written(
   Option<UInt64> minRosterVersion,
   Array<String> publicAddressSources,
   UInt16 hubPort,
-  Option<String> rosterDigest,
+  Option<RosterDigest> rosterDigest,
   Option<String> directoryKey,
   Option<OwnTunnel> tunnel,
   Option<Int> prefix,
@@ -95,7 +93,7 @@ Config load[Go, Fail<ConfigError>](String path) {
   isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
   bits = getOr(written.prefix, 24)
   island = orFail(Ip.prefix(written.hubAddress, bits), MalformedPrefix(prefix = bits))
-  pinned = Functor.map(written.rosterDigest, _digest)
+  pinned = written.rosterDigest
   Config(
     interface = written.interface,
     tunnel = written.tunnel,
@@ -120,7 +118,6 @@ String errorMessage(ConfigError error) {
     NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
     NoKey(path) -> "${path} does not hold the key it should",
     NoSigningKey(reason) -> Signing.errorMessage(reason),
-    MalformedDigest -> "the configuration's rosterDigest is not 64 hexadecimal digits",
     MalformedPrefix(prefix) -> "the configuration's prefix cannot be ${prefix}",
     EdgeKeyMissing -> "the configuration has no edgeKeyFile, so the edge would refuse every call"
   }
@@ -160,13 +157,6 @@ Settings _settings(
     publicPort = written.hubPort,
     rotation = Time.seconds(written.rotateEvery)
   )
-}
-
-RosterDigest _digest[Fail<ConfigError>](String text) {
-  match Hex.decode(text) {
-    Some(digest) if Bytes.length(digest) == 32 -> RosterDigest(digest),
-    else -> fail(MalformedDigest)
-  }
 }
 
 Key _sharedKey[Go, Fail<ConfigError>](String path) {

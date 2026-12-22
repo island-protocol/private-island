@@ -1,6 +1,6 @@
 name: machines
 
-# Private island's machine tests with each program that is written here. A run
+# Private island's machine tests with each program that is written here. Each test
 # goes on to its end, and of the pushes meanwhile only the last gets one.
 on:
   push:
@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: machines
 
 jobs:
   list:
@@ -28,6 +25,8 @@ jobs:
     name: ${{ matrix.test }}
     needs: list
     runs-on: ubuntu-24.04
+    concurrency:
+      group: machines-${{ matrix.test }}
     strategy:
       fail-fast: false
       matrix:

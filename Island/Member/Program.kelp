@@ -20,6 +20,7 @@ import Lib.MlDsa
 import Lib.Rpc (Address, Listen, RpcError, Security, SourcePort, Target)
 import Lib.WireGuard (Device, WireGuard, WireGuardError)
 import Lib.X25519 (PublicKey)
+import Std.Json
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.File (FileError)
@@ -76,7 +77,9 @@ follow[Working](Following options, Networks<[Fail<Trouble>]> networks) {
     Given(host, port, hubKey, edgeKey, hubSigning, trust) -> {
       written = _file(() -> File.read(trust))
       Chain.Pinned(trust = start, hubAddress, hubPort) =
-        Trouble.orTrouble(try(() -> Chain.parse(written)), Chain.errorMessage)
+        Trouble.orTrouble(try(() -> Chain.parse(written)), (error) ->
+          "the trust file does not read: ${Json.errorMessage(error)}"
+        )
       hub = Home(
         publicKey = hubKey,
         address = hubAddress,

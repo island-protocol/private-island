@@ -4,9 +4,11 @@
 import Island.LockKey (Fingerprint, LockKey, Role)
 import Island.Name (Label, Name)
 import Island.Pool (Pool)
+import Lib.Hex
 import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
 import Std.Bytes (Bytes)
+import Std.Json (FromJson, Json, JsonError)
 import Std.Set (Set)
 
 type Roster(
@@ -91,4 +93,18 @@ _checkDistinct[Hash<k>, Fail<RosterError>](
     Set.insert(seen, key)
   })
   ()
+}
+
+/// Configurations write a digest as 64 hexadecimal digits.
+instance FromJson<RosterDigest> {
+  fromJson(value, options) {
+    bytes = match value {
+      JsonString(text) -> Hex.decode(text),
+      else -> None
+    }
+    match bytes {
+      Some(digest) if Bytes.length(digest) == 32 -> RosterDigest(digest),
+      else -> fail(JsonMismatch(path = "", message = "expected 64 hexadecimal digits"))
+    }
+  }
 }
