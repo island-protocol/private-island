@@ -27,11 +27,17 @@ type Change =
 /// Every link as last read.
 opaque type Links(Map<PublicKey, _Link> byPeer)
 
-/// `since` is when the present silence began: the last handshake, or when waiting for a first one
-/// began.
-type _Link(Reading reading, Instant since, _Life life)
+type _Link(Reading reading, Standing standing)
 
-type _Life = Alive | Waiting | Silent
+/// How a link is doing, and since when: the last handshake, or the moment from which it has been
+/// waiting for a first one.
+type Standing(Life life, Instant since)
+
+type Life =
+  | Alive
+  /// No handshake yet, and still time for one.
+  | Waiting
+  | Silent
 
 /// WireGuard rejects a session that has gone this long without a handshake.
 Duration silence = Time.seconds(180)
@@ -51,12 +57,9 @@ Duration silence = Time.seconds(180)
   (seen ++ forgotten, Links(byPeer = after))
 }
 
-/// Whether the peer has made a handshake that still carries traffic.
-Bool isAlive(Links links, PublicKey peer) {
-  match Map.get(links.byPeer, peer) {
-    Some(link) -> link.life == Alive,
-    None -> False
-  }
+/// How the link to a peer is doing, `None` when the interface does not have the peer.
+Option<Standing> standingOf(Links links, PublicKey peer) {
+  Functor.map(Map.get(links.byPeer, peer), (link) -> link.standing)
 }
 
 /// Whether a handshake is recent enough to carry traffic.
@@ -84,14 +87,14 @@ _Link _linkOf(Option<_Link> before, Instant now, Reading reading) {
   } else {
     Silent
   }
-  _Link(reading, since, life)
+  _Link(reading, standing = Standing(life, since))
 }
 
 // A peer that is new, or was removed and added again, gets the whole time for its first handshake.
 Instant _silentSince(Option<_Link> before, Instant now, Reading reading) {
   match (reading.handshake, before) {
     (Some(at), _) if isFresh(reading.handshake, now) -> at,
-    (_, Some(link)) if !_isStartedOver(link.reading, reading) -> link.since,
+    (_, Some(link)) if !_isStartedOver(link.reading, reading) -> link.standing.since,
     else -> now
   }
 }
@@ -106,7 +109,7 @@ Bool _isStartedOver(Reading before, Reading after) {
 }
 
 Array<Change> _changesBetween(Option<_Link> before, _Link after) {
-  life = Functor.map(before, (link) -> link.life)
+  life = Functor.map(before, (link) -> link.standing.life)
   endpoint = Monad.flatMap(before, (link) -> link.reading.endpoint)
   handshake = Monad.flatMap(before, (link) -> link.reading.handshake)
   moved = match after.reading.endpoint {
@@ -118,7 +121,7 @@ Array<Change> _changesBetween(Option<_Link> before, _Link after) {
     Some(at) if handshake != Some(at) -> [Handshook(at)],
     else -> []
   }
-  turned = match after.life {
+  turned = match after.standing.life {
     Alive if life != Some(Alive) -> [CameAlive],
     Silent if life != Some(Silent) -> [WentSilent],
     else -> []

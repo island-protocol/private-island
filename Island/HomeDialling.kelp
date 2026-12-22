@@ -1,0 +1,90 @@
+/// Home reaching out to a member on its own network.
+///
+/// A member that cannot reach home's public endpoint gets no directory, and so never learns home's
+/// local address. When its link falls silent, home tries the local addresses the member last
+/// reported, ten seconds each, until one answers. A round without an answer is followed by another
+/// two minutes later, until home has heard nothing of the member for a day.
+
+import Island.Candidates
+import Island.Links (Life, Standing)
+import Lib.Ip (Endpoint, Ip)
+import Std.Array
+import Std.Time (Duration, Instant)
+
+/// A round of tries: the address being tried comes first in `left`, and none are left while home
+/// waits for the next round.
+type Round(Array<Endpoint> all, Array<Endpoint> left, Instant since)
+
+/// The local addresses that a member last told home, and when.
+type Report(Array<Endpoint> candidates, Instant at)
+
+/// What just happened in a round.
+type Outcome = Dialling(Endpoint) | Answered(Endpoint) | NobodyAnswered
+
+Duration perAddress = Time.seconds(10)
+
+Duration betweenRounds = Time.minutes(2)
+
+Duration givingUpAfter = Time.hours(24)
+
+/// The round as it goes on, for a home that holds the addresses `own`. When those change, start
+/// again from no round.
+(Option<Outcome>, Option<Round>) next(
+  Option<Round> round,
+  Standing link,
+  Report report,
+  Array<Ip> own,
+  Instant now
+) {
+  addresses = _dialable(own, report.candidates)
+  isForgotten = Time.add(Ord.max(link.since, report.at), givingUpAfter) <= now
+  if link.life == Alive {
+    (Functor.map(Monad.flatMap(round, target), Answered), None)
+  } else if isForgotten || Array.isEmpty(addresses) {
+    (None, None)
+  } else {
+    match (round, link.life) {
+      (Some(current), _) if current.all == addresses -> _goOn(current, now),
+      (_, Silent) -> _dial(Round(all = addresses, left = addresses, since = now)),
+      else -> (None, None)
+    }
+  }
+}
+
+/// When the round moves on by itself.
+Instant deadline(Round round) {
+  Time.add(round.since, if Array.isEmpty(round.left) { betweenRounds } else { perAddress })
+}
+
+/// The address being tried, `None` between rounds.
+Option<Endpoint> target(Round round) {
+  Array.get(round.left, 0)
+}
+
+(Option<Outcome>, Option<Round>) _goOn(Round round, Instant now) {
+  if now < deadline(round) {
+    (None, Some(round))
+  } else {
+    left = match round.left {
+      [_, ...others] -> others,
+      [] -> round.all
+    }
+    _dial(Round(...round, left, since = now))
+  }
+}
+
+(Option<Outcome>, Option<Round>) _dial(Round round) {
+  outcome = match target(round) {
+    Some(address) -> Dialling(address),
+    None -> NobodyAnswered
+  }
+  (Some(outcome), Some(round))
+}
+
+// The addresses on a network that home is on too, without home's own.
+Array<Endpoint> _dialable(Array<Ip> own, Array<Endpoint> candidates) {
+  Array.filter(candidates, (candidate) ->
+    !Array.contains(own, candidate.ip) &&
+      Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip))
+  )
+}

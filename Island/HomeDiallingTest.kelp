@@ -1,0 +1,97 @@
+/// When and where home reaches out, as the protocol's SPEC.md states it under "Home dials a member
+/// on its own LAN".
+
+import Island.HomeDialling (Outcome, Report)
+import Island.Links (Life, Standing)
+import Island.TestKeys
+import Lib.Ip (Endpoint, Ip)
+import Std.Array
+import Std.Test
+import Std.Time (Instant)
+
+aSilentMemberIsTriedAtEachAddressInTurn[Test]() {
+  Test.assertEqual(
+    [
+      (0, Dialling(near(21))),
+      (10, Dialling(near(22))),
+      (20, NobodyAnswered),
+      (140, Dialling(near(21)))
+    ],
+    outcomes(silent, 0, 140)
+  )
+}
+
+onlyAddressesOnHomesNetworksAreTried[Test]() {
+  tried = (Int own) -> {
+    (outcome, _) = HomeDialling.next(None, silent, report, [TestKeys.ip(own)], at(0))
+    outcome
+  }
+  Test.assertEqual(Some(Dialling(near(21))), tried(1))
+  Test.assertEqual(Some(Dialling(near(22))), tried(21))
+  elsewhere = [TestKeys.found(Ip.parse("192.168.7.1"))]
+  Test.assertEqual((None, None), HomeDialling.next(None, silent, report, elsewhere, at(0)))
+}
+
+aLinkThatIsAliveOrStillWaitingIsLeftAlone[Test]() {
+  Foldable.forEach([Alive, Waiting], (life) -> {
+    link = Standing(life, since = at(-100))
+    Test.assertEqual((None, None), HomeDialling.next(None, link, report, home, at(0)))
+  })
+}
+
+aHandshakeEndsTheRound[Test]() {
+  (_, round) = HomeDialling.next(None, silent, report, home, at(0))
+  answered = Standing(life = Alive, since = at(3))
+  Test.assertEqual(
+    (Some(Answered(near(21))), None),
+    HomeDialling.next(round, answered, report, home, at(4))
+  )
+}
+
+otherAddressesStartAnotherRound[Test]() {
+  (_, round) = HomeDialling.next(None, silent, report, home, at(0))
+  newer = Report(candidates = [near(30)], at = at(1))
+  (outcome, _) = HomeDialling.next(round, silent, newer, home, at(2))
+  Test.assertEqual(Some(Dialling(near(30))), outcome)
+}
+
+homeGivesUpADayAfterItLastHeardOfTheMember[Test]() {
+  Foldable.forEach([(0, 86399, True), (0, 86400, False), (500, 86400, True)], (story) -> {
+    (reported, second, isTried) = story
+    heard = Report(...report, at = at(reported))
+    (outcome, _) = HomeDialling.next(None, silentSince(0), heard, home, at(second))
+    Test.assertEqual(isTried, outcome != None)
+  })
+}
+
+Array<Ip> home = [TestKeys.ip(1)]
+
+Standing silent = silentSince(-200)
+
+Standing silentSince(Int second) {
+  Standing(life = Silent, since = at(second))
+}
+
+Report report = Report(candidates = [near(21), near(22)], at = at(-200))
+
+// What happens when home looks every second, and when.
+Array<(Int, Outcome)> outcomes(Standing link, Int first, Int last) {
+  (_, all) = Foldable.fold(Array.range(first, last + 1), (None, []), (sofar, second) -> {
+    (round, before) = sofar
+    (outcome, after) = HomeDialling.next(round, link, report, home, at(second))
+    said = match outcome {
+      Some(happened) -> [(second, happened)],
+      None -> []
+    }
+    (after, before ++ said)
+  })
+  all
+}
+
+Endpoint near(Int number) {
+  Endpoint(ip = TestKeys.ip(number), port = 51841)
+}
+
+Instant at(Int second) {
+  Time.fromUnix(1795700000 + second)
+}

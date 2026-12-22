@@ -1,6 +1,6 @@
 /// When a link counts as alive, silent or gone, as docs/reactive.md states it for clock 1.
 
-import Island.Links (Change, Links, Reading, Transition)
+import Island.Links (Change, Life, Links, Reading, Standing, Transition)
 import Island.TestKeys
 import Lib.Ip (Endpoint)
 import Lib.X25519 (PublicKey)
@@ -79,11 +79,16 @@ aRemovedPeerIsForgottenOnce[Test]() {
   Test.assertEqual(([Forgotten], []), (changes(gone), changes(after)))
 }
 
-aLinkIsAliveWhileItsHandshakeIsFresh[Test]() {
-  (_, links) = Links.read(Empty.empty(), at(10), [reading(None, Some(0))])
-  (_, later) = Links.read(links, at(180), [reading(None, Some(0))])
-  Test.assertEqual((True, False), (Links.isAlive(links, peer), Links.isAlive(later, peer)))
-  Test.assert(!Links.isAlive(links, TestKeys.publicKey(2)))
+aLinkSaysHowItIsDoingAndSinceWhen[Test]() {
+  standingAt = (Int second, Option<Int> handshake) -> {
+    (_, begun) = Links.read(Empty.empty(), at(0), [reading(None, handshake)])
+    (_, links) = Links.read(begun, at(second), [reading(None, handshake)])
+    Links.standingOf(links, peer)
+  }
+  Test.assertEqual(Some(Standing(life = Alive, since = at(-9))), standingAt(170, Some(-9)))
+  Test.assertEqual(Some(Standing(life = Silent, since = at(-9))), standingAt(171, Some(-9)))
+  Test.assertEqual(Some(Standing(life = Waiting, since = at(0))), standingAt(179, None))
+  Test.assertEqual(None, Links.standingOf(Empty.empty(), peer))
 }
 
 onlyALifeSignOrAMoveEncouragesAnotherTry[Test]() {
