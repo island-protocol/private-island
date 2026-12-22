@@ -1,7 +1,6 @@
 name: machines
 
-# Private island's machine tests with each program that is written here. Each test
-# goes on to its end, and of the pushes meanwhile only the last gets one.
+# Private island's machine tests with each program that is written here.
 on:
   push:
     branches: [main]
@@ -9,6 +8,12 @@ on:
 
 permissions:
   contents: read
+
+# One run at a time goes on to its end, and of the pushes meanwhile only the last gets
+# one: nobody needs the result of a commit that is no longer the newest.
+concurrency:
+  group: machines-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   list:
@@ -25,8 +30,6 @@ jobs:
     name: ${{ matrix.test }}
     needs: list
     runs-on: ubuntu-24.04
-    concurrency:
-      group: machines-${{ matrix.test }}
     strategy:
       fail-fast: false
       matrix:
