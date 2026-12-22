@@ -3,30 +3,28 @@
 
 import Island.Coordinator.Edge (Edge, Enrolled)
 import Lib.Ip
+import Lib.Key (Key)
 import Lib.WireGuard (Peer, PeerChange, PeerSettings)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Map (Map)
 
-/// What the interface needs after the edge came from one state to another.
+/// What the interface needs after the edge came from one state to another. A link that gets another
+/// key keeps everything else: giving it its address again would drop the packets of that moment.
 Array<PeerChange> between(Edge before, Edge after) {
-  joined = Array.filter(Map.values(after.enrolled), (device) ->
+  gone = Array.filter(Map.keys(before.enrolled), (key) -> !Map.contains(after.enrolled, key))
+  devices = Array.filterMap(Map.values(after.enrolled), (device) ->
     match Map.get(before.enrolled, device.publicKey) {
-      Some(old) -> old.key != device.key,
-      None -> True
+      None -> Some(_peer(device)),
+      Some(old) if old.key != device.key -> Some(_rekeyed(device.publicKey, device.key)),
+      Some(_) -> None
     }
   )
-  gone = Array.filter(Map.keys(before.enrolled), (key) -> !Map.contains(after.enrolled, key))
   home = match after.homeKey {
-    Some(key) if before.homeKey != after.homeKey -> [
-      SetPeer(
-        publicKey = after.settings.hubKey,
-        settings = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key))
-      )
-    ],
+    Some(key) if before.homeKey != after.homeKey -> [_rekeyed(after.settings.hubKey, key)],
     else -> []
   }
-  Functor.map(gone, (publicKey) -> RemovePeer(publicKey)) ++ Functor.map(joined, _peer) ++ home
+  Functor.map(gone, (publicKey) -> RemovePeer(publicKey)) ++ devices ++ home
 }
 
 /// What the interface needs when these are its peers. The machines that the host itself configures
@@ -55,4 +53,8 @@ PeerChange _peer(Enrolled device) {
       allowed = Some([Ip.alone(device.address)])
     )
   )
+}
+
+PeerChange _rekeyed(PublicKey publicKey, Key key) {
+  SetPeer(publicKey, settings = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key)))
 }

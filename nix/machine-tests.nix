@@ -29,4 +29,6 @@ let
 in
 {
   machine-test-island = (from "vm-test.nix").island-vm;
+  # The same without anything from here, to tell a difference from chance.
+  machine-test-island-haskell = private-island.checks.${system}.island-vm;
 }

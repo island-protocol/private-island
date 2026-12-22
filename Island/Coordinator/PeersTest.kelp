@@ -4,7 +4,7 @@ import Island.Coordinator.Edge (Edge, Enrolled)
 import Island.Coordinator.Peers
 import Island.Coordinator.TestEdge
 import Island.TestKeys
-import Lib.WireGuard (PeerChange)
+import Lib.WireGuard (PeerChange, PeerSettings)
 import Lib.X25519 (PublicKey)
 
 everyDifferenceIsCarriedOver[Test, Go]() {
@@ -20,16 +20,22 @@ everyDifferenceIsCarriedOver[Test, Go]() {
   )
 }
 
-aRotatedLinkToHomeKeepsEverythingButItsKey[Test, Go]() {
-  before = TestEdge.joinedBy([])
-  after = Edge(...before, homeKey = Some(TestKeys.sharedKey(99)))
-  match Peers.between(before, after) {
-    [SetPeer(publicKey, settings)] -> {
-      Test.assertEqual(before.settings.hubKey, publicKey)
-      Test.assertEqual((None, None), (settings.allowed, settings.endpoint))
-    },
-    else -> Test.assert(False)
-  }
+aRotatedLinkKeepsEverythingButItsKey[Test, Go]() {
+  (ada, key) = (TestEdge.device(10, "ada"), TestKeys.sharedKey(99))
+  before = TestEdge.joinedBy([ada])
+  after = Edge(
+    ...before,
+    enrolled = TestEdge.joinedBy([Enrolled(...ada, key)]).enrolled,
+    homeKey = Some(key)
+  )
+  rekeyed = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key))
+  Test.assert(
+    Peers.between(before, after) ==
+      [
+        SetPeer(publicKey = ada.publicKey, settings = rekeyed),
+        SetPeer(publicKey = before.settings.hubKey, settings = rekeyed)
+      ]
+  )
 }
 
 anInterfaceOutOfStepIsPutRight[Test, Go]() {

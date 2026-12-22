@@ -6,6 +6,8 @@ import Island.Coordinator.Edge (Settings)
 import Island.LockKey (LockKey)
 import Island.Pool (Pool)
 import Island.Roster (Policy, RosterDigest)
+import Lib.Certificate (Identity)
+import Lib.Hash
 import Lib.Hex
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key (Key)
@@ -19,6 +21,7 @@ import Std.Json (Json, JsonError)
 import Std.Map (Map)
 import Std.Set
 import Std.String
+import Std.Time (Clock)
 
 type Config(
   Settings settings,
@@ -72,7 +75,8 @@ type _Machine(Ip address, PublicKey publicKey)
 
 type _Enrolment(Ip host, UInt16 port, Option<String> certificate, Option<String> key)
 
-/// Reads the file and the keys. The key that enrolment is sealed to is made at the first start.
+/// Reads the file and the keys. The key that enrolment is sealed to, and its certificate, are made at
+/// the first start.
 Config load[Go, Fail<ConfigError>](String path) {
   text = mapError(() -> File.read(path), Unreadable)
   _Written written = mapError(() -> Json.decode(text), NotJson)
@@ -80,6 +84,10 @@ Config load[Go, Fail<ConfigError>](String path) {
   tls = match (written.enrolment.certificate, written.enrolment.key) {
     (Some(certificate), Some(key)) -> Some((certificate, key)),
     else -> None
+  }
+  match tls {
+    Some((certificateFile, keyFile)) -> _ensureCertificate(certificateFile, keyFile),
+    None -> ()
   }
   Config(
     settings = _settings(written),
@@ -167,4 +175,33 @@ StoredKey _kemKey[Go, Fail<ConfigError>](String folder) {
     Unreadable
   )
   orFail(MlKem.parseStored(secret(bytes)), NoKey(path))
+}
+
+// Devices pin the certificate itself, so it says nothing of value and is good for ten years. Its
+// SHA-256 is written beside it, for an operator to compare.
+_ensureCertificate[Go, Fail<ConfigError>](String certificateFile, String keyFile) {
+  pem = mapError(
+    () -> {
+      if _isMissing(certificateFile) || _isMissing(keyFile) {
+        now = Time.runClock(() -> Clock.now())
+        Identity(certificate, privateKey) =
+          Certificate.selfSigned("island", now, Time.hours(24 * 3650))
+        File.writePrivate(keyFile, Bytes.fromString(expose(privateKey)))
+        File.write(certificateFile, Certificate.format(certificate))
+      }
+      File.read(certificateFile)
+    },
+    Unreadable
+  )
+  certificate = orFail(Certificate.parse(pem), NoKey(path = certificateFile))
+  digest = String.toUpper(Hex.encode(Hash.sha256(Certificate.toDer(certificate))))
+  name = getOr(String.stripSuffix(certificateFile, ".crt"), certificateFile)
+  mapError(() -> File.write("${name}.sha256", "${digest}\n"), Unreadable)
+}
+
+Bool _isMissing[Go, Fail<FileError>](String path) {
+  match File.info(path) {
+    Some(found) -> found.size == 0,
+    None -> True
+  }
 }

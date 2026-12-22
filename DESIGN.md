@@ -273,8 +273,6 @@ Each is a recommendation, open to a ruling.
 
 ## Missing in the coordinator
 
-- The certificate for enrolment, made at the first start. Until then it needs one
-  that exists, or enrolment without TLS.
 - Making its own tunnel, as `install` configures it. It refuses to start with one.
 - The commands `install`, `locks`, `network`, `kem-keygen` and `offer-recovery`, the
   QR code of an invitation, and options in any order.
