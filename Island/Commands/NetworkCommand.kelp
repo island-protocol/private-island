@@ -5,7 +5,7 @@
 
 import Island.Approval (Approved, Refusal, SignedRoster, Trust)
 import Island.Commands.Operator (Operator)
-import Island.Commands.Signing (Rosters, Signer)
+import Island.Commands.Signing (Rosters, Signers)
 import Island.Deployment
 import Island.Digest (NetworkDigest)
 import Island.Network (Network)
@@ -27,7 +27,7 @@ type Step =
   | Approve(String path)
 
 type Options(
-  Array<Signer> signers,
+  Signers signers,
   /// The descriptor in force, for when the rosters do not bring it: the first one is in none.
   Option<String> from,
   /// Where to save a change that needs another signature.
@@ -46,10 +46,9 @@ run[Operator, Rosters, Go, Fail<Trouble>](Trust trust, Options options, Step ste
     Some(digest) -> "the network descriptor in force is ${_format(digest)}",
     None -> "the island keeps the network descriptor it started from"
   })
-  match inForce {
-    Some(network) -> Operator.say("  its digest is ${_format(_digestOf(network))}"),
-    None -> ()
-  }
+  Foldable.forEach(inForce, (network) ->
+    Operator.say("  its digest is ${_format(_digestOf(network))}")
+  )
   match step {
     Show -> (),
     Propose(path) -> _propose(trust, options, held, inForce, Deployment.load(path)),

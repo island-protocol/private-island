@@ -18,37 +18,87 @@ import Island.Pin
 import Island.Sealed (Purpose)
 import Island.Trouble (Trouble)
 import Island.Wire
+import Lib.Base64
+import Lib.Flags (Argument)
 import Lib.Ip (Ip, Prefix)
 import Lib.Key (Key)
 import Lib.MlKem (Encapsulated, OneTimeKey, PublicKey)
 import Lib.Protobuf (Message, ProtobufError)
-import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Status, Target, Unary)
+import Lib.Rpc (Address, RpcError, Security, SourcePort, Status, Target, Unary)
 import Lib.Sealing
 import Lib.X25519
 import Std.Bytes (Bytes)
 import Std.File
 import Std.Int
 import Std.Json
-import Std.Time
 
-type Joining(Way way, Name name, X25519.PublicKey publicKey)
+/// What `island join` is told. How the machine knows the edge, `wayOf` says.
+type Joining(
+  Option<Argument<String>> invitation,
+  Option<String> invite,
+  Option<ByHand> edge,
+  Option<Secret<String>> code,
+  Option<Secret<String>> pin,
+  Name name,
+  X25519.PublicKey publicKey,
+  Option<String> network
+)
 
-/// How the machine knows the edge.
+/// An edge that is known by its address and key alone, and serves without TLS.
+type ByHand(String host, UInt16 port, String edgeKem)
+
 type Way =
   /// From an invitation as text. The network that it names is written to the file.
   | Invited(InviteLink link, Option<String> networkFile)
   /// From the file that an earlier join wrote.
   | Known(String networkFile, Attempt attempt)
-  /// From its address and key alone, without TLS.
   | Told(Destination edge, PublicKey kem, Attempt attempt)
 
+/// Fails with what is wrong with the options together.
+Way wayOf[Fail<String>](Joining joining) {
+  Joining(invitation, invite, edge, code, pin, network, ...) = joining
+  written = Functor.map(invitation, (argument) -> {
+    Argument(text) = argument
+    text
+  })
+  match (if invite == None { written } else { invite }, edge, _attemptOf(code, pin)) {
+    (Some(text), None, None) -> Invited(
+      link = orFail(InviteLink.parse(text), "this is no invitation"),
+      networkFile = network
+    ),
+    (Some(_), _, _) -> fail("an invitation says where the edge is and has its own code"),
+    (None, _, None) -> fail("an invitation is needed, or --code or --pin"),
+    (None, Some(ByHand(host, port, edgeKem)), Some(attempt)) -> {
+      kem = Monad.flatMap(Base64.decode(edgeKem), MlKem.parse)
+      Told(
+        edge = Destination(host, port),
+        kem = orFail(kem, "--edge-kem takes an ML-KEM-768 key in base64"),
+        attempt
+      )
+    },
+    (None, None, Some(attempt)) -> Known(
+      networkFile = orFail(network, "a code needs --network, or --host, --port and --edge-kem"),
+      attempt
+    )
+  }
+}
+
+Option<Attempt> _attemptOf[Fail<String>](Option<Secret<String>> code, Option<Secret<String>> pin) {
+  match (code, pin) {
+    (None, None) -> None,
+    (Some(given), None) -> Some(ByCode(orFail(Code.parse(expose(given)), "the code is empty"))),
+    (None, Some(given)) -> Some(ByPin(orFail(Pin.parse(expose(given)), "a pin is four digits"))),
+    else -> fail("either --code or --pin, not both")
+  }
+}
+
 /// What the machine's tunnel needs.
-type Membership(
+type Membership<peer>(
   Ip address,
   Int prefix,
   String dns,
-  Peer hub,
-  Peer edge,
+  peer hub,
+  peer edge,
   /// Where the edge serves members, on its island address.
   String coordinator
 )
@@ -75,8 +125,8 @@ effect Enrolment {
   )
 }
 
-Membership join[Enrolment, Go, Fail<Trouble>](Joining joining) {
-  match joining.way {
+Membership<Peer> join[Enrolment, Go, Fail<Trouble>](Joining joining) {
+  match Trouble.saying((reason) -> reason, () -> wayOf(joining)) {
     Told(edge, kem, attempt) -> _enrol(joining, edge, Plaintext, kem, attempt),
     Known(networkFile, attempt) -> {
       bytes = Trouble.withFiles(() -> File.readBytes(networkFile))
@@ -85,25 +135,16 @@ Membership join[Enrolment, Go, Fail<Trouble>](Joining joining) {
     Invited(link, networkFile) -> {
       bytes = _fetch(link)
       membership = _enrolIn(joining, _networkIn(bytes), ByCode(link.code))
-      match networkFile {
-        Some(path) -> Trouble.withFiles(() -> File.writeBytes(path, bytes)),
-        None -> ()
-      }
+      Foldable.forEach(networkFile, (path) -> Trouble.withFiles(() -> File.writeBytes(path, bytes)))
       membership
     }
   }
 }
 
 /// As one JSON object, for a script to read. It holds the keys of the links.
-Secret<String> format(Membership membership) {
-  secret(Json.encode(_Written(
-    address = membership.address,
-    prefix = membership.prefix,
-    dns = membership.dns,
-    hub = _written(membership.hub),
-    edge = _written(membership.edge),
-    coordinator = membership.coordinator
-  )))
+Secret<String> format(Membership<Peer> membership) {
+  Membership(hub, edge, ...) = membership
+  secret(Json.encode(Membership(...membership, hub = _written(hub), edge = _written(edge))))
 }
 
 /// Handles `Enrolment` with real calls.
@@ -138,7 +179,7 @@ Network _networkIn[Fail<Trouble>](Bytes bytes) {
   Trouble.saying(Network.errorMessage, () -> Network.decode(bytes))
 }
 
-Membership _enrolIn[Enrolment, Go, Fail<Trouble>](
+Membership<Peer> _enrolIn[Enrolment, Go, Fail<Trouble>](
   Joining joining,
   Network network,
   Attempt attempt
@@ -149,7 +190,7 @@ Membership _enrolIn[Enrolment, Go, Fail<Trouble>](
   _enrol(joining, enrolment, security, key, attempt)
 }
 
-Membership _enrol[Enrolment, Go, Fail<Trouble>](
+Membership<Peer> _enrol[Enrolment, Go, Fail<Trouble>](
   Joining joining,
   Destination edge,
   Security security,
@@ -176,7 +217,7 @@ Membership _enrol[Enrolment, Go, Fail<Trouble>](
 }
 
 // Home's key is a random one until this machine and home have paired.
-Option<Membership> _membership[Go](OneTimeKey own, Key shared, Wire.EnrolResponse reply) {
+Option<Membership<Peer>> _membership[Go](OneTimeKey own, Key shared, Wire.EnrolResponse reply) {
   opened = Monad.flatMap(Sealed.open([shared], EnrolReply, reply.sealed), _decoded)
   Monad.flatMap(opened, (Wire.Membership wire) -> {
     secret = MlKem.open(own, wire.kemCiphertext)
@@ -213,15 +254,6 @@ Peer _peer(Wire.Endpoint wire, Key presharedKey) {
   Peer(publicKey, presharedKey, endpoint, allowedIps)
 }
 
-type _Written(
-  Ip address,
-  Int prefix,
-  String dns,
-  _WrittenPeer hub,
-  _WrittenPeer edge,
-  String coordinator
-)
-
 type _WrittenPeer(
   X25519.PublicKey publicKey,
   String presharedKey,
@@ -246,6 +278,5 @@ a _call[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   q request
 ) {
   target = Target(address = Host(host = edge.host, port = edge.port), security, source = AnyPort)
-  options = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))
-  Rpc.connect(target, (connection) -> Rpc.call(connection, method, request, options))
+  Rpc.connect(target, (connection) -> Rpc.call(connection, method, request, Rpc.usual))
 }

@@ -4,7 +4,6 @@
 import Island.Commands.EdgeInstall (Installing)
 import Island.Commands.LockFolder
 import Island.Commands.Operator (Operator)
-import Island.Commands.Options (KeyOption)
 import Island.Coordinator.Config
 import Island.Deployment
 import Island.Digest (NetworkDigest)
@@ -14,12 +13,13 @@ import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
 import Lib.Ed25519
-import Lib.Flags (Argument, Command)
+import Lib.Flags (Argument, Command, Detail)
 import Lib.Ip (Ip)
 import Lib.MlDsa
 import Lib.MlKem
+import Lib.Protobuf (Message)
 import Lib.Qr
-import Lib.Rpc (Address, Connection, Options, RpcError, Security, SourcePort, Target)
+import Lib.Rpc (Address, Security, SourcePort, Target, Unary)
 import Lib.X25519 (PublicKey)
 import Std.Bytes
 import Std.File
@@ -29,35 +29,36 @@ import Std.Time (Duration)
 
 type Request =
   /// Serves, by the configuration in this file.
-  | Run(String configuration)
-  | Ask(String socket, Question question)
-  | KemKeygen(String folder)
-  | DescribeNetwork(String path)
+  | Run(Argument<String>)
   | Install(Installing)
+  | Invite(Inviting)
+  | Revoke(Revoking)
+  | ShowLocks(Listing)
+  | OfferRecovery(Offering)
+  | KemKeygen(Folder)
+  | DescribeNetwork(Described)
 
-/// For the coordinator that runs.
-type Question =
-  | Invite(Bool hasPin, Option<Ip> address)
-  | Revoke(PublicKey)
-  | ShowLocks
-  /// Offers the lock key in the folder as the recovery key.
-  | OfferRecovery(String folder)
+type Inviting(
+  String socket,
+  Bool hasPin as "pin",
+  /// Where the device will live, `None` for any free address.
+  Option<Ip> address
+)
 
-type _Run(Argument<String> configuration)
+type Revoking(String socket, PublicKey publicKey)
 
-type _Invite(String socket, Bool pin, Option<Ip> address)
+type Listing(String socket)
 
-type _Revoke(String socket, KeyOption publicKey)
+/// Offers the lock key in the folder as the recovery key.
+type Offering(String socket, String folder as "lock")
 
-type _Locks(String socket)
+type Folder(String folder as "out")
 
-type _KemKeygen(String out)
+type Described(String path as "deployment")
 
-type _Network(String deployment)
+type _Configured(Argument<String> configuration)
 
-type _OfferRecovery(String socket, String lock)
-
-Flags.Detail _socket =
+Detail _socket =
   Flags.withDefault("socket", "/run/island/admin.sock", "The coordinator's own `SOCKET`")
 
 Command<Request> commandLine = Flags.group(
@@ -68,7 +69,7 @@ Command<Request> commandLine = Flags.group(
       "run",
       "Serve the coordinator on the edge.",
       [Flags.about("configuration", "The `CONFIG` file")],
-      (_Run(configuration = Argument(path))) -> Run(configuration = path)
+      (_Configured(configuration)) -> Run(configuration)
     ),
     Flags.command(
       "install",
@@ -84,123 +85,110 @@ Command<Request> commandLine = Flags.group(
         Flags.about("pin", "Also accept four digits"),
         Flags.about("address", "Enrol the invited device at this free address in the pool")
       ],
-      (_Invite(socket, pin, address)) -> Ask(socket, question = Invite(hasPin = pin, address))
+      Invite
     ),
     Flags.command(
       "revoke",
       "Remove a device that no roster admits, from the edge itself.",
       [_socket],
-      (_Revoke(socket, publicKey = KeyOption(key))) -> Ask(socket, question = Revoke(key))
+      Revoke
     ),
     Flags.command(
       "locks",
       "List the lock keys that devices have offered, with their fingerprints.",
       [_socket],
-      (_Locks(socket)) -> Ask(socket, question = ShowLocks)
+      ShowLocks
     ),
     Flags.command(
       "kem-keygen",
       "Make the key that enrolment is sealed to and print its public half.",
       [Flags.about("out", "The `FOLDER`")],
-      (_KemKeygen(out)) -> KemKeygen(folder = out)
+      KemKeygen
     ),
     Flags.command(
       "network",
       "Check a network descriptor and print the digest that its invitations carry.",
       [Flags.about("deployment", "The `FILE`, in the app's deployment.json form")],
-      (_Network(deployment)) -> DescribeNetwork(path = deployment)
+      DescribeNetwork
     ),
     Flags.command(
       "offer-recovery",
       "Offer a lock key as the recovery key, for two trusted devices to approve.",
       [_socket, Flags.about("lock", "The `FOLDER` with the lock key")],
-      (_OfferRecovery(socket, lock)) -> Ask(socket, question = OfferRecovery(folder = lock))
+      OfferRecovery
     )
   ]
 )
 
-/// Asks the coordinator behind the socket, and says what it answers.
-ask[Operator, Go, Async, Fail<Trouble>](String socket, Question question) {
-  match question {
-    Invite(hasPin, address) -> {
-      request = Wire.InviteRequest(
-        pin = hasPin,
-        address = getOr(Functor.map(address, Ip.format), ""),
-        slot = ""
-      )
-      invitation =
-        _asked(socket, (connection) -> Rpc.call(connection, Wire.islandInvite, request, _briefly))
-      Operator.say("code ${invitation.code}")
-      Operator.say("pin ${invitation.pin}")
-      if !String.isEmpty(invitation.text) {
-        Operator.say("invite ${invitation.text}")
-        match Qr.encode(invitation.text) {
-          Some(code) -> Operator.say(Qr.toTerminal(code)),
-          None -> ()
-        }
-      }
-    },
-    Revoke(publicKey) -> {
-      request = Wire.RevokeRequest(publicKey)
-      _ = _asked(socket, (connection) -> Rpc.call(connection, Wire.islandRevoke, request, _briefly))
-      ()
-    },
-    ShowLocks -> {
-      listed = _asked(socket, (connection) ->
-        Rpc.call(connection, Wire.islandMembers, Wire.MembersRequest, _briefly)
-      )
-      Foldable.forEach(listed.offeredLockKeys, (key) -> _sayLockKey(LockKey.fromWire(key)))
-    },
-    OfferRecovery(folder) -> {
-      key = LockFolder.read(folder, Recovery)
-      request = Wire.OfferLockKeyRequest(key = Some(LockKey.toWire(key)))
-      _ = _asked(socket, (connection) ->
-        Rpc.call(connection, Wire.islandOfferLockKey, request, _briefly)
-      )
-      Operator.say(LockKey.formatFingerprint(LockKey.fingerprintOf(key)))
-    }
+/// Opens an invitation, and shows it as text and as a QR code.
+invite[Operator, Go, Async, Fail<Trouble>](Inviting inviting) {
+  request = Wire.InviteRequest(
+    pin = inviting.hasPin,
+    address = getOr(Functor.map(inviting.address, Ip.format), ""),
+    slot = ""
+  )
+  invitation = _ask(inviting.socket, Wire.islandInvite, request)
+  Operator.say("code ${invitation.code}")
+  Operator.say("pin ${invitation.pin}")
+  if !String.isEmpty(invitation.text) {
+    Operator.say("invite ${invitation.text}")
+    Foldable.forEach(Qr.encode(invitation.text), (code) -> Operator.say(Qr.toTerminal(code)))
   }
 }
 
+revoke[Go, Async, Fail<Trouble>](Revoking revoking) {
+  request = Wire.RevokeRequest(publicKey = revoking.publicKey)
+  _ = _ask(revoking.socket, Wire.islandRevoke, request)
+  ()
+}
+
+/// Says a line for each lock key, for a script: the name, the fingerprint and both halves, with tabs
+/// between them.
+showLocks[Operator, Go, Async, Fail<Trouble>](Listing listing) {
+  members = _ask(listing.socket, Wire.islandMembers, Wire.MembersRequest)
+  Foldable.forEach(Functor.map(members.offeredLockKeys, LockKey.fromWire), (key) -> {
+    fingerprint = Textual.format(LockKey.fingerprintOf(key))
+    halves = [Base64.encode(Ed25519.toBytes(key.ed25519)), Base64.encode(MlDsa.toBytes(key.mlDsa))]
+    Operator.say(String.join([key.name, fingerprint] ++ halves, "\t"))
+  })
+}
+
+offerRecovery[Operator, Go, Async, Fail<Trouble>](Offering offering) {
+  key = LockFolder.read(offering.folder, Recovery)
+  request = Wire.OfferLockKeyRequest(key = Some(LockKey.toWire(key)))
+  _ = _ask(offering.socket, Wire.islandOfferLockKey, request)
+  Operator.say(Textual.format(LockKey.fingerprintOf(key)))
+}
+
 /// Makes the key that enrolment is sealed to, unless it is there, and says its public half.
-kemKeygen[Operator, Go, Fail<Trouble>](String folder) {
-  key = Trouble.saying(Config.errorMessage, () -> Config.kemKey(folder))
+kemKeygen[Operator, Go, Fail<Trouble>](Folder kem) {
+  key = Trouble.saying(Config.errorMessage, () -> Config.kemKey(kem.folder))
   Operator.say(Base64.encode(MlKem.toBytes(MlKem.publicOf(key))))
 }
 
 /// Says the digest and the size of the descriptor in the file.
-describeNetwork[Operator, Go, Fail<Trouble>](String path) {
-  bytes = Network.encode(Deployment.load(path))
+describeNetwork[Operator, Go, Fail<Trouble>](Described described) {
+  bytes = Network.encode(Deployment.load(described.path))
   NetworkDigest(digest) = Network.digestOf(bytes)
   Operator.say("digest ${Base64.encodeUrl(digest)}")
   Operator.say("bytes ${Bytes.length(bytes)}")
 }
 
-// A line for a script: the name, the fingerprint and both halves, with tabs between them.
-_sayLockKey[Operator](LockKey key) {
-  Operator.say(String.join(
-    [
-      key.name,
-      LockKey.formatFingerprint(LockKey.fingerprintOf(key)),
-      Base64.encode(Ed25519.toBytes(key.ed25519)),
-      Base64.encode(MlDsa.toBytes(key.mlDsa))
-    ],
-    "\t"
-  ))
-}
-
 /// How long a coordinator that is just starting may take to open its socket.
 Duration patience = Time.seconds(5)
 
-a _asked[Go, Async, Fail<Trouble>](
+// The answer of the coordinator that runs. The question is asked only once, since an invitation that
+// was opened must not be opened again.
+a _ask[Go, Async, Fail<Trouble>, Message<q>, Message<a>](
   String socket,
-  a fn[Go, Async, Fail<RpcError>](Connection) question
+  Unary<q, a> method,
+  q request
 ) {
-  // Without it there, the call below says so. The question is asked only once: an invitation that
-  // was opened must not be opened again.
   _ = Task.timeout(patience, () -> _untilThere(socket))
   target = Target(address = Socket(socket), security = Plaintext, source = AnyPort)
-  Trouble.saying(Rpc.errorMessage, () -> Rpc.connect(target, question))
+  Trouble.saying(Rpc.errorMessage, () ->
+    Rpc.connect(target, (connection) -> Rpc.call(connection, method, request, Rpc.usual))
+  )
 }
 
 _untilThere[Go, Async](String path) {
@@ -209,5 +197,3 @@ _untilThere[Go, Async](String path) {
     _untilThere(path)
   }
 }
-
-Options _briefly = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))

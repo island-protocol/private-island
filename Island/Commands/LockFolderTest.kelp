@@ -1,7 +1,7 @@
 /// Lock keys in folders.
 
-import Island.Commands.LockFolder
-import Island.LockKey (Role)
+import Island.Commands.LockFolder (Making)
+import Island.LockKey (LockKey, Role)
 import Island.Recovery
 import Island.Trouble (Trouble)
 import Lib.Bip39
@@ -11,10 +11,10 @@ import Std.File (FileError)
 
 aKeyThatWasMadeSignsAfterItIsRead[Test, Go]() {
   within((folder) -> {
-    made = LockFolder.make("${folder}/key", "laptop")
+    key = made("${folder}/key", "laptop", False)
     read = LockFolder.read("${folder}/key", Device)
     message = Bytes.fromString("a roster")
-    Test.assert(made == read)
+    Test.assert(key == read)
     Test.assert(LockKey.isSigned(
       read,
       message,
@@ -25,7 +25,7 @@ aKeyThatWasMadeSignsAfterItIsRead[Test, Go]() {
 
 theRecoveryKeyLeavesOnlyItsWords[Test, Go]() {
   within((folder) -> {
-    made = LockFolder.makeRecovery("${folder}/key", "paper")
+    key = made("${folder}/key", "paper", True)
     files = File.list("${folder}/key")
     Test.assertEqual(["ed25519.pub", "ml-dsa.pub", "name", "phrase"], files)
     phrase = secret(File.read("${folder}/key/phrase"))
@@ -33,14 +33,14 @@ theRecoveryKeyLeavesOnlyItsWords[Test, Go]() {
       Ok(words) -> Recovery.keyOf(words, "paper"),
       Err(_) -> unreachable("the words are a phrase")
     }
-    Test.assert(made == again)
-    Test.assert(LockFolder.read("${folder}/key", Recovery) == made)
+    Test.assert(key == again)
+    Test.assert(LockFolder.read("${folder}/key", Recovery) == key)
   })
 }
 
 nobodyElseReadsTheFiles[Test, Go]() {
   within((folder) -> {
-    _ = LockFolder.make("${folder}/key", "laptop")
+    _ = made("${folder}/key", "laptop", False)
     paths = ["", "/ed25519.key", "/ml-dsa.key", "/name"]
     modes = Functor.map(paths, (path) -> Unix.mode("${folder}/key${path}"))
     Test.assertEqual([0o700, 0o600, 0o600, 0o600], modes)
@@ -49,12 +49,16 @@ nobodyElseReadsTheFiles[Test, Go]() {
 
 aKeyIsNeverOverwritten[Test, Go]() {
   within((folder) -> {
-    _ = LockFolder.make(folder, "laptop")
+    _ = made(folder, "laptop", False)
     Test.assertEqual(
       Err(Trouble(words = "${folder} already holds a lock key")),
-      Functor.map(try(() -> LockFolder.makeRecovery(folder, "paper")), (key) -> key.name)
+      Functor.map(try(() -> made(folder, "paper", True)), (key) -> key.name)
     )
   })
+}
+
+LockKey made[Go, Fail<Trouble>](String folder, String name, Bool isRecovery) {
+  LockFolder.make(Making(folder, name, isRecovery))
 }
 
 within[Test, Go](fn[Test, Go, Fail<FileError>, Fail<Trouble>](String) action) {

@@ -1,7 +1,7 @@
 /// Joining, against a coordinator behind real sockets.
 
 import Island.Code
-import Island.Commands.Join (Enrolment, Joining, Membership, Way)
+import Island.Commands.Join (ByHand, Enrolment, Joining, Membership, Peer)
 import Island.Coordinator.Config (Config)
 import Island.Coordinator.Edge (Deployment, Secrets, Settings)
 import Island.Coordinator.Server
@@ -9,14 +9,13 @@ import Island.Coordinator.ServerTest
 import Island.Coordinator.Store
 import Island.Coordinator.TestEdge
 import Island.Destination (Destination)
-import Island.Invitations (Attempt)
 import Island.InviteLink
 import Island.Network (DirectoryKey, Edge, Hub, Network)
-import Island.Pin
 import Island.TestKeys
 import Island.TestServer
 import Island.Trouble (Trouble)
 import Island.Wire
+import Lib.Base64
 import Lib.Certificate (Certificate, Identity)
 import Lib.Ip (Endpoint)
 import Lib.MlKem
@@ -36,32 +35,32 @@ import Std.UInt16
 
 anInvitationIsEnough[Test, Go, Async]() {
   withEdge(True, (edge) -> {
-    invitation = invite(edge)
-    link = TestKeys.found(InviteLink.parse(invitation.text))
-    file = "${edge.folder}/network"
-    first = joined(edge, 11, Invited(link, networkFile = Some(file)))
+    network = Some("${edge.folder}/network")
+    text = Some(invite(edge).text)
+    first = joined(Joining(...device(11), invite = text, network))
     Test.assertEqual(
       Ok((TestKeys.ip(10), 24, "10.20.0.3:7400")),
       Functor.map(first, (member) -> (member.address, member.prefix, member.coordinator))
     )
     // The file is enough for the next one.
-    code = TestKeys.found(Code.parse(invite(edge).code))
-    second = joined(edge, 12, Known(networkFile = file, attempt = ByCode(code)))
+    code = Some(secret(invite(edge).code))
+    second = joined(Joining(...device(12), code, network))
     Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(second, (member) -> member.address))
   })
 }
 
 anEdgeWithoutTlsIsFoundToo[Test, Go, Async]() {
   withEdge(False, (edge) -> {
-    link = TestKeys.found(InviteLink.parse(invite(edge).text))
-    member = joined(edge, 11, Invited(link, networkFile = None))
+    invitation = invite(edge)
+    member = joined(Joining(...device(11), invite = Some(invitation.text)))
     Test.assertEqual(
       Ok("203.0.113.10:51820"),
       Functor.map(member, (one) -> "${TestKeys.found(one.edge.endpoint)}")
     )
-    kem = MlKem.publicOf(edge.settings.kem)
-    pin = TestKeys.found(Pin.parse(invite(edge).pin))
-    told = joined(edge, 12, Told(edge = link.edge, kem, attempt = ByPin(pin)))
+    Destination(host, port) = TestKeys.found(InviteLink.parse(invitation.text)).edge
+    edgeKem = Base64.encode(MlKem.toBytes(MlKem.publicOf(edge.settings.kem)))
+    byHand = Some(ByHand(host, port, edgeKem))
+    told = joined(Joining(...device(12), edge = byHand, pin = Some(secret(invite(edge).pin))))
     Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(told, (one) -> one.address))
   })
 }
@@ -72,26 +71,22 @@ whoeverIsRefusedIsTold[Test, Go, Async]() {
     other = InviteLink.InviteLink(...link, code = TestKeys.found(Code.parse("other")))
     Test.assertEqual(
       Some("permission denied: enrolment refused"),
-      troubleOf(joined(edge, 11, Invited(link = other, networkFile = None)))
+      troubleOf(joined(Joining(...device(11), invite = Some(InviteLink.format(other)))))
     )
   })
 }
 
-// Only what needs no edge: an edge that serves another network than the invitation names.
 aNetworkThatWasNotNamedIsRefused[Test, Go]() {
   link = InviteLink.InviteLink(
     code = TestKeys.found(Code.parse("c")),
     edge = Destination(host = "edge.example", port = 7443),
     network = Network.digestOf(Bytes.fromString("the real one"))
   )
-  refused = match try(() -> Join.join(Joining(
-    way = Invited(link, networkFile = None),
-    name = TestKeys.name("laptop"),
-    publicKey = TestKeys.publicKey(11)
-  ))) {
+  joining = Joining(...device(11), invite = Some(InviteLink.format(link)))
+  refused = match try(() -> Join.join(joining)) {
     Enrolment.network(_, _, _) -> Ok(Wire.NetworkResponse(network = Bytes.fromString("another"))),
     Enrolment.enrol(_, _, _) -> unreachable("it does not get so far"),
-    else joined -> joined
+    else result -> result
   }
   Test.assertEqual(
     Some("the network the edge serves is not the one the invitation names"),
@@ -235,10 +230,22 @@ Wire.InviteResponse invite[Go, Async](Running edge) {
   }
 }
 
-Result<Trouble, Membership> joined[Go, Async](Running edge, Int number, Way way) {
-  Join.run(() -> try(() -> Join.join(
-    Joining(way, name = TestKeys.name("device ${number}"), publicKey = TestKeys.publicKey(number))
-  )))
+// A device that says nothing yet of how it knows the edge.
+Joining device(Int number) {
+  Joining(
+    invitation = None,
+    invite = None,
+    edge = None,
+    code = None,
+    pin = None,
+    name = TestKeys.name("device ${number}"),
+    publicKey = TestKeys.publicKey(number),
+    network = None
+  )
+}
+
+Result<Trouble, Membership<Peer>> joined[Go, Async](Joining joining) {
+  Join.run(() -> try(() -> Join.join(joining)))
 }
 
 Option<String> troubleOf(Result<Trouble, a> result) {

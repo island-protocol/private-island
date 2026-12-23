@@ -1,0 +1,7 @@
+/// Text files of lines, each with its end.
+
+import Std.String
+
+String format(Array<String> lines) {
+  String.join(Functor.map(lines, (line) -> "${line}\n"), "")
+}

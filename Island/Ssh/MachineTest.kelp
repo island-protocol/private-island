@@ -10,6 +10,7 @@ import Island.Ssh.Ledger (Ledger)
 import Island.Ssh.Machine (Authority, Keeping)
 import Island.SshIdentity (Holder, NamedMachine)
 import Island.TestKeys
+import Island.Wire
 import Lib.Command (Commands)
 import Lib.Ip (Endpoint)
 import Lib.Rpc (RpcError, Status)
@@ -94,13 +95,17 @@ onlyTheIslandsHostsAreConfigured[Test]() {
 }
 
 aUsersNameIsAPlainWord[Test]() {
-  read = (String text) -> Functor.map(ClientFiles.parseUser(text), ClientFiles.nameOf)
+  read = (String text) -> Functor.map(ClientFiles.parseUser(text), Textual.format)
   Test.assertEqual([Some("alice"), Some("_x-1")], Functor.map(["alice", "_x-1"], read))
   refused = ["", "Alice", "1a", "-a", "a b", "a/b", "..", "é", String.repeat("a", 33)]
   Test.assertEqual([], Array.filterMap(refused, read))
 }
 
 // ---------------------------------------------------------------------------
+
+// Home's side: its ledger, and the last list. `ssh-keygen` writes the time into a list, so home makes
+// a new one only for other serials.
+type Home(Ledger ledger, Option<(Array<UInt64>, Wire.RevokedResponse)> list)
 
 Instant start = Time.fromUnix(1_798_000_000)
 
@@ -117,9 +122,9 @@ Certificate hostCertificate[Go, Fail<FileError>](String folder) {
 // Gives the action a folder and a round of the machine at a time, in which home knows the machines.
 // The round gives the lines of the log.
 machine[Test, Go, Async](
-  fn[Test, Go, Async, Commands, State<Ledger>, Fail<FileError>, Fail<KeygenError>](
+  fn[Test, Go, Async, Commands, State<Home>, Fail<FileError>, Fail<KeygenError>](
     String,
-    Array<String> fn[Go, Commands, State<Ledger>, Fail<FileError>, Fail<KeygenError>](
+    Array<String> fn[Go, Commands, State<Home>, Fail<FileError>, Fail<KeygenError>](
       Instant,
       Array<NamedMachine>
     )
@@ -135,7 +140,7 @@ machine[Test, Go, Async](
       users = [],
       every = Time.seconds(10)
     )
-    (_, _) = runState(Empty.empty(), () ->
+    (_, _) = runState(Home(ledger = Empty.empty(), list = None), () ->
       action(folder, (now, machines) -> round(keeping, "${folder}/ca", now, machines))
     )
     ()
@@ -147,7 +152,7 @@ machine[Test, Go, Async](
   }
 }
 
-Array<String> round[Go, Commands, State<Ledger>, Fail<KeygenError>](
+Array<String> round[Go, Commands, State<Home>, Fail<KeygenError>](
   Keeping keeping,
   String ca,
   Instant now,
@@ -159,11 +164,20 @@ Array<String> round[Go, Commands, State<Ledger>, Fail<KeygenError>](
   refusal = RpcError(status = PermissionDenied, message = "the hub does not certify this")
   (outcome, lines) = logged(() -> try(() -> match Machine.refresh(keeping) {
     Clock.now() -> now,
-    Authority.revoked() ->
-      Ok(Ca.list(ca, Ledger.revoked(State.get(), holders, "island", now), hosts)),
+    Authority.revoked() -> {
+      serials = Ledger.revoked(State.get().ledger, holders, "island", now)
+      list = match State.get().list {
+        Some((last, made)) if last == serials -> made,
+        else -> Ca.list(ca, serials, hosts)
+      }
+      State.update((home) -> Home(...home, list = Some((serials, list))))
+      Ok(list)
+    },
     Authority.certify(request) -> {
-      ordered =
-        State.modify((ledger) -> Certifying.order(ledger, holders, "island", from, request, now))
+      ordered = State.modify((home) -> {
+        (order, ledger) = Certifying.order(home.ledger, holders, "island", from, request, now)
+        (order, Home(...home, ledger))
+      })
       match ordered {
         Some(order) -> Ok(Ca.sign(ca, order, hosts)),
         None -> Err(refusal)
