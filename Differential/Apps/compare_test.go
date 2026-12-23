@@ -242,7 +242,8 @@ func TestTheSameAnswers(t *testing.T) {
 	}
 }
 
-// What the settings may be. The cases that differ are decided in DESIGN.md.
+// What the settings may be. The seven cases that differ are in DESIGN.md, "Differences in
+// behaviour".
 func TestTheSameSettings(t *testing.T) {
 	differs := map[string]bool{}
 	for _, edge := range []string{"", "10.20.0.3", "10.20.0.3:7500", "10.20.0.3:0", "10.20.0.3:70000", "10.20.0.3:", "0.0.0.0", "0.0.0.0:1",

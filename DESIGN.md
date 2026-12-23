@@ -210,7 +210,7 @@ every file into one part, so that a row compares the same work:
 | Desktop helper | 1,414 | 1,452 | 58,381 | 58,142 | 1.00 |
 | Configuration, commands, install | 1,181 | 1,738 | 52,744 | 69,558 | 1.32 |
 | **Backend** | 9,362 | 8,945 | 424,996 | 362,878 | 0.85 |
-| Go inside the apps | 326 | not begun | 10,870 | | |
+| Go inside the apps | 196 | 218 | 6,568 | 8,489 | 1.29 |
 
 Everything of the backend is written. What goes is what libraries do: OpenSSL's
 bindings and the list of words for phrases, and the encoding of netlink, WireGuard and
@@ -285,33 +285,50 @@ live process gets the keys in use, as with any WireGuard.
 The edge filter and the DNS divert run inside wireguard-go, per packet, on its
 buffers. Two things are needed.
 
-**One filter.** The rules are data (`Island.EdgeFilter`, in the types of
-`Lib.PacketRules`): each is a list of tests of a number in the packet. The apps ask
-them about each packet, and the desktop helper gives the same list to nftables. A
-packet too short for a test is dropped. A trial in a
-development build allocates nothing and takes 240 to 400 ns a packet on an M-series
-Mac; the decision written out takes 38 to 98 ns, today's Go 4 ns. If the list
-is too slow on a phone in a release build, the app gets the written-out form,
-held equal to the list by a property.
+**One rule, said twice.** The rules are data (`Island.EdgeFilter`, in the types of
+`Lib.PacketRules`): each is a list of tests of a number in the packet, and the desktop
+helper gives that list to nftables. Asking the list about every packet of a phone is
+too slow, 240 to 400 ns a packet in a development build, so `Island/Apps/Filter.kelp`
+writes the decision out. That is a second copy of a rule of security: who changes one
+changes both, and `Island/Apps/FilterTest.kelp` holds them to each other on random
+packets, with fragments, headers of a wrong length, damaged bytes and packets cut
+short. The one difference is what a damaged packet is. The rules go by the length
+that a packet gives itself, as the kernel does; the filter goes by the length it has,
+as today's Go does, and lets no packet from or to the edge pass whose TCP header is
+not whole.
 
 **A Kelp library** is the handler of an effect, and the operations of the effect are
 what Go calls:
 
 ```
-effect Edge {
-  /// Whether the address was one. The filter keeps the last good one.
+effect Tunnel {
+  Device guard(Device device),
   Bool setEdge(String address),
-  /// The device with the filter around it.
-  Tun.Device guard(Tun.Device device)
+  Bool setDns(String resolver, String servers)
 }
 ```
 
-Go sees an ordinary package with `SetEdge` and `Guard`, and wireguard-go's own
-`main` calls `edge.Guard(tun)`. What the operations share is kept as anywhere in
-Kelp, by `runState` around the handler, for as long as the process lives. The JNI
-file, by which Android calls the library, stays in C. The filter reads a packet
-where it lies, with `Go.bytesGet`. The resolver's setting, `setDns`, joins the
-effect with the resolver.
+Go sees an ordinary package with `Guard`, `SetEdge` and `SetDns`; `Island/Apps/go/edge.go`
+puts it in the place of today's `edge.go` and `dns.go`. What the operations share is
+kept by `runState` around the handler, for as long as the process lives. The files that
+export to C and Swift, and the JNI file, stay as they are.
+
+`Differential/Apps/build.sh` puts the library beside today's Go. Today's eleven tests
+pass against it, and on 3,000,000 random packets both decide alike.
+
+A packet of 1280 bytes, release build, M-series Mac, in ns. The device of the
+benchmark is in every number; reading from it copies the packet. Nothing allocates.
+
+| Packet | Device alone | Today's Go | Kelp |
+|---|---|---|---|
+| to the edge | 19 | 28 | 69 |
+| to others | 19 | 28 | 66 |
+| from the edge | 2 | 6 | 31 |
+| from others | 2 | 5 | 26 |
+
+At 100,000 packets a second that is 2 to 4 ms of each second more than today. A
+program with nothing but the library holds 223 KiB of heap, with today's Go 202, has
+12.1 MiB from the system instead of 8.3, and is 0.9 MiB larger.
 
 ## How it is checked
 
@@ -356,8 +373,24 @@ Each is a recommendation, open to a ruling.
 - An address with leading zeros (`10.20.0.021`) is refused everywhere; the Haskell
   refuses it in a roster and takes it in a configuration.
 - A TCP packet from or to the edge whose header is cut off after the fields that the
-  filter tests passes it, as it does in the kernel; the apps drop it today. Whoever
-  receives such a packet drops it.
+  rules test passes the desktop helper, as it does in the kernel; the apps drop it, as
+  today. Whoever receives such a packet drops it.
+- Seven spellings of the apps' two settings are read by today's Go and refused by
+  `Island/Apps`, which then keeps the setting it had. What is refused in an address of
+  the edge stops the tunnel from starting, as any text that is none does today.
+
+  | Setting | Text | Who could have it |
+  |---|---|---|
+  | edge | `[10.20.0.3]:7400` | nobody: the app also makes `<address>/32` of it for WireGuard, which does not parse |
+  | edge | `::ffff:10.20.0.3` | an operator who gave that as `--edge-address`; home reads four numbers with dots alone and could not make a peer of it, so such an island does not work today |
+  | edge | `[::ffff:10.20.0.3]:7400` | nobody, as the first |
+  | resolver | `::ffff:10.20.0.1` | nobody: Android gives the address it has read, and writes this one as `10.20.0.1` |
+  | servers | `fe80::1%`, a zone without a name | nobody: Android writes a zone with its name or not at all |
+  | servers | `192.0.2.53%wlan0`, IPv4 with a zone | nobody: Android writes zones on IPv6 only |
+  | servers | `,`, a list of nobody | nobody: the app gives an empty text, which both read as no servers |
+
+  Recommended: refuse them. One spelling for one address is the rule everywhere else
+  here, and no working island has these.
 - Home starts the link to the edge on the key it had last, not on the base key. After
   a restart of home alone the link works at once instead of after three minutes; when
   the edge restarted too, it takes those three minutes.

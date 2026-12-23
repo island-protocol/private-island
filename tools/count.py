@@ -86,9 +86,6 @@ PARTS = [
 APPS = [
     "mobile/packages/island_tunnel/go/dns.go",
     "mobile/packages/island_tunnel/go/edge.go",
-    "mobile/packages/island_tunnel/go/android/edge_android.go",
-    "mobile/macos/WireGuardKit/Sources/WireGuardKitGo/edge.go",
-    "mobile/macos/WireGuardKit/Sources/WireGuardKitGo/bind.go",
 ]
 
 
@@ -162,7 +159,7 @@ def haskell_files(root):
 def kelp_files(root):
     files = {}
     for path in [*root.glob("*.kelp"), *root.glob("Island/**/*.kelp"), *root.glob("Linux/*.kelp")]:
-        if re.search(r"Test$|^Test[A-Z]|^Wire$|^Vectors$", path.stem):
+        if re.search(r"Test$|^Test[A-Z]|^Wire$|^Vectors$", path.stem) or "Apps" in path.parts:
             continue
         name = path.relative_to(root).with_suffix("").as_posix()
         files[name.removeprefix("Island/") if "/" in name else f"main/{name}"] = path
@@ -189,8 +186,8 @@ def main():
         row(name, h, k)
     sums = [tuple(sum(part[i][j] for part in counted) for j in (0, 1)) for i in (1, 2)]
     row("**Backend**", *sums)
-    lines, characters = total([theirs / path for path in APPS])
-    print(f"| Go inside the apps | {lines:,} | not begun | {characters:,} | | |")
+    apps = [path for path in (ours / "Island/Apps").rglob("*.*") if not path.stem.endswith("Test")]
+    row("Go inside the apps", total([theirs / path for path in APPS]), total(apps))
 
 
 main()
