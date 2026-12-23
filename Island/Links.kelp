@@ -62,6 +62,16 @@ Reading readingOf(Peer peer) {
   (seen ++ forgotten, Links(byPeer = after))
 }
 
+/// What the last reading showed of every peer.
+Array<Reading> readings(Links links) {
+  Functor.map(Map.values(links.byPeer), (link) -> link.reading)
+}
+
+/// The same of one, `None` when the interface does not have it.
+Option<Reading> readingWith(Links links, PublicKey peer) {
+  Functor.map(Map.get(links.byPeer, peer), (link) -> link.reading)
+}
+
 /// How the link to a peer is doing, `None` when the interface does not have the peer.
 Option<Standing> standingOf(Links links, PublicKey peer) {
   Functor.map(Map.get(links.byPeer, peer), (link) -> link.standing)
@@ -70,6 +80,15 @@ Option<Standing> standingOf(Links links, PublicKey peer) {
 /// Whether a handshake is recent enough to carry traffic.
 Bool isFresh(Option<Instant> handshake, Instant now) {
   Foldable.any(handshake, (at) -> now < Time.add(at, silence))
+}
+
+/// Whether the peer was heard. Every handshake counts, not only one that ends a silence: a link that
+/// starts over between two readings seems never to have been silent.
+Bool isSignOfLife(Change change) {
+  match change {
+    MovedTo(_) | Handshook(_) | CameAlive -> True,
+    WentSilent | Forgotten -> False
+  }
 }
 
 /// Whether a call over the link that failed before could succeed now.

@@ -1,67 +1,45 @@
 /// The running agent: what `Step` decides, brought to the disk and to WireGuard before anybody is
-/// answered, and the jobs that it starts.
+/// answered, and the work that begins beside.
 
 import Island.Calls (Told)
 import Island.Directory (LogDrain)
-import Island.EdgeCall (EdgeAccess)
+import Island.Home.Beside (Outside, Secrets, Turn, Work)
 import Island.Home.Config (Config, Drain)
-import Island.Home.Home (Home, Job, Secrets)
+import Island.Home.Home (Home)
 import Island.Home.Pairing
 import Island.Home.Peers
 import Island.Home.Served (HomeMethod)
-import Island.Home.Step (News, Outcome)
+import Island.Home.Step (Outcome)
 import Island.Home.Store
-import Island.Home.Workers
 import Island.Interface
 import Island.Serving (Event)
-import Lib.Command (Commands)
-import Lib.Http (Http)
-import Lib.Rpc (Listen, RpcError, Security)
+import Lib.Rpc (Listen, RpcError)
 import Lib.WireGuard (WireGuard)
 import Std.Bytes
 import Std.Chan (Chan)
 import Std.File (FileError)
 import Std.Log (Log)
 import Std.Task
-import Std.Time (Clock, Instant)
+import Std.Time (Clock)
 
 /// Why the agent cannot go on.
 type ServerError = NotStored(FileError) | NotServed(RpcError)
 
-/// What stays the same while the agent runs.
-type Running(Config config, Instant started, Chan<Job> jobs)
-
 /// What following an event takes.
 type Following = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<ServerError>]
 
-/// Serves the island until the program is told to stop. `network` says what changes in the machine's
-/// own network.
-run[Following, Http, Commands](Config config, Home home, fn[Go, Async](fn[Async](News)) network) {
-  running = Running(config, started = Clock.now(), jobs = Chan.make(64))
+/// Serves the island until the program is told to stop. `network` gives a turn for each change in the
+/// machine's own network.
+run[Following, Outside](Config config, Home home, fn[Go, Async](fn[Async](Turn)) network) {
+  begun = Chan.make(64)
   mapError(NotStored, () -> Store.tell(config.places, home))
-  (_, begun) = _follow(running, home, Happened(Started))
-  edge = EdgeAccess(
-    address = config.edge.ip,
-    port = config.edge.port,
-    security = Plaintext,
-    base = config.edgeBase
-  )
-  sources = [
-    (send) -> network(send),
-    (send) -> _work(running.jobs, (job) ->
-      Workers.perform(edge, config.addressSources, Store.sshFolder(config.places), send, job)
-    ),
-    (send) -> match config.drain {
-      Some(drain) -> _watchDrain(drain, None, send),
-      None -> ()
-    }
-  ]
+  (_, first) = _follow(config, begun, home, Happened(Step.start))
   mapError(NotServed, () -> Serving.serve(
     [(Plain(config.serving), Served.hub)],
-    sources,
-    begun,
-    (before, event) -> _follow(running, before, event),
-    (before) -> _look(running, before)
+    [(send) -> network(send), (send) -> _work(begun, send)],
+    first,
+    (before, event) -> _follow(config, begun, before, event),
+    (before) -> _look(config, begun, before)
   ))
 }
 
@@ -72,66 +50,50 @@ String errorMessage(ServerError error) {
   }
 }
 
-// Each job is a task of its own, so that a slow edge holds up nothing else.
-_work[Async, r](Chan<Job> jobs, fn[Async, r](Job) perform) {
-  Task.scope(() -> Chan.forEach(jobs, (job) -> {
-    _ = Task.spawn(() -> perform(job))
+// Each piece of work is a task of its own, so that a slow edge holds up nothing else.
+_work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
+  Task.scope(() -> Chan.forEach(begun, (one) -> {
+    Work(work) = one
+    _ = Task.spawn(() -> work(give))
     ()
   }))
-}
-
-// The drain writes its public keys when it starts for the first time, and tells nobody.
-_watchDrain[Go, Async](Drain drain, Option<LogDrain> last, fn[Async](News) send) {
-  now = _drainKeys(drain)
-  if now != last { send(DrainIs(now)) }
-  Task.sleep(Time.seconds(1))
-  _watchDrain(drain, now, send)
-}
-
-Option<LogDrain> _drainKeys[Go](Drain drain) {
-  read = (String name) -> try(() -> File.readBytes("${drain.keys}/${name}"))
-  match (read("x25519.pub"), read("kem.pub")) {
-    (Ok(x25519), Ok(kem)) if Bytes.length(x25519) == 32 && Bytes.length(kem) == 1184 ->
-      Some(LogDrain(url = drain.url, x25519, kem)),
-    else -> None
-  }
 }
 
 // A disk that fails stops the program, which starts again from what is there. A WireGuard that
 // fails is put right at the next look, and whoever waits is not told that all is well.
 (Array<Told>, Home) _follow[Following](
-  Running running,
+  Config config,
+  Chan<Work> begun,
   Home before,
-  Event<News, HomeMethod> event
+  Event<Turn, HomeMethod> event
 ) {
-  Running(config, started, jobs) = running
-  Outcome(home, told, jobs = wanted) = Step.step(before, started, Clock.now(), event)
+  Outcome(home, told, begun = beginning) = Step.step(before, Clock.now(), event)
   mapError(NotStored, () -> Store.save(config.places, before, home))
   isInLine = Interface.change(config.interface, Peers.between(before, home))
-  settled = if isInLine && Pairing.isPlacing(home) { _placed(config.interface, home) } else { home }
-  Foldable.forEach(wanted, (job) -> {
-    _ = Chan.send(jobs, job)
+  Foldable.forEach(beginning, (work) -> {
+    _ = Chan.send(begun, work)
     ()
   })
-  (Interface.honest(told, isInLine), settled)
+  (Interface.honest(told, isInLine), Pairing.placed(before, home, Clock.now()))
 }
 
-// Nobody is told of a new key before this has read the interface.
-Home _placed[WireGuard](String interface, Home home) {
-  match WireGuard.read(interface) {
-    Ok(device) -> Pairing.placed(home, device.peers),
-    // The next event tries again.
-    Err(_) -> home
+(Array<Told>, Home) _look[Following](Config config, Chan<Work> begun, Home before) {
+  match Interface.read(config.interface) {
+    Some(device) -> {
+      _ = Interface.change(config.interface, Peers.repairs(before, device.peers))
+      drain = Monad.flatMap(config.drain, _madeBy)
+      _follow(config, begun, before, Happened(Step.looked(device, drain)))
+    },
+    None -> ([], before)
   }
 }
 
-(Array<Told>, Home) _look[Following](Running running, Home before) {
-  interface = running.config.interface
-  match Interface.read(interface) {
-    Some(device) -> {
-      _ = Interface.change(interface, Peers.repairs(before, device.peers))
-      _follow(running, before, Happened(Looked(device)))
-    },
-    None -> ([], before)
+// The public keys that the drain makes when it starts for the first time.
+Option<LogDrain> _madeBy[Go](Drain drain) {
+  read = (String name) -> try(() -> File.readBytes("${drain.keys}/${name}"))
+  match (read("x25519.pub"), read("kem.pub")) {
+    (Ok(x25519), Ok(kem)) if Bytes.length(x25519) == 32 && Bytes.length(kem) == 1184 ->
+      Some(LogDrain(url = drain.url, x25519, kem)),
+    else -> None
   }
 }

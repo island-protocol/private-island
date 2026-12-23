@@ -1,123 +1,102 @@
-/// The members as peers of home's WireGuard: what to change there when home knows something new, or
+/// Home's WireGuard as its state wants it: what to change there when home knows something new, or
 /// finds the interface other than it should be.
+///
+/// Home sets the peers of its members, and the key of the edge's. All else on the interface is the
+/// host's own.
 
-import Island.Home.Home (Home, PairKeys)
+import Island.Home.Home (Home)
 import Island.HomeDialling
-import Island.Roster (Member)
-import Lib.Ip (Endpoint)
+import Island.Links
+import Lib.Ip (Endpoint, Prefix)
 import Lib.Key (Key)
 import Lib.WireGuard (Peer, PeerChange, PeerSettings)
 import Lib.X25519 (PublicKey)
 import Std.Array
-import Std.Map
+import Std.Map (Map)
 import Std.Set
 import Std.Time
 
-/// What the interface needs after home came from one state to another. A member that only got
-/// another name keeps its peer as it is: giving it its address again would drop the packets of that
-/// moment.
+// What matters of a peer. `allowed` is empty for the edge, whose networks are the host's affair.
+type _Link(Option<Key> key, Array<Prefix> allowed)
+
+/// What the interface needs after home came from one state to another.
 Array<PeerChange> between(Home before, Home after) {
-  gone = Array.filter(Map.keys(before.pairs), (key) -> !Map.contains(after.pairs, key))
-  places = Functor.map(Home.members(before), (member) -> (member.publicKey, member.address))
-  moved = Array.filter(Home.members(after), (member) ->
-    !Array.contains(places, (member.publicKey, member.address))
-  )
-  rekeyed = Monad.flatMap(Map.toArray(after.pairs), ((member, keys)) ->
-    match Map.get(before.pairs, member) {
-      Some(old) if old.current != keys.current -> _withKey(after, member, keys),
-      else -> []
+  // A peer that is removed and added again has no session left, so its next handshake is on the new
+  // key.
+  afresh = Map.filter(after.pairs, (member, keys) ->
+    match (keys.trial, Map.get(before.pairs, member)) {
+      (Some(trial), Some(old)) -> trial.isRestarted && old.current != keys.current,
+      else -> False
     }
   )
-  dialled = Monad.flatMap(Map.toArray(after.rounds), ((member, round)) -> {
-    last = Map.get(before.rounds, member)
-    match HomeDialling.target(round) {
-      Some(address) if last != Some(round) -> _dial(member, address),
+  there = Map.filter(_wanted(before), (member, _) -> !Map.contains(afresh, member))
+  Functor.map(Map.keys(afresh), (member) -> RemovePeer(publicKey = member)) ++
+    _changes(after, there) ++
+    Monad.flatMap(Map.toArray(after.rounds), ((member, round)) -> match HomeDialling.target(round) {
+      Some(address) if Map.get(before.rounds, member) != Some(round) -> _dial(member, address),
       else -> []
-    }
-  })
-  Functor.map(gone, (key) -> RemovePeer(publicKey = key)) ++
-    Array.filterMap(moved, (member) -> _whole(after, member)) ++
-    rekeyed ++
-    dialled ++
-    if before.edgeKeys.key == after.edgeKeys.key { [] } else { [_edge(after)] }
+    })
 }
 
-/// What the interface needs when these are its peers. The machines that the host itself configures
-/// are left alone, except for the key of the link to the edge.
+/// What the interface needs when these are its peers.
 Array<PeerChange> repairs(Home home, Array<Peer> peers) {
-  present = Map.fromArray(Functor.map(peers, (peer) -> (peer.publicKey, peer)))
-  members = Home.members(home)
-  keys = Set.fromArray(Functor.map(members, (member) -> member.publicKey))
-  strange =
-    Array.filter(Map.keys(present), (key) -> !Home.isFixed(home, key) && !Set.contains(keys, key))
-  wrong = Array.filter(members, (member) -> {
-    key = Functor.map(Map.get(home.pairs, member.publicKey), (pair) -> pair.current)
-    match Map.get(present, member.publicKey) {
-      Some(peer) -> peer.presharedKey != key || peer.allowed != [Ip.alone(member.address)],
-      None -> True
-    }
+  edge = home.settings.edge.publicKey
+  fixed = home.settings.trust.policy.reservedKeys
+  ours =
+    Array.filter(peers, (peer) -> peer.publicKey == edge || !Set.contains(fixed, peer.publicKey))
+  _changes(
+    home,
+    Map.fromArray(Functor.map(ours, (peer) -> {
+      allowed = if peer.publicKey == edge { [] } else { peer.allowed }
+      (peer.publicKey, _Link(key = peer.presharedKey, allowed))
+    }))
+  )
+}
+
+Map<PublicKey, _Link> _wanted(Home home) {
+  members = Functor.map(Home.members(home), (member) -> {
+    key = Functor.map(Map.get(home.pairs, member.publicKey), (keys) -> keys.current)
+    (member.publicKey, _Link(key, allowed = [Ip.alone(member.address)]))
   })
-  isEdgeWrong = match Map.get(present, home.settings.edge.publicKey) {
-    Some(peer) -> peer.presharedKey != Some(home.edgeKeys.key),
-    None -> False
-  }
-  Functor.map(strange, (key) -> RemovePeer(publicKey = key)) ++
-    Array.filterMap(wrong, (member) -> _whole(home, member)) ++
-    if isEdgeWrong { [_edge(home)] } else { [] }
+  edge = _Link(key = Some(home.edgeKeys.key), allowed = [])
+  Map.fromArray(members ++ [(home.settings.edge.publicKey, edge)])
 }
 
-PeerChange _edge(Home home) {
-  _keyed(home.settings.edge.publicKey, home.edgeKeys.key)
-}
-
-PeerChange _keyed(PublicKey publicKey, Key key) {
-  SetPeer(publicKey, settings = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key)))
-}
-
-Option<PeerChange> _whole(Home home, Member member) {
-  Functor.map(Map.get(home.pairs, member.publicKey), (keys) -> SetPeer(
-    publicKey = member.publicKey,
-    settings = PeerSettings(
-      ...WireGuard.unchanged,
-      presharedKey = Some(keys.current),
-      allowed = Some([Ip.alone(member.address)])
-    )
-  ))
-}
-
-// A peer that is removed and added again has no session left, so its next handshake is on the new
-// key. It keeps the endpoint it was last seen at.
-Array<PeerChange> _withKey(Home home, PublicKey member, PairKeys keys) {
-  isRestarted = match keys.trial {
-    Some(trial) -> trial.isRestarted,
-    None -> False
-  }
-  match Foldable.find(Home.members(home), (one) -> one.publicKey == member) {
-    Some(found) if isRestarted -> [
-      RemovePeer(publicKey = member),
+// Makes of what is there what home wants. A link that only gets another key keeps everything else:
+// giving it its address again would drop the packets of that moment.
+Array<PeerChange> _changes(Home home, Map<PublicKey, _Link> there) {
+  wanted = _wanted(home)
+  gone = Array.filter(Map.keys(there), (key) -> !Map.contains(wanted, key))
+  changed = Map.filter(wanted, (key, link) -> Map.get(there, key) != Some(link))
+  Functor.map(gone, (key) -> RemovePeer(publicKey = key)) ++
+    Functor.map(Map.toArray(changed), ((publicKey, link)) -> {
+      isSamePlace =
+        Functor.map(Map.get(there, publicKey), (old) -> old.allowed) == Some(link.allowed)
+      keyed = PeerSettings(...WireGuard.unchanged, presharedKey = link.key)
+      reading = Links.readingWith(home.links, publicKey)
       SetPeer(
-        publicKey = member,
-        settings = PeerSettings(
-          presharedKey = Some(keys.current),
-          endpoint = Monad.flatMap(Home.peerOf(home, member), (peer) -> peer.endpoint),
-          allowed = Some([Ip.alone(found.address)]),
-          keepalive = None
-        )
+        publicKey,
+        settings = if isSamePlace {
+          keyed
+        } else {
+          PeerSettings(
+            ...keyed,
+            endpoint = Monad.flatMap(reading, (one) -> one.endpoint),
+            allowed = Some(link.allowed)
+          )
+        }
       )
-    ],
-    else -> [_keyed(member, keys.current)]
-  }
+    })
 }
 
 // WireGuard sends one packet at the moment a keepalive is switched on, and that starts a handshake.
 Array<PeerChange> _dial(PublicKey member, Endpoint address) {
-  every = (Int seconds) -> SetPeer(
+  Functor.map([0, 1, 0], (seconds) -> SetPeer(
     publicKey = member,
     settings = PeerSettings(
       ...WireGuard.unchanged,
       endpoint = Some(address),
       keepalive = Some(Time.seconds(seconds))
     )
-  )
-  [every(0), every(1), every(0)]
+  ))
 }

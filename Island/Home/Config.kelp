@@ -3,7 +3,6 @@
 
 import Island.Approval (Trust)
 import Island.Digest (RosterDigest)
-import Island.Directory (Service)
 import Island.Home.Home (Machine, Offered, Settings)
 import Island.Home.Signing (SigningError, SigningKey)
 import Island.Home.Store (Places)
@@ -77,13 +76,11 @@ type Written(
   Option<String> directoryKey,
   Option<OwnTunnel> tunnel,
   Option<Int> prefix,
-  Option<Array<WrittenService>> services,
+  Option<Array<Offered>> services,
   Option<Map<String, Ip>> limited,
   Option<String> name,
   Option<WrittenDrain> drain
 )
-
-type WrittenService(Ip address, String name, String url, Option<Array<String>> limited)
 
 type WrittenDrain(String url, String keys, String members)
 
@@ -145,10 +142,7 @@ Settings _settings(Written written, Prefix island, PrivateKey privateKey) {
     edge = written.edge,
     machines = written.machines,
     limited = getOr(written.limited, Empty.empty()),
-    services = Functor.map(getOr(written.services, []), (one) -> Offered(
-      service = Service(address = one.address, name = one.name, url = one.url),
-      limited = getOr(one.limited, [])
-    )),
+    services = getOr(written.services, []),
     publicPort = written.hubPort,
     rotation = Time.seconds(written.rotateEvery)
   )

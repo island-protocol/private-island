@@ -1,0 +1,86 @@
+/// How home asks others for real: the edge over the island, two services about home's address on the
+/// internet, and `ssh-keygen`.
+
+import Island.EdgeCall (EdgeAccess)
+import Island.Home.Beside (Outside)
+import Island.Ssh.Authority
+import Island.Wire
+import Lib.Command (Commands)
+import Lib.Http (Http)
+import Lib.Ip (Ip)
+import Lib.Rpc (RpcError, Status)
+import Std.Chan (Chan)
+import Std.File
+import Std.String
+import Std.Task
+import Std.Time (Duration)
+
+/// Whom home asks. The services answer with an address and nothing else.
+type Others(EdgeAccess edge, Array<String> addressServices, String sshFolder)
+
+/// How long the edge's stream may be without a word. The edge speaks every 25 seconds.
+Duration silence = Time.seconds(75)
+
+/// How long a service may take to say home's address.
+Duration patience = Time.seconds(10)
+
+/// Handles `Outside`.
+a really[Go, Async, Http, Commands, r](Others others, a fn[Outside, r]() action) {
+  Others(edge, addressServices, sshFolder) = others
+  match action() {
+    Outside.watchPeers(hear) -> _watched(edge, hear),
+    Outside.rotate(request) -> try(() -> EdgeCall.ask(edge, Wire.islandRotate, request)),
+    Outside.confirm(request) -> try(() -> EdgeCall.ask(edge, Wire.islandConfirm, request)),
+    Outside.answer(request) -> try(() -> EdgeCall.ask(edge, Wire.islandAnswer, request)),
+    Outside.publish(request) -> try(() -> EdgeCall.ask(edge, Wire.islandPublish, request)),
+    Outside.sign(request) -> try(() -> EdgeCall.ask(edge, Wire.islandSign, request)),
+    Outside.keep(request) -> try(() -> EdgeCall.ask(edge, Wire.islandKeep, request)),
+    Outside.publicAddresses() -> Task.all(addressServices, 4, _addressFrom),
+    Outside.certificate(order, hosts) -> try(() -> Authority.sign(sshFolder, order, hosts)),
+    Outside.revocationList(wanted) ->
+      try(() -> Authority.list(sshFolder, wanted.serials, wanted.hosts))
+  }
+}
+
+Result<RpcError, ()> _watched[Go, Async](EdgeAccess edge, fn[Async](Wire.WatchPeersResponse) hear) {
+  spoken = Chan.make(1)
+  watch = () -> EdgeCall.watch(edge, Wire.islandWatchPeers, Wire.WatchPeersRequest, (message) -> {
+    hear(message)
+    _ = Chan.send(spoken, ())
+    ()
+  })
+  Task.race(() -> try(watch), () -> _untilSilent(spoken))
+}
+
+Result<RpcError, ()> _untilSilent[Async](Chan<()> spoken) {
+  hasSpoken =
+    Chan.select([Chan.onReceive(spoken, (_) -> True), Chan.onTimeout(silence, () -> False)])
+  if hasSpoken {
+    _untilSilent(spoken)
+  } else {
+    Err(RpcError(status = Unavailable, message = "nothing was heard for ${silence}"))
+  }
+}
+
+// `None` when the service does not answer with an IPv4 address. A `file://` one is for tests.
+Option<Ip> _addressFrom[Go, Async, Http](String service) {
+  text = match String.stripPrefix(service, "file://") {
+    Some(path) -> match try(() -> File.read(path)) {
+      Ok(content) -> Some(content),
+      Err(_) -> None
+    },
+    None -> if String.startsWith(service, "https://") { _fetched(service) } else { None }
+  }
+  match Monad.flatMap(text, (said) -> Ip.parse(String.trim(said))) {
+    Some(ip) if Ip.isV4(ip) -> Some(ip),
+    else -> None
+  }
+}
+
+Option<String> _fetched[Async, Http](String url) {
+  request = Http.Request(method = Http.Get, url, headers = Empty.empty(), body = Empty.empty())
+  match Task.timeout(patience, () -> Http.send(request)) {
+    Some(Ok(response)) if response.status == 200 -> String.fromBytes(response.body),
+    else -> None
+  }
+}

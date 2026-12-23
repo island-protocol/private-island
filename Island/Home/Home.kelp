@@ -6,23 +6,18 @@
 
 import Island.Approval (Approved, SignedRoster, Trust)
 import Island.Calls (Ticket)
-import Island.Directory (Directory, LogDrain, Reader, Service)
+import Island.Directory (Directory, LogDrain, Reader)
 import Island.EdgeKeys (EdgeKeys)
 import Island.HomeDialling (Round)
-import Island.HomeSignature (HomeSignature)
 import Island.Links (Links)
 import Island.Listing (Start)
-import Island.Pool
-import Island.Roster (Member, Policy)
-import Island.Ssh.Certifying (Order)
+import Island.Roster (Member)
 import Island.Ssh.Ledger (Ledger)
 import Island.Streams (Streams)
 import Island.Watching (Watching)
 import Island.Wire
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
-import Lib.MlKem (Encapsulated)
-import Lib.WireGuard (Peer)
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -35,6 +30,7 @@ import Std.Time (Duration, Instant)
 /// `Island.Home.Peers`).
 type Home(
   Settings settings,
+  Instant started,
   /// The roster in force, and all that led to it.
   Option<Approved> approved,
   SortedMap<UInt64, SignedRoster> rosters,
@@ -44,16 +40,17 @@ type Home(
   Map<PublicKey, PairKeys> pairs,
   /// The offers answered lately, by their one-time keys. None is answered twice.
   Map<Bytes, Instant> answered,
-  /// What the interface showed last, and how each link is doing.
-  Array<Peer> peers,
+  /// What the interface showed last, and the port it listens on.
   Links links,
   UInt16 port,
   /// Home's addresses on its own networks.
   Array<Ip> addresses,
+  /// Home's address on the internet, and when to ask for it again.
+  Option<Endpoint> publicAddress,
+  Instant askAt,
   Map<PublicKey, Report> reports,
   /// The members that home is looking for on its own network.
   Map<PublicKey, Round> rounds,
-  PublicAddress publicAddress,
   /// The keys that the log drain made, `None` until it has.
   Option<LogDrain> drain,
   /// The keys of home's own link to the edge.
@@ -62,13 +59,15 @@ type Home(
   Watching edgeStream,
   /// Where the edge last saw home.
   Option<Wire.WatchHubResponse> sighted,
-  /// Whether the edge is being handed rosters that it lacks.
-  Bool isHandingOver,
-  Publishing publishing,
+  /// The directory that the edge was sent last, and when to send the same again.
+  Option<Directory> published,
+  Instant publishAt,
   Streams<Watcher, Directory> watchers,
   /// The SSH certificates that home issued, and the last list of those that count no more.
   Ledger ledger,
-  Option<(Revocation, Wire.RevokedResponse)> revoked
+  Option<(Revocation, Wire.RevokedResponse)> revoked,
+  /// The work that is under way beside the owner.
+  Set<Duty> busy
 )
 
 /// What the operator configures, and the key of home's WireGuard.
@@ -97,8 +96,8 @@ type Settings(
 
 type Machine(PublicKey publicKey, Ip address, Option<String> name)
 
-/// A service, and the limited members that are told of it. All others are.
-type Offered(Service service, Array<String> limited)
+/// A service for everybody, and for the limited members that it names.
+type Offered(Ip address, String name, String url, Option<Array<String>> limited)
 
 /// The key that home shares with a member. A new member gets a random one, which nobody else has,
 /// so no handshake succeeds before the two have paired.
@@ -113,38 +112,14 @@ type PairKeys(
 type Trial(
   /// The key to go back to.
   Key fallback,
+  /// When the kernel had the new one. A later handshake is on it.
   Instant since,
   /// Whether the peer was added afresh with the key, so that every session on another one ended.
-  Bool isRestarted,
-  /// A handshake later than this is on the new key. `None` until the key is in the kernel, when the
-  /// peer was not added afresh.
-  Option<Instant> provenAfter
+  Bool isRestarted
 )
 
 /// What a device last said of itself.
 type Report(Array<Endpoint> candidates, Option<Start> start, Instant at)
-
-/// Home's address on the internet, which two services have to agree on.
-type PublicAddress(
-  Option<Endpoint> known,
-  /// Whether the services are being asked.
-  Bool isAsking,
-  /// Why to ask again once they have answered.
-  Option<String> again,
-  /// When to ask if nothing gives a reason, and whether the last answer was a good one.
-  Instant next,
-  Bool isSettled
-)
-
-/// The directory that the edge has for the members who cannot reach home.
-type Publishing(
-  /// The last one it took.
-  Option<Directory> published,
-  /// The one on its way.
-  Option<Directory> sending,
-  /// One that did not get there, and when to try it again if nothing gives a reason to.
-  Option<(Directory, Instant)> failed
-)
 
 /// A stream of the directory. A device may have several, a command beside the member itself.
 type Watcher(PublicKey reader, Ticket ticket)
@@ -152,64 +127,46 @@ type Watcher(PublicKey reader, Ticket ticket)
 /// What a list of revoked certificates says: their serials, and the hosts of the island.
 type Revocation(Array<UInt64> serials, Array<String> hosts)
 
-/// What takes long and runs beside the owner. What comes of it is an event.
-type Job =
-  /// Follows what the edge tells home.
-  | FollowEdge
-  | AskNewKey
-  | ConfirmKey(UInt64 number)
-  /// Brings the edge the answer to an offer. `before` are the keys to return to if it does not get
-  /// there.
-  | AnswerOffer(PublicKey member, Wire.AnswerRequest answer, Key key, PairKeys before)
-  | Publish(Wire.SignedDirectory directory)
-  /// Hands the edge rosters that it lacks: newer ones in their order, older ones from the latest
-  /// down.
-  | HandOver(Array<SignedRoster> newer, Array<SignedRoster> older)
-  | AskAddress
-  | SignCertificate(Ticket ticket, Order order, Array<String> hosts)
-  | ListRevoked(Ticket ticket, Revocation wanted)
-
-/// The jobs to start once all that follows from an event is on disk and in the kernel.
-effect Jobs {
-  start(Job job)
-}
-
-/// What is drawn at random, or takes a key that home keeps.
-effect Secrets {
-  Key unguessable(),
-  /// A new secret for the owner of the key, and what tells it to them.
-  Encapsulated secretFor(MlKem.PublicKey key),
-  /// Signs with the key of home's directory.
-  HomeSignature sign(Bytes message)
-}
+/// What home has others do. Each is under way once at a time.
+type Duty =
+  | FollowingEdge
+  | Rotating
+  | Publishing
+  | HandingOver
+  | AskingAddress
+  /// Answering the offer that the edge relayed under this number.
+  | Answering(UInt64)
+  | Certifying(Ticket)
+  | ListingRevoked(Ticket)
 
 /// Home where nobody is a member yet, and nothing is known of the world. It is about to open the
 /// stream from the edge.
 Home empty(Settings settings, EdgeKeys edgeKeys, Instant now) {
   Home(
     settings,
+    started = now,
     approved = None,
     rosters = Empty.empty(),
     named = [],
     pairs = Empty.empty(),
     answered = Empty.empty(),
-    peers = [],
     links = Empty.empty(),
     port = 0,
     addresses = [],
+    publicAddress = None,
+    askAt = now,
     reports = Empty.empty(),
     rounds = Empty.empty(),
-    publicAddress =
-      PublicAddress(known = None, isAsking = False, again = None, next = now, isSettled = True),
     drain = None,
     edgeKeys,
     edgeStream = Watching.opened(now),
     sighted = None,
-    isHandingOver = False,
-    publishing = Publishing(published = None, sending = None, failed = None),
+    published = None,
+    publishAt = now,
     watchers = Streams.every(Time.seconds(20)),
     ledger = Empty.empty(),
-    revoked = None
+    revoked = None,
+    busy = Empty.empty()
   )
 }
 
@@ -227,55 +184,13 @@ Array<Member> members(Home home) {
 
 /// The machines other than the edge, which may take part in direct links.
 Array<Machine> takingPart(Home home) {
-  edge = home.settings.edge
-  Array.filter(home.settings.machines, (machine) ->
-    machine.publicKey != edge.publicKey && machine.address != edge.address
-  )
-}
-
-/// Whether the host itself configures the peer.
-Bool isFixed(Home home, PublicKey publicKey) {
-  Set.contains(home.settings.trust.policy.reservedKeys, publicKey)
-}
-
-/// Whether the network allows such a member at all.
-Bool isAdmissible(Policy policy, Member member) {
-  Pool.contains(policy.pool, member.address) &&
-    !Set.contains(policy.reservedKeys, member.publicKey) &&
-    !Set.contains(policy.reservedAddresses, member.address)
+  Array.filter(home.settings.machines, (one) -> one.address != home.settings.edge.address)
 }
 
 /// How the directory looks to this device.
 Reader readerFor(Home home, PublicKey publicKey) {
   addresses = Map.values(home.settings.limited)
   limited = Array.filter(members(home), (member) -> Array.contains(addresses, member.address))
-  Reader(
-    publicKey,
-    hub = home.settings.publicKey,
-    limited = Set.fromArray(Functor.map(limited, (member) -> member.publicKey))
-  )
-}
-
-/// What the interface showed last of a peer.
-Option<Peer> peerOf(Home home, PublicKey publicKey) {
-  Foldable.find(home.peers, (peer) -> peer.publicKey == publicKey)
-}
-
-/// Gives every member a key and forgets what was kept for those who are none any more.
-settleMembers[State<Home>, Secrets]() {
-  home = State.get()
-  keys = Set.fromArray(Functor.map(members(home), (member) -> member.publicKey))
-  added = Array.filter(Set.toArray(keys), (key) -> !Map.contains(home.pairs, key))
-  new = Functor.map(added, (key) ->
-    (key, PairKeys(current = Secrets.unguessable(), proven = None, trial = None))
-  )
-  kept = Map.filter(home.pairs, (key, _) -> Set.contains(keys, key))
-  machines = Functor.map(takingPart(home), (machine) -> machine.publicKey)
-  isKnown = (PublicKey key) -> Set.contains(keys, key) || Array.contains(machines, key)
-  State.update((before) -> Home(
-    ...before,
-    pairs = kept ++ Map.fromArray(new),
-    reports = Map.filter(before.reports, (key, _) -> isKnown(key)),
-    rounds = Map.filter(before.rounds, (key, _) -> isKnown(key))
-  ))
+  keys = Functor.map(limited, (member) -> member.publicKey)
+  Reader(publicKey, hub = home.settings.publicKey, limited = Set.fromArray(keys))
 }
