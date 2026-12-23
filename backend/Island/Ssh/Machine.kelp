@@ -12,7 +12,7 @@ import Island.Wire (CertificateKind)
 import Lib.Command (Commands)
 import Lib.Ip (Endpoint)
 import Lib.Rpc (Address, RpcError)
-import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.Ssh (Certificate, Kind, PublicKey)
 import Lib.Unix
 import Std.Bytes (Bytes)
@@ -98,9 +98,8 @@ a _asking[Go, Async, Fail<RpcError>, r](
   a fn[Authority, Fail<RpcError>, r]() action
 ) {
   target = Target(
-    address = Rpc.Host(host = Ip.format(home.ip), port = home.port),
-    security = Plaintext,
-    source = PrivilegedPort
+    to = FromPrivilegedPort(host = Ip.format(home.ip), port = home.port),
+    security = Plaintext
   )
   Client.connect(target, (connection) -> match action() {
     Authority.revoked() ->

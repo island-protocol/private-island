@@ -2,7 +2,9 @@
 /// the other; every call is a task that sends an event and waits for what comes back.
 
 import Island.Calls (Delivery, Origin, Ticket, Told)
+import Island.EdgeLink
 import Island.Methods (Kind, Method)
+import Lib.Http
 import Lib.Rpc (RpcError, Status)
 import Lib.Rpc.Server (Listen, Route)
 import Std.Array
@@ -36,7 +38,7 @@ serve[Go, Async, Fail<RpcError>, r](
   _ = runState(0, () -> Task.scope(() -> {
     Foldable.forEach(servers, ((listen, methods)) -> {
       routes = Functor.map(methods, (method) -> _route(letters, method))
-      Task.start(() -> Server.serve(listen, Server.defaults, routes, (_) -> Task.forever()))
+      Task.start(() -> Server.serve(listen, Server.usual, routes, (_) -> Task.forever()))
     })
     Task.start(() -> _everySecond(() -> Chan.send(letters, _Look)))
     Foldable.forEach(sources, (source) -> {
@@ -91,7 +93,8 @@ _own[Go, Async, r](
 Route<[State<Int>]> _route(Chan<_Letter<e, Method<i, t, q>>> letters, Method<i, t, q> method) {
   called = (Server.Call call, Bytes request) -> {
     origin = match call.caller {
-      Server.Remote(from) -> Network(from, proof = getOr(Map.get(call.headers, "island-call"), "")),
+      Server.Remote(from) ->
+        Network(from, proof = getOr(Http.valueOf(call, EdgeLink.headers.islandCall), "")),
       Server.Local -> OwnSocket
     }
     (Ticket ticket) -> Called(ticket, origin, method, request)

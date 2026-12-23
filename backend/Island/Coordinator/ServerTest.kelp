@@ -11,7 +11,7 @@ import Island.Wire
 import Lib.Ip (Endpoint)
 import Lib.MlKem
 import Lib.Rpc (Address, RpcError, Status)
-import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
+import Lib.Rpc.Client (Connection, Destination, Options, Security, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
@@ -55,7 +55,7 @@ aRefusalReachesTheCaller[Test, Go, Async]() {
 Result<RpcError, a> asked[Go, Async](a fn[Go, Async, Fail<RpcError>](Connection) question) {
   answered = try(() -> File.temporary((folder) -> {
     socket = "${folder}/admin.sock"
-    target = Target(address = Socket(socket), security = Plaintext, source = AnyPort)
+    target = Target(to = At(Socket(socket)), security = Plaintext)
     Task.race(
       () -> {
         serve(folder, socket)

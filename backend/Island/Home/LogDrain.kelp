@@ -57,7 +57,7 @@ run[Go, Async, Http, Clock, Log, Fail<Trouble>](String path) {
   listen = Plain(Endpoint(ip = config.host, port = config.port))
   route = Server.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
   with Trouble.saying(Rpc.errorMessage)
-  Server.serve(listen, Server.defaults, [route], (_) -> Task.forever())
+  Server.serve(listen, Server.usual, [route], (_) -> Task.forever())
 }
 
 /// Opens a batch and hands its lines to the log store.

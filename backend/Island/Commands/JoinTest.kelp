@@ -20,7 +20,7 @@ import Lib.Certificate (Certificate, Identity)
 import Lib.Ip (Endpoint)
 import Lib.MlKem
 import Lib.Rpc (Address, RpcError)
-import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
+import Lib.Rpc.Client (Connection, Options, Security, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite)
@@ -144,9 +144,8 @@ withEdge[Test, Go, Async](Bool hasTls, fn[Test, Go, Async](Running) action) {
       () -> {
         ServerTest.waitFor("${folder}/admin.sock")
         TestServer.waitFor(Target(
-          address = Host(host = "127.0.0.1", port),
-          security = if hasTls { Pinned(certificate) } else { Plaintext },
-          source = AnyPort
+          to = Client.At(Host(host = "127.0.0.1", port)),
+          security = if hasTls { Pinned(certificate) } else { Plaintext }
         ))
         action(Running(folder, settings))
       }
@@ -215,8 +214,7 @@ Network networkOf(Settings settings, Destination enrolment, Bytes.Bytes certific
 }
 
 Wire.InviteResponse invite[Go, Async](Running edge) {
-  target =
-    Target(address = Socket("${edge.folder}/admin.sock"), security = Plaintext, source = AnyPort)
+  target = Target(to = Client.At(Socket("${edge.folder}/admin.sock")), security = Plaintext)
   request = Wire.InviteRequest(pin = True, address = "", slot = "")
   answer = try(() -> Client.connect(target, (connection) ->
     Client.call(connection, Wire.islandInvite, request, ServerTest.options)

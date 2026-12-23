@@ -21,7 +21,7 @@ import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.MlDsa
 import Lib.Rpc (Address)
-import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.WireGuard (WireGuard)
 import Lib.X25519 (PublicKey)
@@ -166,11 +166,8 @@ Option<Bytes> _run[Working](
     home = hub.address,
     port = hub.port,
     edge = Some(EdgeAccess(address = edge.address, port = edge.port, security, base)),
-    enrolment = Some(Target(
-      address = Host(host = edge.enrolment.host, port = edge.enrolment.port),
-      security,
-      source = AnyPort
-    ))
+    enrolment =
+      Some(Target(to = At(Host(host = edge.enrolment.host, port = edge.enrolment.port)), security))
   )
   (settings, EdgePins(publicKey = edge.publicKey, base, canRejoin = True), access)
 }
