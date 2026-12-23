@@ -1,9 +1,17 @@
 name: compare
 
-# A machine test several times, with a program from here and without. It measures
-# times, so one run does not tell a difference from chance.
+# Machine tests many times over: whether one passes every time, and whether it does so
+# with private island's programs alone. They measure times, so one run does not tell a
+# fault from chance.
 on:
   workflow_dispatch:
+    inputs:
+      tests:
+        description: Machine tests, as a JSON list. `haskell-island` has no program from here.
+        default: '["member-island", "all-island"]'
+      runs:
+        description: The runs of each, as a JSON list
+        default: "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]"
 
 permissions:
   contents: read
@@ -15,8 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [coordinator-island, haskell-island]
-        run: [1, 2, 3, 4, 5, 6]
+        test: ${{ fromJSON(inputs.tests) }}
+        run: ${{ fromJSON(inputs.runs) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31

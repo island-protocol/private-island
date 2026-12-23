@@ -21,13 +21,14 @@
     }:
     let
       inherit (kelp.inputs) nixpkgs;
+      mains = {
+        island-coordinator = "Coordinator";
+        island-agent = "HomeAgent";
+        island = "Island";
+      };
       project = kelp.lib.project {
         src = ./.;
-        main = {
-          island-coordinator = "Coordinator";
-          island-agent = "HomeAgent";
-          island = "Island";
-        };
+        main = mains;
         testFiles = pkgs: {
           "vectors.json" = protocol.lib.vectors;
           # Home certifies with it, and the tests do so for real.
@@ -36,11 +37,18 @@
       };
       # `nix build .#machineTests.<part>-<test>`. Not among the checks: they take
       # virtual machines and private island's Haskell, and CI runs them apart.
-      machineTests = import ./nix/machine-tests.nix {
-        inherit private-island;
-        system = "x86_64-linux";
-        packages = project.packages.x86_64-linux;
-      };
+      machineTestsOf =
+        packages:
+        import ./nix/machine-tests.nix {
+          inherit packages private-island;
+          system = "x86_64-linux";
+        };
+      programs = project.packages.x86_64-linux;
+      machineTests = machineTestsOf programs;
+      # The same with the programs as they are released: optimised, and each built as a whole.
+      releaseTests = machineTestsOf (
+        programs // builtins.mapAttrs (name: _: programs."${name}-release") mains
+      );
       messages =
         system:
         import ./nix/messages.nix {
@@ -50,7 +58,7 @@
     in
     project
     // {
-      inherit machineTests;
+      inherit machineTests releaseTests;
       checks = builtins.mapAttrs (
         system: checks: checks // { messages = (messages system).check; }
       ) project.checks;

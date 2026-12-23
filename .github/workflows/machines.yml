@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      programs:
+        description: The programs as they are built every day, or as they are released
+        type: choice
+        options: [machineTests, releaseTests]
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ permissions:
 # One run at a time goes on to its end, and of the pushes meanwhile only the last gets
 # one: nobody needs the result of a commit that is no longer the newest.
 concurrency:
-  group: machines-${{ github.ref }}
+  group: machines-${{ github.ref }}-${{ inputs.programs || 'machineTests' }}
   cancel-in-progress: false
 
 jobs:
@@ -42,4 +47,4 @@ jobs:
         with:
           name: island-vpn
           skipPush: true
-      - run: nix build --print-build-logs --no-link .#machineTests.${{ matrix.test }}
+      - run: nix build --print-build-logs --no-link .#${{ inputs.programs || 'machineTests' }}.${{ matrix.test }}
