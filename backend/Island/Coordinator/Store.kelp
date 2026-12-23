@@ -11,7 +11,7 @@ import Island.Wire
 import Lib.Ip (Ip)
 import Lib.Key (Key)
 import Lib.Protobuf (ProtobufError)
-import Lib.Sqlite (Column, Schema, Sqlite, SqliteError, Stored, Table)
+import Lib.Sqlite (Schema, Sqlite, SqliteError, Stored, Table)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -39,23 +39,20 @@ type _Member(
   Instant rejoined
 )
 
-Table<PublicKey, _Member, Each<Column, _Member>> _members =
+Table<PublicKey, _Member> _members =
   Sqlite.table("members", (member) -> member.publicKey) |> Sqlite.unique((member) -> member.address)
 
 type _Roster(Int version, Bytes signed)
 
-Table<Int, _Roster, Each<Column, _Roster>> _rosters =
-  Sqlite.table("rosters", (roster) -> roster.version)
+Table<Int, _Roster> _rosters = Sqlite.table("rosters", (roster) -> roster.version)
 
 type _Offer(Bytes fingerprint, Bytes offered)
 
-Table<Bytes, _Offer, Each<Column, _Offer>> _offers =
-  Sqlite.table("lock_offers", (offer) -> offer.fingerprint)
+Table<Bytes, _Offer> _offers = Sqlite.table("lock_offers", (offer) -> offer.fingerprint)
 
 type _Network(NetworkDigest digest, Bytes network, Bool first)
 
-Table<NetworkDigest, _Network, Each<Column, _Network>> _networks =
-  Sqlite.table("networks", (network) -> network.digest)
+Table<NetworkDigest, _Network> _networks = Sqlite.table("networks", (network) -> network.digest)
 
 Schema schema = Sqlite.schema((_members, _rosters, _offers, _networks))
 

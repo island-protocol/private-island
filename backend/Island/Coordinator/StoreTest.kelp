@@ -8,7 +8,7 @@ import Island.Name (Name)
 import Island.TestKeys
 import Lib.Ip (Ip)
 import Lib.Key (Key)
-import Lib.Sqlite (Column, SqliteError, Table)
+import Lib.Sqlite (SqliteError, Table)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -75,7 +75,7 @@ type _Member(
   Int rejoined
 )
 
-Table<PublicKey, _Member, Each<Column, _Member>> _members =
+Table<PublicKey, _Member> _members =
   Sqlite.table("members", (member) -> member.publicKey) |> Sqlite.unique((member) -> member.address)
 
 aDatabaseThatAnEarlierVersionBroughtUpToDateIsRead[Test, Go, Async]() {
