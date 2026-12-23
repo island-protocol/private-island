@@ -1,4 +1,4 @@
-module github.com/island-protocol/kelp-island
+module github.com/island-protocol/private-island/backend
 
 go 1.27
 

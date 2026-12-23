@@ -5,7 +5,7 @@ import Island.Desktop.Config (Config)
 import Lib.Flags (Stopped)
 import Std.Time
 
-// As private island's NixOS module and its installed unit start it.
+// As the NixOS module and its installed unit start it.
 theHelperStartsAsItsUnitsSay[Test, Go]() {
   Test.assertEqual(Ok(Run(Config.usual)), read(["run", "--group", "island"]))
   Test.assertEqual(

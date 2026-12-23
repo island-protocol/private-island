@@ -1,4 +1,4 @@
-/// The configuration file as private island's NixOS module writes it.
+/// The configuration file as the NixOS module writes it.
 
 import Island.Coordinator.Config (ConfigError)
 import Island.TestKeys

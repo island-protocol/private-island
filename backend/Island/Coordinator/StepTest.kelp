@@ -1,4 +1,4 @@
-/// What the coordinator promises, as the protocol's SPEC.md and private island's docs/reactive.md
+/// What the coordinator promises, as the protocol's SPEC.md and docs/reactive.md
 /// state it. Every call here is a real message with a real proof.
 
 import Island.Approval (SignedRoster)

@@ -1,31 +1,16 @@
 {
   config,
+  kelp,
   protocol,
   pkgs,
   ...
 }:
 let
-  hp = pkgs.haskellPackages;
+  tools = kelp.packages.${pkgs.stdenv.hostPlatform.system};
+
   protoSource = protocol.lib.proto;
 
   protoFiles = "island/v1/island.proto";
-
-  proto-hs =
-    pkgs.runCommand "island-proto-hs"
-      {
-        nativeBuildInputs = [
-          pkgs.protobuf
-          hp.proto-lens-protoc
-        ];
-      }
-      ''
-        mkdir -p "$out"
-        protoc \
-          --plugin=protoc-gen-haskell=${hp.proto-lens-protoc}/bin/proto-lens-protoc \
-          --haskell_out="$out" \
-          -I ${protoSource} \
-          ${protoFiles}
-      '';
 
   proto-dart =
     pkgs.runCommand "island-proto-dart"
@@ -40,19 +25,40 @@ let
         protoc --dart_out=grpc:"$out" -I ${protoSource} ${protoFiles}
       '';
 
+  proto-kelp =
+    pkgs.runCommand "island-proto-kelp"
+      {
+        nativeBuildInputs = [
+          pkgs.protobuf
+          tools.kelp
+          tools.protoc-gen-kelp
+        ];
+      }
+      ''
+        protoc -I ${protoSource} --kelp_out=. --kelp_opt=types=${../backend/Island/Wire.types} ${protoFiles}
+        kelp fmt Island/V1/Island.kelp
+        mkdir -p "$out"
+        cp Island/V1/Island.kelp "$out/Wire.kelp"
+      '';
 in
 {
-  flake.packages = { inherit proto-hs proto-dart; };
+  flake.packages = { inherit proto-dart proto-kelp; };
+
+  # The backend's messages are committed, so that Kelp's own commands work in backend/.
+  flake.output.checks.messages-check = pkgs.runCommandLocal "messages-check" { } ''
+    diff -u ${../backend/Island/Wire.kelp} ${proto-kelp}/Wire.kelp || {
+      echo "the protocol's messages changed: nix run .#codegen" >&2
+      exit 1
+    }
+    touch $out
+  '';
 
   tasks.codegen = {
-    description = "Materialise the generated protobuf code into the tree for editors";
+    description = "Write the generated protobuf code into the tree: the backend's, which is committed, and the app's, for editors";
     body = ''
       set -euo pipefail
       cd "$(${pkgs.git}/bin/git rev-parse --show-toplevel)"
-      rm -rf backend/proto/gen
-      mkdir -p backend/proto/gen
-      cp -r ${config.flake.packages.proto-hs}/Proto backend/proto/gen/
-      chmod -R u+w backend/proto/gen
+      install -m 644 ${config.flake.packages.proto-kelp}/Wire.kelp backend/Island/Wire.kelp
       rm -rf mobile/lib/gen
       mkdir -p mobile/lib/gen
       cp -r ${config.flake.packages.proto-dart}/. mobile/lib/gen/

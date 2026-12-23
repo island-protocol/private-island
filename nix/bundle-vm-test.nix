@@ -21,9 +21,10 @@ let
   '';
   join = fixtures.joinWith "/root/island";
   copied = "cp ${bundles}/* /root/ && chmod 755 /root/island*";
-  untouched =
-    unit:
-    "pid=$(systemctl show -p MainPID --value ${unit}) && [ $pid != 0 ] && grep -q ld-linux /proc/$pid/maps && ! grep -q /nix/store /proc/$pid/maps";
+  # The unit runs this file, with nothing of the machine's Nix store in it.
+  alone =
+    unit: path:
+    "pid=$(systemctl show -p MainPID --value ${unit}) && [ \"$(readlink /proc/$pid/exe)\" = ${path} ] && ! grep -q /nix/store /proc/$pid/maps";
   wg = "${pkgs.wireguard-tools}/bin/wg";
 
   edgeSecret = pkgs.writeText "island-edge-key" fixtures.edgePrivate;
@@ -81,10 +82,15 @@ in
               edge.succeed("${wg} show island allowed-ips | grep -F '${hubKey}' | grep -q '10.20.0.1/32'")
               edge.succeed("systemctl show -p ProtectSystem --value island-coordinator | grep -qx strict")
               edge.succeed("systemctl show -p NoNewPrivileges --value island-coordinator | grep -qx yes")
+              edge.succeed("systemctl show -p LimitCORE --value island-coordinator | grep -qx 0")
               edge.succeed("[ \"$(stat -c %a /var/lib/island)\" = 700 ] && [ \"$(stat -c %a /etc/island/coordinator.json)\" = 600 ]")
               edge.wait_for_file("/var/lib/island/enrolment-kem/kem.pub")
-              edge.succeed("cmp /root/island-coordinator /usr/local/bin/island-coordinator && head -1 /usr/local/bin/island-coordinator | grep -qx '#!/bin/sh'")
-              edge.succeed("${untouched "island-coordinator"}")
+              edge.succeed("cmp /root/island-coordinator /usr/local/bin/island-coordinator")
+              edge.succeed("${alone "island-coordinator" "/usr/local/bin/island-coordinator"}")
+
+          with subtest("install says what is missing"):
+              out = edge.fail("/root/island-coordinator install --hub-address 10.20.0.1 < /dev/null 2>&1")
+              assert "--pool-first is needed" in out, out
 
           with subtest("install brings up the agent, which dials the edge"):
               hub.succeed("mkdir -p /etc/island /run/island-test && cp ${linkKey} /etc/island/link.psk && cp ${hubSecret} /etc/island/agent.key && chmod 600 /etc/island/*")
@@ -107,7 +113,7 @@ in
               hub.succeed("[ \"$(stat -c %a /var/lib/island-agent)\" = 700 ] && [ \"$(stat -c %a /etc/island/agent.json)\" = 600 ]")
               hub.succeed("systemctl show -p MemoryMax --value island-agent | grep -qx 536870912")
               hub.succeed("cmp /root/island-agent /usr/local/bin/island-agent")
-              hub.succeed("${untouched "island-agent"}")
+              hub.succeed("${alone "island-agent" "/usr/local/bin/island-agent"}")
 
           with subtest("a member enrols with the bundled CLI, is approved and reaches the hub"):
               kem = edge.succeed("base64 -w0 /var/lib/island/enrolment-kem/kem.pub").strip()
@@ -128,7 +134,7 @@ in
               member.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
               member.wait_until_succeeds("journalctl -u island-follow | grep -q 'paired with the hub'", timeout=90)
               hub.wait_until_succeeds("grep -q ' member.island$' /var/lib/island-names/members", timeout=30)
-              member.succeed("${untouched "island-follow"}")
+              member.succeed("${alone "island-follow" "/root/island"}")
 
           with subtest("the bundled tunnel helper installs itself and serves the group island alone"):
               member.succeed("useradd -m dana && useradd -m erin && install -D -m 755 /root/island-linux /opt/island/island-linux")
@@ -143,7 +149,7 @@ in
               member.succeed("echo '{\"call\":\"kemKeyPair\"}' | runuser -u dana -- /usr/local/bin/island tunneld call | grep -q '\"reply\":\"kemKeyPair\"'")
               member.succeed("echo '{\"call\":\"keyPair\"}' | runuser -u dana -- /opt/island/island-linux tunneld call | grep -q '\"reply\":\"keyPair\"'")
               member.fail("echo '{\"call\":\"keyPair\"}' | runuser -u erin -- /usr/local/bin/island tunneld call")
-              member.succeed("${untouched "island-tunnel"}")
+              member.succeed("${alone "island-tunnel" "/usr/local/bin/island"}")
               member.succeed("runuser -u dana -- /opt/island/island-linux desktop && grep -qx 'Exec=\"/opt/island/island-linux\"' /home/dana/.local/share/applications/${config.flake.packages.linux-app.appId}.desktop")
 
           with subtest("the services stop on SIGTERM within seconds and start again"):

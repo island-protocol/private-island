@@ -1,0 +1,62 @@
+name: Machines
+
+# Machine tests besides those of the CI: with the everyday build of the programs, with one part of
+# the island on them and the others on the programs before Kelp, or one test many times over. They
+# measure times, so one run does not tell a fault from chance.
+on:
+  push:
+    branches: ["proof-*"]
+  workflow_dispatch:
+    inputs:
+      sets:
+        description: Which programs, as a JSON list. `checks` are those that a host gets.
+        default: '["everyday", "mixed"]'
+      tests:
+        description: The tests, as a pattern for their names
+        default: ".*"
+      runs:
+        description: The runs of each, as a JSON list
+        default: "[1]"
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      tests: ${{ steps.list.outputs.tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+      - id: list
+        env:
+          SETS: ${{ inputs.sets || '["everyday", "mixed"]' }}
+          TESTS: ${{ inputs.tests || '.*' }}
+        run: |
+          for set in $(jq -r '.[]' <<< "$SETS"); do
+            case $set in
+              checks) at=checks.x86_64-linux ;;
+              *) at=legacyPackages.x86_64-linux.$set ;;
+            esac
+            nix eval --json ".#$at" --apply builtins.attrNames |
+              jq --arg at "$at" --arg tests "$TESTS" '.[] | select(endswith("-vm")) | select(test($tests)) | "\($at).\(.)"'
+          done | jq -sc . | sed 's/^/tests=/' >> "$GITHUB_OUTPUT"
+
+  test:
+    name: ${{ matrix.test }} ${{ matrix.run }}
+    needs: list
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.list.outputs.tests) }}
+        run: ${{ fromJSON(inputs.runs || '[1]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
+        with:
+          name: island-vpn
+          skipPush: true
+      - run: nix build -L --no-link .#${{ matrix.test }}

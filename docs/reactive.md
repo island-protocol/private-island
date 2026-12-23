@@ -192,4 +192,4 @@ its ladder (clock 7).
 
 Every timer in the app, the agent, the coordinator, the machine and the tunnels is either gone or listed above with
 its reason; the wake test passes in CI; the apps are released and installed;
-home, netcup and forge run the new servers.
+every host runs the new servers.

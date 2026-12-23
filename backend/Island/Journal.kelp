@@ -1,6 +1,6 @@
 /// The log of a program that systemd runs: one plain line for each entry on standard error, which
-/// the journal dates. Operators and private island's machine tests read these lines, so they stay
-/// the ones that the Haskell programs write.
+/// the journal dates. Operators and the machine tests read these lines, so they stay the ones
+/// that the Haskell programs wrote.
 
 import Std.Log (Log)
 import Std.Process

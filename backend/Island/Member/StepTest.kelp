@@ -1,4 +1,4 @@
-/// What a member and a machine promise, as the protocol's SPEC.md and private island's
+/// What a member and a machine promise, as the protocol's SPEC.md and this repository's
 /// docs/reactive.md state it. Every message is a real one, and time is an argument.
 
 import Island.Directory

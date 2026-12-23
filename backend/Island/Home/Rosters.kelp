@@ -104,7 +104,7 @@ Bool _isInForce[State<Home>, Secrets, Log](Option<Wire.SignedRoster> roster) {
 
 String _words(NotTaken reason) {
   match reason {
-    // The word is private island's, which its operators look for.
+    // Operators look for this word.
     Refused(NeedsSecondSignature) -> "Incomplete: one more trusted key has to sign",
     Refused(refusal) -> "${refusal}",
     Malformed(error) -> "${error}"

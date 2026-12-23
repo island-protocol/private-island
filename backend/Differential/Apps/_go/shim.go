@@ -1,6 +1,6 @@
 //go:build go1.21
 
-// Package todaytests runs the tests that private island has for its Go, as they
+// Package todaytests runs the tests that the apps have for their Go, as they
 // are, against the Kelp library: this file has the names they use.
 package todaytests
 
