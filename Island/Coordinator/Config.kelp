@@ -14,7 +14,7 @@ import Lib.Hex
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key (Key)
 import Lib.MlKem (StoredKey)
-import Lib.Rpc (Listen)
+import Lib.Rpc.Server (Listen)
 import Lib.X25519 (PublicKey)
 import Std.Bytes
 import Std.File (FileError)

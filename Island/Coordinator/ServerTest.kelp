@@ -10,7 +10,9 @@ import Island.TestKeys
 import Island.Wire
 import Lib.Ip (Endpoint)
 import Lib.MlKem
-import Lib.Rpc (Address, Connection, Listen, Options, RpcError, Security, SourcePort, Status, Target)
+import Lib.Rpc (Address, RpcError, Status)
+import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
+import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
 import Lib.WireGuard (Device, WireGuard)
@@ -22,7 +24,7 @@ import Std.Task
 import Std.Time (Clock)
 
 theEdgesOwnCommandLineInvites[Test, Go, Async]() {
-  invitation = asked((connection) -> Rpc.call(
+  invitation = asked((connection) -> Client.call(
     connection,
     Wire.islandInvite,
     Wire.InviteRequest(pin = True, address = "", slot = ""),
@@ -36,7 +38,7 @@ theEdgesOwnCommandLineInvites[Test, Go, Async]() {
 }
 
 aRefusalReachesTheCaller[Test, Go, Async]() {
-  revoked = asked((connection) -> Rpc.call(
+  revoked = asked((connection) -> Client.call(
     connection,
     Wire.islandRevoke,
     Wire.RevokeRequest(publicKey = TestKeys.publicKey(99)),
@@ -60,7 +62,7 @@ Result<RpcError, a> asked[Go, Async](a fn[Go, Async, Fail<RpcError>](Connection)
       },
       () -> {
         waitFor(socket)
-        try(() -> Rpc.connect(target, question))
+        try(() -> Client.connect(target, question))
       }
     )
   }))
@@ -119,4 +121,4 @@ a pretending[Go, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r](
   }))
 }
 
-Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(20)))
+Options options = Options(...Client.usual, deadline = Some(Time.seconds(20)))

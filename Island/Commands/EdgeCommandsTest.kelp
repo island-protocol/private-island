@@ -17,7 +17,7 @@ import Lib.Base64
 import Lib.Flags (Argument)
 import Lib.Ip (Endpoint)
 import Lib.MlKem
-import Lib.Rpc (Listen)
+import Lib.Rpc.Server (Listen)
 import Lib.Sqlite
 import Lib.X25519
 import Std.Array

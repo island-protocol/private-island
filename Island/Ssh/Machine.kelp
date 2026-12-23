@@ -11,7 +11,8 @@ import Island.Trouble (Trouble)
 import Island.Wire (CertificateKind)
 import Lib.Command (Commands)
 import Lib.Ip (Endpoint)
-import Lib.Rpc (Address, RpcError, Security, SourcePort, Target)
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Security, SourcePort, Target)
 import Lib.Ssh (Certificate, Kind, PublicKey)
 import Lib.Unix
 import Std.Bytes (Bytes)
@@ -104,11 +105,11 @@ a _asking[Go, Async, Fail<RpcError>, r](
     security = Plaintext,
     source = PrivilegedPort
   )
-  Rpc.connect(target, (connection) -> match action() {
+  Client.connect(target, (connection) -> match action() {
     Authority.revoked() ->
-      try(() -> Rpc.call(connection, Wire.hubRevoked, Wire.RevokedRequest, Rpc.usual)),
+      try(() -> Client.call(connection, Wire.hubRevoked, Wire.RevokedRequest, Client.usual)),
     Authority.certify(request) ->
-      try(() -> Rpc.call(connection, Wire.hubCertify, request, Rpc.usual))
+      try(() -> Client.call(connection, Wire.hubCertify, request, Client.usual))
   })
 }
 

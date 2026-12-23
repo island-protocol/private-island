@@ -13,7 +13,8 @@ import Lib.Http (Http)
 import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem (StoredKey)
 import Lib.Protobuf
-import Lib.Rpc (Listen, RpcError, Status)
+import Lib.Rpc (RpcError, Status)
+import Lib.Rpc.Server (Listen)
 import Lib.Unix
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
@@ -54,9 +55,9 @@ run[Go, Async, Http, Clock, Log, Fail<Trouble>](String path) {
   keys = loadKeys(config.keys)
   Log.info("the log drain listens on ${config.host}:${config.port}", [])
   listen = Plain(Endpoint(ip = config.host, port = config.port))
-  route = Rpc.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
+  route = Server.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
   Trouble.saying(Rpc.errorMessage, () ->
-    Rpc.serve(listen, Rpc.defaults, [route], (_) -> Task.forever())
+    Server.serve(listen, Server.defaults, [route], (_) -> Task.forever())
   )
 }
 

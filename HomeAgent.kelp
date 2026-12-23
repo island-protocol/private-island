@@ -25,7 +25,7 @@ import Lib.Ip
 import Lib.Key
 import Lib.MlKem
 import Lib.Network (Interface)
-import Lib.Rpc (Security)
+import Lib.Rpc.Client (Security)
 import Lib.WireGuard (Device, WireGuard)
 import Lib.X25519 (PrivateKey)
 import Linux.OwnInterface

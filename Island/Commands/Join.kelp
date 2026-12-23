@@ -24,7 +24,8 @@ import Lib.Ip (Ip, Prefix)
 import Lib.Key (Key)
 import Lib.MlKem (Encapsulated, OneTimeKey, PublicKey)
 import Lib.Protobuf (Message, ProtobufError)
-import Lib.Rpc (Address, RpcError, Security, SourcePort, Status, Target, Unary)
+import Lib.Rpc (Address, RpcError, Status, Unary)
+import Lib.Rpc.Client (Security, SourcePort, Target)
 import Lib.Sealing
 import Lib.X25519
 import Std.Bytes (Bytes)
@@ -278,5 +279,5 @@ a _call[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   q request
 ) {
   target = Target(address = Host(host = edge.host, port = edge.port), security, source = AnyPort)
-  Rpc.connect(target, (connection) -> Rpc.call(connection, method, request, Rpc.usual))
+  Client.connect(target, (connection) -> Client.call(connection, method, request, Client.usual))
 }

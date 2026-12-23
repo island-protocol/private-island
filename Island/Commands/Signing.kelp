@@ -15,7 +15,8 @@ import Island.RosterMessage
 import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Bip39 (PhraseError)
-import Lib.Rpc (Address, RpcError, Security, SourcePort, Target)
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Security, SourcePort, Target)
 import Std.Bytes (Bytes)
 import Std.File
 import Std.Json
@@ -112,12 +113,15 @@ a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
     source = AnyPort
   )
   match action() {
-    Rosters.history(after) -> try(() -> Rpc.connect(target, (connection) ->
-      Rpc.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), Rpc.usual)
+    Rosters.history(after) -> try(() -> Client.connect(target, (connection) ->
+      Client.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), Client.usual)
     )),
-    Rosters.deliver(roster) -> try(() -> Rpc.connect(target, (connection) ->
-      Rpc.call(connection, Wire.hubDeliver, Wire.DeliverRequest(roster = Some(roster)), Rpc.usual)
-    ))
+    Rosters.deliver(roster) -> try(() -> Client.connect(target, (connection) -> Client.call(
+      connection,
+      Wire.hubDeliver,
+      Wire.DeliverRequest(roster = Some(roster)),
+      Client.usual
+    )))
   }
 }
 

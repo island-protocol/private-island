@@ -19,7 +19,9 @@ import Lib.Base64
 import Lib.Certificate (Certificate, Identity)
 import Lib.Ip (Endpoint)
 import Lib.MlKem
-import Lib.Rpc (Address, Connection, Listen, Options, RpcError, Security, SourcePort, Target)
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
+import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite)
 import Lib.WireGuard (Device, WireGuard)
@@ -219,8 +221,8 @@ Wire.InviteResponse invite[Go, Async](Running edge) {
   target =
     Target(address = Socket("${edge.folder}/admin.sock"), security = Plaintext, source = AnyPort)
   request = Wire.InviteRequest(pin = True, address = "", slot = "")
-  answer = try(() -> Rpc.connect(target, (connection) ->
-    Rpc.call(connection, Wire.islandInvite, request, ServerTest.options)
+  answer = try(() -> Client.connect(target, (connection) ->
+    Client.call(connection, Wire.islandInvite, request, ServerTest.options)
   ))
   match answer {
     Ok(invitation) -> invitation,

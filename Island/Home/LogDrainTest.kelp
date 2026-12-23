@@ -9,7 +9,8 @@ import Island.Wire
 import Lib.Http (Http, Request)
 import Lib.MlKem (Encapsulated)
 import Lib.Protobuf
-import Lib.Rpc (Address, RpcError, Security, SourcePort, Status, Target)
+import Lib.Rpc (Address, RpcError, Status)
+import Lib.Rpc.Client (Security, SourcePort, Target)
 import Lib.Sealing
 import Lib.X25519
 import Std.Array
@@ -72,8 +73,8 @@ aBatchComesOverTheNetwork[Test, Go, Async]() {
       () -> unreachable("the drain stopped: ${try(() -> LogDrain.run("${folder}/drain.json"))}"),
       () -> {
         TestServer.waitFor(target)
-        try(() -> Rpc.connect(target, (connection) ->
-          Rpc.call(connection, Wire.logsShip, sealedFor(keys), Rpc.usual)
+        try(() -> Client.connect(target, (connection) ->
+          Client.call(connection, Wire.logsShip, sealedFor(keys), Client.usual)
         ))
       }
     ))

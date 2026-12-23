@@ -1,7 +1,8 @@
 /// Servers of a test, which need a moment to start.
 
 import Island.Wire
-import Lib.Rpc (Options, RpcError, Status, Target)
+import Lib.Rpc (RpcError, Status)
+import Lib.Rpc.Client (Options, Target)
 import Std.Task
 import Std.Time
 
@@ -11,9 +12,9 @@ waitFor[Go, Async](Target target) {
 }
 
 _waitFor[Go, Async](Target target, Int tries) {
-  options = Options(...Rpc.usual, deadline = Some(Time.seconds(5)))
-  answered = try(() -> Rpc.connect(target, (connection) ->
-    Rpc.call(connection, Wire.hubCurrent, Wire.CurrentRequest, options)
+  options = Options(...Client.usual, deadline = Some(Time.seconds(5)))
+  answered = try(() -> Client.connect(target, (connection) ->
+    Client.call(connection, Wire.hubCurrent, Wire.CurrentRequest, options)
   ))
   match answered {
     Err(RpcError(status = Unavailable, message)) -> {

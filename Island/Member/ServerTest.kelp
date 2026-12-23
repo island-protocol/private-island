@@ -13,7 +13,9 @@ import Island.TestWireGuard
 import Island.Wire
 import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem
-import Lib.Rpc (Address, Listen, Route, Security, SourcePort, Target)
+import Lib.Rpc (Address)
+import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Server as RpcServer (Listen, Route)
 import Lib.WireGuard (Device, Peer, WireGuard)
 import Lib.X25519 (PublicKey)
 import Std.Log (Log)
@@ -23,7 +25,9 @@ import Std.Time (Clock)
 aMemberPairsWithHomeAndDialsANeighbour[Test, Go, Async]() {
   local = TestKeys.found(Ip.parse("127.0.0.1"))
   listen = Plain(Endpoint(ip = local, port = 0))
-  served = try(() -> Rpc.serve(listen, Rpc.defaults, played, (address) -> dialled(local, address)))
+  served = try(() ->
+    RpcServer.serve(listen, RpcServer.defaults, played, (address) -> dialled(local, address))
+  )
   neighbour = match served {
     Ok(peer) -> peer,
     Err(error) -> unreachable(Rpc.errorMessage(error))
@@ -95,12 +99,12 @@ a pretending[Go, State<Array<Peer>>, r](a fn[WireGuard, Secrets, Clock, Log, r](
 // Home, the edge and the neighbour. The neighbour is whichever of two devices leaves the offer to
 // device 10.
 Array<Route<[]>> played = [
-  Rpc.unary(Wire.enrolmentRejoin, (_, _) -> Wire.RejoinResponse),
-  Rpc.unary(Wire.hubPair, (_, request) ->
+  RpcServer.unary(Wire.enrolmentRejoin, (_, _) -> Wire.RejoinResponse),
+  RpcServer.unary(Wire.hubPair, (_, request) ->
     Wire.HubPairResponse(answer = Some(answered(TestIsland.home, TestKeys.found(request.offer))))
   ),
-  Rpc.unary(Wire.islandPair, (_, request) -> answered(neighbourNumber, request)),
-  Rpc.streaming(Wire.islandWatchMembers, (_, _, send) -> {
+  RpcServer.unary(Wire.islandPair, (_, request) -> answered(neighbourNumber, request)),
+  RpcServer.streaming(Wire.islandWatchMembers, (_, _, send) -> {
     send(Wire.WatchMembersResponse(
       neighbours = [],
       roster = Some(TestIsland.firstRoster([10, neighbourNumber])),
@@ -109,7 +113,7 @@ Array<Route<[]>> played = [
     ))
     Task.sleep(Time.hours(1))
   }),
-  Rpc.streaming(Wire.hubWatchDirectory, (_, _, send) -> {
+  RpcServer.streaming(Wire.hubWatchDirectory, (_, _, send) -> {
     listings = [(neighbourNumber, TestIsland.at("203.0.113.9:4000", ["192.168.7.22:51820"]))]
     now = Time.runClock(() -> Clock.now())
     send(Wire.WatchDirectoryResponse(

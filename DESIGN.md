@@ -325,7 +325,7 @@ effect Tunnel {
 }
 ```
 
-Go sees an ordinary package with `Guard`, `SetEdge` and `SetDns`; `Island/Apps/go/edge.go`
+Go sees an ordinary package with `Guard`, `SetEdge` and `SetDns`; `Island/Apps/_go/edge.go`
 puts it in the place of today's `edge.go` and `dns.go`. What the operations share is
 kept by `runState` around the handler, for as long as the process lives. The files that
 export to C and Swift, and the JNI file, stay as they are.

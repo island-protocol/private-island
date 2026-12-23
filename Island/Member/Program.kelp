@@ -19,7 +19,9 @@ import Lib.Ed25519
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.MlDsa
-import Lib.Rpc (Address, Listen, Security, SourcePort, Target)
+import Lib.Rpc (Address)
+import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.WireGuard (WireGuard)
 import Lib.X25519 (PublicKey)
 import Std.Array

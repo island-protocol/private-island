@@ -4,7 +4,8 @@ import Island.EdgeLink
 import Lib.Ip (Ip)
 import Lib.Key (Key)
 import Lib.Protobuf (Message)
-import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Streaming, Target, Unary)
+import Lib.Rpc (Address, RpcError, Streaming, Unary)
+import Lib.Rpc.Client (Options, Security, SourcePort, Target)
 import Std.Map
 import Std.Time (Clock, Duration, Instant)
 
@@ -24,7 +25,7 @@ a ask[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   q request
 ) {
   options = _options(edge, method.path, Some(patience))
-  Rpc.connect(_target(edge), (connection) -> Rpc.call(connection, method, request, options))
+  Client.connect(_target(edge), (connection) -> Client.call(connection, method, request, options))
 }
 
 /// Runs the action on each message of a stream until that ends, or says nothing for `silence`.
@@ -35,8 +36,8 @@ watch[Go, Async, Fail<RpcError>, Message<q>, Message<a>, r](
   fn[Fail<RpcError>, r](a) action
 ) {
   options = Options(..._options(edge, method.path, None), silence = Some(silence))
-  Rpc.connect(_target(edge), (connection) ->
-    Rpc.receive(connection, method, request, options, action)
+  Client.connect(_target(edge), (connection) ->
+    Client.receive(connection, method, request, options, action)
   )
 }
 
@@ -51,5 +52,5 @@ Target _target(EdgeAccess edge) {
 Options _options[Go](EdgeAccess edge, String path, Option<Duration> deadline) {
   now = Time.runClock(() -> Clock.now())
   proof = EdgeLink.callHeader(edge.base, path, now)
-  Options(...Rpc.usual, deadline, headers = Map.fromArray([("island-call", proof)]))
+  Options(...Client.usual, deadline, headers = Map.fromArray([("island-call", proof)]))
 }

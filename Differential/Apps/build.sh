@@ -6,7 +6,8 @@
 #     go test ./todaytests   runs today's own tests against the Kelp library
 #     go test -bench . .     measures them
 #
-# Without a checkout it is private island at the revision last compared with.
+# Without a checkout it is private island at the revision last compared with. The Go here
+# stands in `_go`, since it belongs to that module and not to this one.
 set -eu
 out=$1
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,12 +21,12 @@ chmod u+w "$out/go.mod" "$out/go.sum"
 for file in edge.go dns.go; do
   sed 's/^package main$/package today/' "$android/$file" > "$out/today/$file"
 done
-cp "$here/today.go" "$out/today/today.go"
+cp "$here/_go/today.go" "$out/today/today.go"
 for file in edge_test.go dns_test.go; do
   sed 's/^package main$/package todaytests/' "$android/$file" > "$out/todaytests/$file"
 done
-cp "$here/shim.go" "$out/todaytests/shim.go"
-cp "$here/compare_test.go" "$top/Island/Apps/go/edge.go" "$out/"
+cp "$here/_go/shim.go" "$out/todaytests/shim.go"
+cp "$here/_go/compare_test.go" "$top/Island/Apps/_go/edge.go" "$out/"
 printf 'package main\n\nfunc main() {}\n' > "$out/main.go"
 cd "$top"
 "${KELP:-kelp}" build --release --library -o "$out/tunnel" Island/Apps/Tunnel.kelp

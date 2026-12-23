@@ -4,7 +4,7 @@ import Island.Coordinator.Config (ConfigError)
 import Island.TestKeys
 import Lib.Certificate
 import Lib.MlKem
-import Lib.Rpc (Listen)
+import Lib.Rpc.Server (Listen)
 import Lib.X25519
 import Std.File (FileError)
 import Std.Map

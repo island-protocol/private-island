@@ -14,7 +14,8 @@ import Island.Home.Store
 import Island.Interface
 import Island.Serving (Event)
 import Island.Trouble (Trouble)
-import Lib.Rpc (Listen)
+import Lib.Rpc
+import Lib.Rpc.Server (Listen)
 import Lib.WireGuard (WireGuard)
 import Std.Bytes
 import Std.Chan (Chan)
