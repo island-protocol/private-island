@@ -184,6 +184,16 @@ home have a handshake, and home answers.
   device whole in time (`aMemberThatSleptIsWholeWithinFiveSeconds`). The price: on a
   network where a handshake takes longer than a second, the first three are wasted.
 
+**A known fault of the Haskell member.** It starts its link to home afresh once when it
+wakes, and not again. When a handshake began just before, the new one follows within 20
+ms: WireGuard drops the second of two so close together, and begins the next only after
+five seconds, so the device is whole too late. The kernel's log of one failed machine
+test shows it, between a Haskell laptop and a Haskell home; another failed in the same
+way, with the lines missing. Both ran with the coordinator from here, which takes no
+part in that link. So a run of `coordinator-island` may fail in the wake test now and
+then, and so may one with the Haskell alone. A member from here starts the link again
+after a second.
+
 ## Who may ask the desktop helper what
 
 `island tunneld` is the one program of a desktop that may change its network, and it
@@ -432,6 +442,9 @@ Each is a recommendation, open to a ruling, unless it says that it is decided.
   that the device knows, so that the edge cannot bring back where a neighbour was.
 - A neighbour whose link fell silent is looked for from the first rung of its ladder.
   The Haskell goes on where it stopped, past the address that worked.
+- An offer to home that fails over the link goes through the edge with the time of the
+  first try, up to 5 s before. So the clocks of the two may differ by 25 s there, where
+  the Haskell allows 30.
 - A member rejoins when its link to the edge falls silent, as private island's
   `docs/reactive.md` says.
 
