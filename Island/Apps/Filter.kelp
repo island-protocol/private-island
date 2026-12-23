@@ -1,0 +1,54 @@
+/// The filter between an app's device and the edge, for each packet that passes.
+///
+/// This is a second copy of a rule of security: it says what the rules of `Island.EdgeFilter` say,
+/// written out, because asking those about every packet of a phone is too slow. Who changes one
+/// changes both. `Island.Apps.FilterTest` holds the two to each other on random packets, fragments
+/// and damaged ones included. They differ in what a damaged packet is: the rules go by the length
+/// that the packet gives itself, as the kernel does. This goes by the length it has, and lets none
+/// from or to the edge pass whose TCP header is not whole.
+
+import Island.Apps.Packet (Packet)
+import Island.EdgeFilter (EdgeService)
+import Std.Bits (Bits)
+import Std.Int
+
+/// The edge as a packet names it.
+type Edge(Int address, Int port)
+
+Option<Edge> parse(String text) {
+  Functor.map(EdgeFilter.parse(text), (EdgeService service) ->
+    Edge(address = Packet.addressNumber(service.address), port = Int.fromUInt16(service.port))
+  )
+}
+
+/// Whether a packet from WireGuard may go to the device. The edge may only answer.
+Bool mayArrive[Go](Edge edge, Packet packet) {
+  !Packet.isV4(packet) ||
+    Packet.length(packet) >= 16 &&
+      (Packet.source(packet) != edge.address ||
+        _isOfService(edge, packet, 0) && !_opensConnection(packet))
+}
+
+/// Whether a packet of the device may go to WireGuard.
+Bool mayLeave[Go](Edge edge, Packet packet) {
+  !Packet.isV4(packet) ||
+    Packet.length(packet) >= 20 &&
+      (Packet.destination(packet) != edge.address || _isOfService(edge, packet, 2))
+}
+
+// Whether it is TCP with the coordinator's port or that of SSH at `portAt`. Whoever cannot read the
+// ports, in a later fragment or a damaged packet, does not let it pass.
+Bool _isOfService[Go](Edge edge, Packet packet, Int portAt) {
+  header = Packet.headerLength(packet)
+  port = Packet.pair(packet, header + portAt)
+  header >= 20 &&
+    Packet.length(packet) >= header + 20 &&
+    Packet.protocol(packet) == 6 &&
+    Packet.fragmentOffset(packet) == 0 &&
+    (port == edge.port || port == 22)
+}
+
+// SYN without ACK.
+Bool _opensConnection[Go](Packet packet) {
+  Bits.and(Packet.byte(packet, Packet.headerLength(packet) + 13), 0x12) == 0x02
+}

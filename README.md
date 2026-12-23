@@ -20,7 +20,7 @@ private island.
 | The command line: joining, rosters, networks, recovery, the operator's commands, `install` | written; private island's machine tests pass with it |
 | SSH by identity, a machine's side | written; private island's SSH test passes with it |
 | Home's agent, the member and the machine | written; private island's machine tests pass with them |
-| The Go code inside the apps | designed, not written |
+| The Go code inside the apps | written; the Go tests of the apps pass with it; not yet in the apps |
 
 - [`DESIGN.md`](DESIGN.md): how the code is written, the shape of the programs, and what is still open.
 - [`FINDINGS.md`](FINDINGS.md): what Kelp made hard, for the language to learn from.
