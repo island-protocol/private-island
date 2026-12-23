@@ -111,7 +111,7 @@ Rule inbound = EdgeFilter.inbound(service)
 Rule outbound = EdgeFilter.outbound(service)
 
 Bool passes(Rule rule, Bytes bytes) {
-  !PacketRules.drops([rule], (index) -> Bytes.get(bytes, index))
+  !PacketRules.drops(PacketRules.filter([rule]), (index) -> Bytes.get(bytes, index))
 }
 
 // Flags of TCP and protocols of IP.
