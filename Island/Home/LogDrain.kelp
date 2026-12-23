@@ -6,20 +6,21 @@
 
 import Island.LogPush (Push)
 import Island.Sealed (Purpose)
+import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
 import Lib.Http (Http)
 import Lib.Ip (Endpoint, Ip)
-
 import Lib.MlKem (StoredKey)
 import Lib.Protobuf
-import Lib.Rpc (Listen, RpcError, Status)
+import Lib.Rpc (RpcError, Status)
+import Lib.Rpc.Server (Listen)
 import Lib.Unix
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
-import Std.File (FileError)
-import Std.Json (JsonError)
+import Std.File
+import Std.Json
 import Std.Log (Log)
 import Std.Map
 import Std.String
@@ -44,25 +45,20 @@ type Keys(PrivateKey x25519, StoredKey kem)
 /// A member that may send logs.
 type Sender(PublicKey publicKey, String name)
 
-type DrainError =
-  | Unreadable(FileError)
-  | NotJson(JsonError)
-  /// The file does not hold the key that it should.
-  | NoKey(String path)
-  | NotServed(RpcError)
-
 /// How long the log store may take.
 Duration patience = Time.seconds(30)
 
 /// Takes batches until the program is told to stop.
-run[Go, Async, Http, Clock, Log, Fail<DrainError>](String path) {
-  text = mapError(Unreadable, () -> File.read(path))
-  Config config = mapError(NotJson, () -> Json.decode(text))
+run[Go, Async, Http, Clock, Log, Fail<Trouble>](String path) {
+  text = Trouble.withFiles(() -> File.read(path))
+  Config config = Trouble.saying(Json.errorMessage, () -> Json.decode(text))
   keys = loadKeys(config.keys)
   Log.info("the log drain listens on ${config.host}:${config.port}", [])
   listen = Plain(Endpoint(ip = config.host, port = config.port))
-  route = Rpc.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
-  mapError(NotServed, () -> Rpc.serve(listen, Rpc.defaults, [route], (_) -> Task.forever()))
+  route = Server.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
+  Trouble.saying(Rpc.errorMessage, () ->
+    Server.serve(listen, Server.defaults, [route], (_) -> Task.forever())
+  )
 }
 
 /// Opens a batch and hands its lines to the log store.
@@ -72,18 +68,15 @@ Wire.ShipResponse take[Go, Async, Http, Clock, Log, Fail<RpcError>](
   Wire.ShipRequest request
 ) {
   // The members change while the drain runs.
-  senders = match try(() -> File.read(config.members)) {
-    Ok(text) -> sendersIn(text),
-    Err(_) -> []
-  }
-  match opened(keys, senders, request) {
-    Some((sender, lines)) ->
-      if !_isPushed(config.loki, LogPush.of(sender.name, Clock.now(), lines)) {
-        Log.warning("the log store did not take ${sender.name}'s batch", [])
-        fail(RpcError(status = Unavailable, message = "the log store did not take the batch"))
-      },
-    None -> fail(RpcError(status = PermissionDenied, message = "the batch does not open"))
-  }
+  senders = sendersIn(getOr(toOption(try(() -> File.read(config.members))), ""))
+  notOpened = RpcError(status = PermissionDenied, message = "the batch does not open")
+  (sender, lines) = orFail(opened(keys, senders, request), notOpened)
+  push = LogPush.of(sender.name, Clock.now(), lines)
+  refusal = if Array.isEmpty(push.streams) { None } else { _refusalOf(config.loki, push) }
+  Foldable.forEach(refusal, (reason) -> {
+    Log.warning("the log store did not take ${sender.name}'s batch: ${reason}", [])
+    fail(RpcError(status = Unavailable, message = "the log store did not take the batch"))
+  })
   Wire.ShipResponse
 }
 
@@ -113,9 +106,9 @@ Array<Sender> sendersIn(String text) {
 
 /// Reads the drain's keys, and makes them at the first start. The agent reads the public halves and
 /// signs them into the directory, so they are for everybody to read.
-Keys loadKeys[Go, Fail<DrainError>](String folder) {
+Keys loadKeys[Go, Fail<Trouble>](String folder) {
   (x25519File, kemFile) = ("${folder}/x25519.key", "${folder}/kem.key")
-  mapError(Unreadable, () -> {
+  Trouble.withFiles(() -> {
     if File.info(x25519File) == None {
       made = X25519.random()
       Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), 0o644)
@@ -128,54 +121,30 @@ Keys loadKeys[Go, Fail<DrainError>](String folder) {
       File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
     }
   })
-  bytes = (String path) -> mapError(Unreadable, () -> File.readBytes(path))
-  x25519 = X25519.parsePrivate(secret(Base64.encode(bytes(x25519File))))
-  Keys(
-    x25519 = orFail(x25519, NoKey(path = x25519File)),
-    kem = orFail(MlKem.parseStored(secret(bytes(kemFile))), NoKey(path = kemFile))
-  )
-}
-
-String errorMessage(DrainError error) {
-  match error {
-    Unreadable(reason) -> File.errorMessage(reason),
-    NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
-    NoKey(path) -> "${path} does not hold the key it should",
-    NotServed(reason) -> "the drain cannot serve: ${Rpc.errorMessage(reason)}"
+  (x25519, kem) = Trouble.withFiles(() -> (File.readBytes(x25519File), File.readBytes(kemFile)))
+  match (X25519.parsePrivate(secret(Base64.encode(x25519))), MlKem.parseStored(secret(kem))) {
+    (Some(agreement), Some(encapsulation)) -> Keys(x25519 = agreement, kem = encapsulation),
+    else -> Trouble.trouble("${folder} does not hold the drain's keys")
   }
 }
 
 Option<Array<String>> _linesIn(Bytes bytes) {
-  match try(() -> Protobuf.decode(bytes)) {
-    Ok(Wire.LogBatch(lines)) -> Some(lines),
-    Err(_) -> None
-  }
+  Option<Wire.LogBatch> batch = toOption(try(() -> Protobuf.decode(bytes)))
+  Functor.map(batch, (one) -> one.lines)
 }
 
-Bool _isPushed[Async, Http, Log](String url, Push push) {
-  if Array.isEmpty(push.streams) {
-    True
-  } else {
-    request = Http.Request(
-      method = Http.Post,
-      url,
-      headers = Map.fromArray([("content-type", "application/json")]),
-      body = Bytes.fromString(Json.encode(push))
-    )
-    match Task.timeout(patience, () -> Http.send(request)) {
-      Some(Ok(response)) if response.status < 300 -> True,
-      Some(Ok(response)) -> {
-        Log.warning("the log store answered ${response.status}", [])
-        False
-      },
-      Some(Err(error)) -> {
-        Log.warning("the log store is unreachable: ${Http.errorMessage(error)}", [])
-        False
-      },
-      None -> {
-        Log.warning("the log store did not answer within ${patience}", [])
-        False
-      }
-    }
+// What is wrong when the log store does not take the lines.
+Option<String> _refusalOf[Async, Http](String url, Push push) {
+  request = Http.Request(
+    method = Http.Post,
+    url,
+    headers = Map.fromArray([("content-type", "application/json")]),
+    body = Bytes.fromString(Json.encode(push))
+  )
+  match Task.timeout(patience, () -> Http.send(request)) {
+    Some(Ok(response)) if response.status < 300 -> None,
+    Some(Ok(response)) -> Some("it answered ${response.status}"),
+    Some(Err(error)) -> Some(Http.errorMessage(error)),
+    None -> Some("no answer within ${patience}")
   }
 }

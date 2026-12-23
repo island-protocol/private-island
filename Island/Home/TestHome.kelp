@@ -2,17 +2,18 @@
 
 import Island.Approval (SignedRoster, Trust)
 import Island.Calls (Delivery, Origin, Ticket, Told)
-import Island.Directory (Directory, LogDrain, Service)
 import Island.EdgeKeys
-import Island.Home.Home (Home, Job, Machine, Offered, PairKeys, Secrets, Settings)
-import Island.Home.Served
-import Island.Home.Step (News, Outcome)
+import Island.Home.Beside (Outside, Secrets, Turn, Work)
+import Island.Home.Home (Home, Machine, Offered, PairKeys, Settings)
+import Island.Home.Served (HomeMethod)
+import Island.Home.Step (Outcome)
 import Island.HomeSignature (HomeSignature)
 import Island.LockKey
 import Island.Pool (Pool)
 import Island.Roster (Member, Policy, Roster)
 import Island.RosterMessage
 import Island.Serving (Event)
+import Island.Ssh.Keygen (KeygenError)
 import Island.TestKeys (Signer)
 import Island.Wire
 import Lib.Ip (Endpoint, Ip)
@@ -24,6 +25,7 @@ import Lib.WireGuard (Peer)
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
+import Std.Chan
 import Std.Log (Log)
 import Std.Map
 import Std.Set
@@ -55,17 +57,14 @@ Settings settings = {
     edge,
     machines = [edge, builder],
     limited = Map.fromArray([("guest", TestKeys.ip(18))]),
-    services = [
-      Offered(service = service("notes"), limited = []),
-      Offered(service = service("wiki"), limited = ["guest"])
-    ],
+    services = [service("notes", None), service("wiki", Some(["guest"]))],
     publicPort = 51820,
     rotation = Time.minutes(2)
   )
 }
 
-Service service(String name) {
-  Service(address = TestKeys.ip(1), name, url = "https://${name}.island.example")
+Offered service(String name, Option<Array<String>> limited) {
+  Offered(address = TestKeys.ip(1), name, url = "https://${name}.island.example", limited)
 }
 
 Signer laptop = TestKeys.signer(101, "laptop", LockKey.Device)
@@ -113,13 +112,77 @@ Home new = Home.empty(settings, EdgeKeys.start(base, base, [], start), start)
 /// The base key of the link to the edge.
 Key base = TestKeys.sharedKey(3)
 
-/// Runs the action on a home where these people are members.
-a with[Go, r](Array<Person> people, a fn[State<Home>, Go, r]() action) {
+/// Runs the action on a home where these people are members, and the edge knows it.
+a with[Go, Async, r](Array<Person> people, a fn[State<Home>, Go, Async, r]() action) {
   (result, _) = runState(new, () -> {
-    _ = calls(0, stranger, 1, Wire.hubDeliver.path, delivering(firstRoster(people)))
+    first = calls(0, stranger, 1, Wire.hubDeliver.path, delivering(firstRoster(people)))
+    _ = goesOn(0, first, others)
     action()
   })
   result
+}
+
+/// How everybody answers whom home asks.
+type Others(
+  Bool isEdgeThere,
+  /// What the edge says on its stream before that ends.
+  Array<Wire.WatchPeersResponse> spoken,
+  Array<Option<Ip>> addresses
+)
+
+Others others = Others(isEdgeThere = True, spoken = [], addresses = [])
+
+/// Has the work done that an event began, and all that it leads to. Gives what others were asked.
+Array<String> goesOn[State<Home>, Go, Async](Int second, Outcome outcome, Others answering) {
+  (asked, turns) = done(outcome, answering)
+  asked ++ Monad.flatMap(turns, (turn) -> goesOn(second, happens(second, turn), answering))
+}
+
+/// Has the work done that an event began: what others were asked, and the turns that it gives.
+(Array<String>, Array<Turn>) done[Go, Async](Outcome outcome, Others answering) {
+  Others(isEdgeThere, spoken, addresses) = answering
+  given = Chan.make(16)
+  (_, asked) = runState([], () -> Foldable.forEach(outcome.begun, (Work(run, ...)) ->
+    match run((turn) -> Chan.send(given, turn)) {
+      Outside.watchPeers(hear) -> {
+        Foldable.forEach(spoken, hear)
+        _said(isEdgeThere, "watch", ())
+      },
+      // No key of this edge is one.
+      Outside.rotate(_) -> _said(
+        isEdgeThere,
+        "rotate",
+        Wire.RotateResponse(kemCiphertext = Empty.empty(), rotation = 1)
+      ),
+      Outside.confirm(_) -> _said(isEdgeThere, "confirm", Wire.ConfirmResponse),
+      Outside.answer(request) -> _said(isEdgeThere, "answer ${request.offer}", Wire.AnswerResponse),
+      Outside.publish(_) -> _said(isEdgeThere, "publish", Wire.PublishResponse),
+      Outside.sign(_) -> _said(isEdgeThere, "sign", Wire.SignResponse),
+      Outside.keep(_) -> _said(isEdgeThere, "keep", Wire.KeepResponse),
+      Outside.publicAddresses() -> addresses,
+      Outside.certificate(order, _) -> {
+        _ = _said(False, "certify ${order.id}", ())
+        Err(NoKey(path = "ca"))
+      },
+      Outside.revocationList(wanted) -> {
+        _ = _said(False, "revoke ${wanted.serials}", ())
+        Err(NoKey(path = "ca"))
+      }
+    }
+  ))
+  Chan.close(given)
+  (_, turns) =
+    runState([], () -> Chan.forEach(given, (turn) -> State.update((all) -> all ++ [turn])))
+  (asked, turns)
+}
+
+Result<RpcError, a> _said[State<Array<String>>](Bool isThere, String what, a answer) {
+  State.update((all) -> all ++ [what])
+  if isThere {
+    Ok(answer)
+  } else {
+    Err(RpcError(status = Unavailable, message = "nobody is there"))
+  }
 }
 
 Wire.DeliverRequest delivering(SignedRoster signed) {
@@ -127,8 +190,8 @@ Wire.DeliverRequest delivering(SignedRoster signed) {
 }
 
 /// What follows when this happens, so many seconds after the start.
-Outcome happens[State<Home>, Go](Int second, News news) {
-  _step(second, Happened(news))
+Outcome happens[State<Home>, Go](Int second, Turn turn) {
+  _step(second, Happened(turn))
 }
 
 /// Calls the method with this path from an address.
@@ -203,8 +266,8 @@ Wire.Directory contentOf(Wire.SignedDirectory signed) {
 }
 
 /// The interface with these peers.
-News looked(Array<Peer> peers) {
-  Looked(WireGuard.Device(privateKey = Some(settings.privateKey), listenPort = 51820, peers))
+Turn looked(Array<Peer> peers) {
+  Step.looked(WireGuard.Device(privateKey = None, listenPort = 51820, peers), None)
 }
 
 /// A peer that home sees at a public address, last heard this many seconds after the start.
@@ -240,8 +303,8 @@ SignedRoster _signed[Go](Roster roster) {
   SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
 }
 
-Outcome _step[State<Home>, Go](Int second, Event<News, Served.HomeMethod> event) {
-  outcome = pretending(() -> Step.step(State.get(), start, later(second), event))
+Outcome _step[State<Home>, Go](Int second, Event<Turn, HomeMethod> event) {
+  outcome = pretending(() -> Step.step(State.get(), later(second), event))
   State.update((_) -> outcome.home)
   outcome
 }

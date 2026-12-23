@@ -53,9 +53,24 @@ Every long-running program has the same three parts. The coordinator is the firs
   WireGuard is the difference between the state before and after, worked out in one
   place for each. Only then does anybody get an answer, so what a reply promises is
   on disk and in the kernel.
-- **Sources and workers** are tasks that only send events: the calls, netlink,
-  logind, file changes. A slow call to another machine runs in a worker, and its
-  result comes back as an event.
+- **Sources** are tasks that only send events: the calls, netlink, logind, file
+  changes.
+- **Work that takes long** runs beside the owner, a call to another machine or
+  `ssh-keygen`. It is begun in the core with what the owner does with its result:
+  `Beside.begin(duty, () -> Outside.publish(...), (outcome, now) -> ...)`. So a call
+  and what follows from its answer stand in one place, and a test answers for the
+  others (`Island/Home/Beside.kelp`, `Island/Member/Beside.kelp`).
+
+**An event may be a function.** What happens to home, a member or a machine besides a
+call is a `Turn`, what the owner does about it. Three rules keep that honest:
+
+- Only `step` runs a turn, so what follows goes to the disk and the kernel first, as
+  for any event.
+- The function gets the answer and reads the rest from the state of that moment. What
+  has to be as it was when the work began, such as a key, it compares.
+- Each piece of work has a name, its duty, and goes once at a time. The duties are the
+  list of what a program has others do. At home a duty under way is left to end; on a
+  device, which may have slept, the new work ends the old.
 
 **Time is an event too.** WireGuard announces nothing about handshakes, so its
 interface is read once a second, and everything that waits for a moment is looked at
@@ -69,8 +84,9 @@ table**: the message types, who may call, and the function that answers.
 
 What every server needs is written once: `Island.Calls` (tickets and what comes back
 to them), `Island.Methods` (the table), `Island.Streams` (what an audience was last
-shown, and when it hears again) and `Island.Serving` (the owner task, the calls
-around it and the sources). A server brings its state, its `step`, who its callers
+shown, and when it hears again), `Island.Serving` (the owner task, the calls around it,
+the sources, and the look once a second) and `Island.Interface` (WireGuard in line with
+the state, and nobody told that all is well when it is not). A server brings its state, its `step`, who its callers
 are, and how the disk and the kernel follow the state.
 
 `Linux/` has the modules that need Linux to compile, because they use `Lib.Network` or
@@ -88,7 +104,9 @@ and `Enrolment` are the calls to home and to the edge, `Commands` runs `ssh-keyg
 real rules.
 
 - **The command line is a type** (`Lib.Flags`). Reading it gives a value,
-  `CommandLine.Request`, and nothing happens before the whole line is understood.
+  `CommandLine.Request`, and nothing happens before the whole line is understood. Where
+  every option reads by itself, that value is what the command takes. What both
+  `install`s are told is one type inside theirs (`ServerOptions`).
 - **`install` writes the type that `run` reads** (`Config.Written`), so the two cannot
   drift apart.
 - **SSH is in two halves.** Home's owner decides about a certificate and enters it in
@@ -109,10 +127,11 @@ real rules.
 `follow` and `machine` are one core with two configurations: a machine has no
 link to the edge, and its link to home is its operator's.
 
-**Effects:** `Kernel` (WireGuard, addresses, routes, filter), `Store` (the
-coordinator's database), `Files` (state on disk, with modes), `Peers` (calls to
-other machines), `Tools` (`ssh-keygen`, `systemctl`),
-and `Clock`, `Random` and `Log` from the library.
+**Effects of their own:** `Callers` (what a caller is told), `Jobs` (work that begins
+beside), `Outside` (everybody whom a program asks), `Secrets` (what is drawn at random
+or takes a key), `Deployment` (the operator's file), `System` and `Files` (the desktop
+helper's network and disk). `WireGuard`, `Sqlite`, `Http`, `Commands`, `Clock`, `Random`
+and `Log` are the library's.
 
 ## The chains of events
 
@@ -120,7 +139,7 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 
 | Chain | Here |
 |---|---|
-| A device wakes or changes network | one event; `step` gives rejoin, pair and reopen as errands, each result an event ("Waking", below) |
+| A device wakes or changes network | one event; `step` begins rejoining, pairing and the streams anew, each result a turn ("Waking", below) |
 | `Enrolment.Rejoin` | a call; the proof and the replay rule are pure |
 | `WatchDirectory` | the state keeps what each stream was last shown; `step` sends where that differs, or where 20 s have passed |
 | The roster changes | the directory names a newer version: one action reads the history |
@@ -154,13 +173,26 @@ home have a handshake, and home answers.
   more loses its answer: then home is on the new key and the member on the old one, and
   no handshake succeeds. It happened in two machine tests out of six, for more than five
   seconds. A link that has no handshake after a second may be in that state, so it is
-  paired through the edge right then.
+  paired through the edge right then. Not so when its key was only just agreed: that one
+  is the same at both ends, and another would end the handshakes on it.
+- **What a restarted peer keeps** is what the kernel has at that moment, read again for
+  it. The last look may be from before the directory said where home is.
 - **A lost packet.** WireGuard repeats a handshake that got lost after five seconds,
   which alone breaks the promise. So a link that was started afresh and has no
   handshake a second later is started again, three times at the most, and is
   WireGuard's own affair after that. Two lost packets on each link still leave the
   device whole in time (`aMemberThatSleptIsWholeWithinFiveSeconds`). The price: on a
   network where a handshake takes longer than a second, the first three are wasted.
+
+**A known fault of the Haskell member.** It starts its link to home afresh once when it
+wakes, and not again. When a handshake began just before, the new one follows within 20
+ms: WireGuard drops the second of two so close together, and begins the next only after
+five seconds, so the device is whole too late. The kernel's log of one failed machine
+test shows it, between a Haskell laptop and a Haskell home; two more failed on the same
+link, with the decisive lines missing. All ran with the coordinator from here, which
+takes no part in it. So a run of `coordinator-island` may fail in the wake test now and
+then, and so may one with the Haskell alone. A member from here starts the link again
+after a second.
 
 ## Who may ask the desktop helper what
 
@@ -198,33 +230,35 @@ every file into one part, so that a row compares the same work:
 
 | Part | Haskell, lines | Kelp, lines | Haskell, characters | Kelp, characters | Kelp : Haskell |
 |---|---|---|---|---|---|
-| Rosters, network descriptors, invitations | 788 | 731 | 33,013 | 28,976 | 0.88 |
-| Keys, seals and signatures | 598 | 172 | 36,686 | 8,447 | 0.23 |
-| Kernel: netlink, WireGuard, filter | 1,115 | 154 | 48,709 | 6,282 | 0.13 |
-| Calls, streams, readings, the log | 301 | 365 | 11,315 | 13,527 | 1.20 |
-| Coordinator | 1,247 | 992 | 58,749 | 42,017 | 0.72 |
-| Home and its log drain | 1,148 | 1,283 | 53,155 | 54,049 | 1.02 |
-| Member and machine | 721 | 1,343 | 35,118 | 51,781 | 1.47 |
+| Rosters, network descriptors, invitations | 788 | 730 | 33,013 | 28,942 | 0.88 |
+| Keys, seals and signatures | 598 | 173 | 36,686 | 8,410 | 0.23 |
+| Kernel: netlink, WireGuard, filter | 1,115 | 219 | 48,709 | 8,829 | 0.18 |
+| Calls, streams, readings, the log | 301 | 368 | 11,315 | 14,045 | 1.24 |
+| Coordinator | 1,247 | 989 | 58,749 | 42,016 | 0.72 |
+| Home and its log drain | 1,148 | 1,022 | 53,155 | 44,819 | 0.84 |
+| Member and machine | 721 | 1,140 | 35,118 | 45,633 | 1.30 |
 | What home and a member share | 343 | 275 | 14,313 | 11,828 | 0.83 |
-| SSH | 506 | 440 | 22,813 | 18,271 | 0.80 |
-| Desktop helper | 1,414 | 1,452 | 58,381 | 58,142 | 1.00 |
-| Configuration, commands, install | 1,181 | 1,738 | 52,744 | 69,558 | 1.32 |
-| **Backend** | 9,362 | 8,945 | 424,996 | 362,878 | 0.85 |
-| Go inside the apps | 326 | not begun | 10,870 | | |
+| SSH | 506 | 427 | 22,813 | 17,724 | 0.78 |
+| Desktop helper | 1,414 | 1,434 | 58,381 | 58,043 | 0.99 |
+| Configuration, commands, install | 1,181 | 1,537 | 52,744 | 62,691 | 1.19 |
+| **Backend** | 9,362 | 8,314 | 424,996 | 342,980 | 0.81 |
+| Go inside the apps | 196 | 216 | 6,568 | 8,481 | 1.29 |
 
-Everything of the backend is written. What goes is what libraries do: OpenSSL's
-bindings and the list of words for phrases, and the encoding of netlink, WireGuard and
-nftables. Without those two rows the Kelp has 13 % more lines and 2 % more characters
-than the Haskell. The coordinator is smaller by its own design. **The member and the machine,
-and the commands, are larger than the Haskell**: each call to another machine is a
-value with its report there, where the Haskell just calls, and each option is declared
-with its type and its help.
+Everything is written. What goes is what libraries do: OpenSSL's bindings and the list
+of words for phrases, and the encoding of netlink, WireGuard and nftables. Without those
+two rows the Kelp has 4 % more lines and 4 % fewer characters than the Haskell. The
+coordinator and home are smaller by their own design. **The member and the machine, and
+the commands, are larger than the Haskell**: a peer that should be otherwise is found by
+comparing two states, where the Haskell changes it on the way, and each option is
+declared with its type and its help.
 
 An address, a key, a name and a time are types of their own here. The Haskell passes
 them as text, and checks them where somebody thought of it.
 
-Designing the coordinator a second time took out a tenth: a change had been written
-three times, for the state, the disk and WireGuard, and a call named four times.
+These were designed twice, and the second time took out a tenth of the coordinator and of
+the commands, a fifth of home and a sixth of the member: a change had been written three
+times, for the state, the disk and WireGuard, and a call and its result stood in two
+places.
 
 ## Libraries
 
@@ -285,33 +319,50 @@ live process gets the keys in use, as with any WireGuard.
 The edge filter and the DNS divert run inside wireguard-go, per packet, on its
 buffers. Two things are needed.
 
-**One filter.** The rules are data (`Island.EdgeFilter`, in the types of
-`Lib.PacketRules`): each is a list of tests of a number in the packet. The apps ask
-them about each packet, and the desktop helper gives the same list to nftables. A
-packet too short for a test is dropped. A trial in a
-development build allocates nothing and takes 240 to 400 ns a packet on an M-series
-Mac; the decision written out takes 38 to 98 ns, today's Go 4 ns. If the list
-is too slow on a phone in a release build, the app gets the written-out form,
-held equal to the list by a property.
+**One rule, said twice.** The rules are data (`Island.EdgeFilter`, in the types of
+`Lib.PacketRules`): each is a list of tests of a number in the packet, and the desktop
+helper gives that list to nftables. Asking the list about every packet of a phone is
+too slow, 240 to 400 ns a packet in a development build, so `Island/Apps/Filter.kelp`
+writes the decision out. That is a second copy of a rule of security: who changes one
+changes both, and `Island/Apps/FilterTest.kelp` holds them to each other on random
+packets, with fragments, headers of a wrong length, damaged bytes and packets cut
+short. The one difference is what a damaged packet is. The rules go by the length
+that a packet gives itself, as the kernel does; the filter goes by the length it has,
+as today's Go does, and lets no packet from or to the edge pass whose TCP header is
+not whole.
 
 **A Kelp library** is the handler of an effect, and the operations of the effect are
 what Go calls:
 
 ```
-effect Edge {
-  /// Whether the address was one. The filter keeps the last good one.
+effect Tunnel {
+  Device guard(Device device),
   Bool setEdge(String address),
-  /// The device with the filter around it.
-  Tun.Device guard(Tun.Device device)
+  Bool setDns(String resolver, String servers)
 }
 ```
 
-Go sees an ordinary package with `SetEdge` and `Guard`, and wireguard-go's own
-`main` calls `edge.Guard(tun)`. What the operations share is kept as anywhere in
-Kelp, by `runState` around the handler, for as long as the process lives. The JNI
-file, by which Android calls the library, stays in C. The filter reads a packet
-where it lies, with `Go.bytesGet`. The resolver's setting, `setDns`, joins the
-effect with the resolver.
+Go sees an ordinary package with `Guard`, `SetEdge` and `SetDns`; `Island/Apps/_go/edge.go`
+puts it in the place of today's `edge.go` and `dns.go`. What the operations share is
+kept by `runState` around the handler, for as long as the process lives. The files that
+export to C and Swift, and the JNI file, stay as they are.
+
+`Differential/Apps/build.sh` puts the library beside today's Go. Today's eleven tests
+pass against it, and on 3,000,000 random packets both decide alike.
+
+A packet of 1280 bytes, release build, M-series Mac, in ns. The device of the
+benchmark is in every number; reading from it copies the packet. Nothing allocates.
+
+| Packet | Device alone | Today's Go | Kelp |
+|---|---|---|---|
+| to the edge | 19 | 28 | 69 |
+| to others | 19 | 28 | 66 |
+| from the edge | 2 | 6 | 31 |
+| from others | 2 | 5 | 26 |
+
+At 100,000 packets a second that is 2 to 4 ms of each second more than today. A
+program with nothing but the library holds 223 KiB of heap, with today's Go 202, has
+12.1 MiB from the system instead of 8.3, and is 0.9 MiB larger.
 
 ## How it is checked
 
@@ -320,32 +371,24 @@ effect with the resolver.
 - **Rules:** the meaning of every property and unit test that the Haskell has.
 - **Differential:** the Haskell core and this one on the same random inputs
   (`Differential/`): labels, addresses, candidates, ladders, links, access lines.
-- **Keys:** files written by OpenSSL are read here, and the reverse.
-- **In place:** a server's state directory goes from Haskell to Kelp and back.
+- **Keys:** files written by OpenSSL were read here, and the reverse, by hand ("Old key
+  files"). No test repeats it.
+- **In place:** the servers keep the Haskell ones' tables and files, and tests read back
+  what they wrote. That one takes over from the other on the same state directory is not
+  tested.
 - **Machines:** private island's NixOS tests, unchanged, with each program from here in
-  the place of the Haskell one, by itself and together (`nix/machine-tests.nix`). They
-  measure times. In its first run with the coordinator a woken laptop did not reach
-  home within the 5 s promised; it has in every run since, and no cause is known.
-  WireGuard sends a lost first packet again only after 5 s, so one lost packet is
-  enough. The workflow `compare` runs the test six times with a program and without.
+  the place of the Haskell one, by itself and together (`nix/machine-tests.nix`), built
+  as every day and as released. They measure times, so a test that passed once is not
+  yet a test that passes: the workflow `compare` runs any of them many times, with a
+  program from here and without. The hardest is a woken laptop that has to be whole
+  within 5 s, since Linux starts no handshake within 5 s of the last ("Waking").
 - **Security:** constant-time comparison in one function; file modes asserted;
   limits on every input (a message 256 KiB, headers 16 KiB, 256 connections, 16
   offers, 8 candidates); replay rules as properties.
 
-## Order
-
-1. The core and the crypto wrappers.
-2. `Protobuf`, `Rpc`, `Sqlite`, then the coordinator beside a Haskell agent.
-3. `WireGuard`, `Network`, `Firewall`, then the agent.
-4. `follow`, `machine`, SSH and the commands.
-5. The desktop helper.
-6. The apps' library.
-
-Each step replaces one program and passes the machine tests before the next.
-
 ## Differences in behaviour
 
-Each is a recommendation, open to a ruling.
+Each is a recommendation, open to a ruling, unless it says that it is decided.
 
 - A pin that is not four digits does not count as a wrong guess. It can match
   nothing, and the limit per source still counts it.
@@ -356,8 +399,25 @@ Each is a recommendation, open to a ruling.
 - An address with leading zeros (`10.20.0.021`) is refused everywhere; the Haskell
   refuses it in a roster and takes it in a configuration.
 - A TCP packet from or to the edge whose header is cut off after the fields that the
-  filter tests passes it, as it does in the kernel; the apps drop it today. Whoever
-  receives such a packet drops it.
+  rules test passes the desktop helper, as it does in the kernel; the apps drop it, as
+  today. Whoever receives such a packet drops it.
+- Seven spellings of the apps' two settings are read by today's Go and refused by
+  `Island/Apps`, which then keeps the setting it had. What is refused in an address of
+  the edge stops the tunnel from starting, as any text that is none does today.
+
+  | Setting | Text | Who could have it |
+  |---|---|---|
+  | edge | `[10.20.0.3]:7400` | nobody: the app also makes `<address>/32` of it for WireGuard, which does not parse |
+  | edge | `::ffff:10.20.0.3` | an operator who gave that as `--edge-address`; home reads four numbers with dots alone and could not make a peer of it, so such an island does not work today |
+  | edge | `[::ffff:10.20.0.3]:7400` | nobody, as the first |
+  | resolver | `::ffff:10.20.0.1` | nobody: Android gives the address it has read, and writes this one as `10.20.0.1` |
+  | servers | `fe80::1%`, a zone without a name | nobody: Android writes a zone with its name or not at all |
+  | servers | `192.0.2.53%wlan0`, IPv4 with a zone | nobody: Android writes zones on IPv6 only |
+  | servers | `,`, a list of nobody | nobody: the app gives an empty text, which both read as no servers |
+
+  Decided: all seven are refused. One spelling for one address is the rule everywhere
+  else here, and no working island has these
+  (`TunnelTest.anotherSpellingOfAnAddressIsRefused`).
 - Home starts the link to the edge on the key it had last, not on the base key. After
   a restart of home alone the link works at once instead of after three minutes; when
   the edge restarted too, it takes those three minutes.
@@ -370,8 +430,6 @@ Each is a recommendation, open to a ruling.
 - A device has at most four open streams of the directory; a fifth ends the first.
 - Home counts a stream from the edge as lost after 75 s without a word. The Haskell
   waits for as long as the connection stands.
-- The services that say home's address may redirect home to another address: Kelp's
-  HTTP client follows, where the Haskell refuses. Both services still have to agree.
 - The agent takes over the state of a Haskell one in its present form. Pair keys still
   in `/run/island-agent`, where older versions had them, it does not read.
 
@@ -384,6 +442,9 @@ Each is a recommendation, open to a ruling.
   that the device knows, so that the edge cannot bring back where a neighbour was.
 - A neighbour whose link fell silent is looked for from the first rung of its ladder.
   The Haskell goes on where it stopped, past the address that worked.
+- An offer to home that fails over the link goes through the edge with the time of the
+  first try, up to 5 s before. So the clocks of the two may differ by 25 s there, where
+  the Haskell allows 30.
 - A member rejoins when its link to the edge falls silent, as private island's
   `docs/reactive.md` says.
 
@@ -397,6 +458,7 @@ Each is a recommendation, open to a ruling.
 - The units of `install` get no core dumps and no swap. `--recovery-key` is still
   taken there and has no effect; the Haskell checks its form and uses it no further.
 - `island roster show` needs no lock key.
+- Digests and fingerprints are taken in lower case only, as every command prints them.
 - The operator's commands wait up to 5 s for the socket of a coordinator that is just
   starting, since systemd calls it started before it serves.
 - The desktop helper takes the shapes of the Haskell one's messages, with the kind of an
@@ -412,7 +474,13 @@ Each is a recommendation, open to a ruling.
 - The log says that a peer is silent also when it never answered.
 - `--pkcheck` is read and ignored: polkit is asked over D-Bus.
 
-## Missing in the member and the machine
+## What is not done
+
+- No island runs on these programs yet. Every test is a machine test or smaller.
+- The apps are still built with today's Go; `Island/Apps` waits to be put in its place.
+- No test exchanges a Haskell server for one from here on the state that it left, or back.
+
+**In the member and the machine:**
 
 - Shipping logs. `island follow` does not ship today either; the apps do.
 - `Hub.Directory`, which the Haskell asks once when home has no stream for its
@@ -420,6 +488,17 @@ Each is a recommendation, open to a ruling.
 - `island follow` with single pins (`--host` and the rest, no descriptor) cannot
   rejoin, as today: nobody told it where the edge is in public. The keys that the edge
   may hold are tried one after the other instead, three minutes each.
+
+## Limits of the desktop helper
+
+As in the Haskell today, and open to a ruling.
+
+- What it applied is known only while it runs. When it is started again with no app
+  there, the interface stays as it was, with its neighbours and its resolver, until an
+  app applies its configuration. Keeping the configuration on disk would close that, and
+  would put the tunnel's private key there.
+- Any user of the group may replace or take down the tunnel of another, and one that
+  opens 64 connections keeps the others waiting.
 
 ## Questions about the protocol
 

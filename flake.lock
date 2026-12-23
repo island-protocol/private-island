@@ -149,17 +149,17 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1797984568,
-        "narHash": "sha256-AT4n/OQLA6mFsKkqTjyghhf8pqRQ0ViGMJt1vTRKQwQ=",
+        "lastModified": 1797995337,
+        "narHash": "sha256-NJ/ydAXWiJ7yk2kvusBlZ6QaDYUPG4s8hJAedkUU2Bg=",
         "owner": "purplenoodlesoop",
         "repo": "kelp",
-        "rev": "a0a0e5f83d95614eaf437c2025702e0190a64341",
+        "rev": "9388c84a95b69f51287b9f68d7a921ce77068aa4",
         "type": "github"
       },
       "original": {
         "owner": "purplenoodlesoop",
         "repo": "kelp",
-        "rev": "a0a0e5f83d95614eaf437c2025702e0190a64341",
+        "rev": "9388c84a95b69f51287b9f68d7a921ce77068aa4",
         "type": "github"
       }
     },
@@ -234,11 +234,11 @@
         "protocol": "protocol"
       },
       "locked": {
-        "lastModified": 1797948776,
-        "narHash": "sha256-s9QMZp9eZ34JC5AJawMCguFAchAWYQjcUhj9cEPQ3LI=",
+        "lastModified": 1797991776,
+        "narHash": "sha256-KZ7SmE3KaeZAzVmN7MZTRMjFzfuJsFZ5goAEbmD/hzk=",
         "owner": "island-protocol",
         "repo": "private-island",
-        "rev": "7f821cac6868af3e59e93bea4e21fe1c24e8bf8c",
+        "rev": "283b7783e68de7778f122d7136717ddc330e45fa",
         "type": "github"
       },
       "original": {

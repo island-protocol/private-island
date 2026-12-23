@@ -141,7 +141,6 @@ Array<fn[Sqlite, Fail<SqliteError>]()> _writes(Edge before, Edge after) {
 
 _run[Sqlite, Fail<SqliteError>, ToRow<p>](String sql, p parameters) {
   _ = Sqlite.execute(sql, parameters)
-  ()
 }
 
 _tables[Sqlite, Fail<SqliteError>]() {
@@ -152,10 +151,7 @@ _tables[Sqlite, Fail<SqliteError>]() {
       "CREATE TABLE IF NOT EXISTS lock_offers (fingerprint BLOB PRIMARY KEY, offered BLOB NOT NULL)",
       "CREATE TABLE IF NOT EXISTS networks (digest BLOB PRIMARY KEY, network BLOB NOT NULL, first BOOLEAN NOT NULL)"
     ],
-    (statement) -> {
-      _ = Sqlite.execute(statement, ())
-      ()
-    }
+    (statement) -> { _ = Sqlite.execute(statement, ()) }
   )
 }
 

@@ -1,55 +1,58 @@
-/// The running member or machine: what `Step` decides, brought to WireGuard, and then the calls that
-/// follow from it.
+/// The running member or machine: what `Step` decides, brought to WireGuard, and then the work that
+/// begins beside.
 
 import Island.Calls (Told)
 import Island.Interface
-import Island.Member.Away (Access, Order)
-import Island.Member.Errand (Errands)
-import Island.Member.Node (Node, OwnKeys, Settings)
+import Island.Member.Beside (Jobs, Outside, Secrets, Turn, Work)
+import Island.Member.Node (EdgePins, Node, Settings)
 import Island.Member.Peers
-import Island.Member.Step (News, NodeMethod)
+import Island.Member.Step (NodeMethod)
 import Island.Serving (Event)
-import Lib.Rpc (Listen, RpcError)
-import Lib.WireGuard (Device, WireGuard)
+import Lib.Rpc (RpcError)
+import Lib.Rpc.Server (Listen)
+import Lib.WireGuard (Device, PeerChange, WireGuard)
+import Std.Array
 import Std.Bytes (Bytes)
 import Std.Chan (Chan)
 import Std.Log (Log)
+import Std.Map (Map)
 import Std.Task
 import Std.Time (Clock)
 
 /// Something that tells the device its news, for as long as it runs. One of them has to say which
 /// addresses the device holds, at the start and after every change of its networks.
-type Source<r> = fn[Go, Async, Log, r](fn[Async](News))
+type Source<r> = fn[Go, Async, Log, r](fn[Async](Turn))
+
+/// What a device starts with: its settings, the edge for a member, and its WireGuard interface.
+type Start(Settings settings, Option<EdgePins> edge, String interface, Device device)
+
+type _Order = _Begin(Int number, Work work) | _End(Int number)
 
 // What stays the same while it runs. `moved` takes the network descriptor that the roster names, once
 // it is another one.
-type _Running(String interface, Chan<Order> orders, Chan<Bytes> moved)
+type _Running(String interface, Chan<_Order> orders, Chan<Bytes> moved)
 
 /// Takes part in the island until the program is told to stop, or until the roster names another
 /// network descriptor, which it then returns. The neighbours' peers are gone afterwards, so that
 /// everything goes through home.
-Option<Bytes> run[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<RpcError>, r](
-  Settings settings,
-  Device device,
-  Access access,
-  String interface,
+Option<Bytes> run[Go, Async, WireGuard, Outside, Secrets, Clock, Log, Fail<RpcError>, r](
+  Start start,
   Array<(Listen, Array<NodeMethod>)> servers,
   Array<Source<r>> outside
 ) {
-  start = Node.start(settings, device, Clock.now())
+  Start(settings, edge, interface, device) = start
+  node = Node.start(settings, edge, device, Clock.now())
   running = _Running(interface, orders = Chan.make(64), moved = Chan.make(1))
-  others = Functor.map(outside, (source) -> (fn[Async](News) send) -> source(send))
-  calls = (send) ->
-    Away.serve(access, running.orders, (number, report) -> send(Reported(number, report)))
+  work = (fn[Async](Turn) give) -> _work(running.orders, give)
   using(
     () -> (),
-    (_) -> _leave(interface, start),
+    (_) -> _leave(interface, node),
     (_) -> Task.race(
       () -> {
         Serving.serve(
           servers,
-          [calls] ++ others,
-          start,
+          [work] ++ Functor.map(outside, (source) -> (fn[Async](Turn) give) -> source(give)),
+          node,
           (before, event) -> _follow(running, before, event),
           (before) -> _look(running, before)
         )
@@ -60,37 +63,60 @@ Option<Bytes> run[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<RpcError>, r](
   )
 }
 
+// Each piece of work is a task of its own, and ends when it is told to.
+_work[Go, Async, Outside](Chan<_Order> orders, fn[Async](Turn) give) {
+  Map<Int, Chan<()>> none = Empty.empty()
+  _ = runState(none, () -> Task.scope(() -> Chan.forEach(orders, (order) -> match order {
+    _Begin(number, work = Work(work)) -> {
+      end = Chan.make(1)
+      State.update((ends) -> Map.insert(ends, number, end))
+      Task.start(() -> {
+        Task.race(() -> work(give), () -> { _ = Chan.receive(end) })
+        State.update((ends) -> Map.remove(ends, number))
+      })
+    },
+    _End(number) -> Foldable.forEach(Map.get(State.get(), number), Chan.close)
+  })))
+}
+
 // WireGuard changes before anybody is called or answered. When it fails, whoever waits is not told
 // that all is well. The next look puts a neighbour right, and a new key the links to home and the
 // edge.
-(Array<Told>, Node) _follow[Async, WireGuard, OwnKeys, Clock, Log](
+(Array<Told>, Node) _follow[Async, WireGuard, Secrets, Clock, Log](
   _Running running,
   Node before,
-  Event<News, NodeMethod> event
+  Event<Turn, NodeMethod> event
 ) {
   ((told, after), given) = runState([], () -> match Step.step(before, Clock.now(), event) {
-    Errands.begin(number, errand) -> State.update((all) -> all ++ [Begin(number, errand)]),
-    Errands.cancel(number) -> State.update((all) -> all ++ [Cancel(number)])
+    Jobs.start(number, work) -> State.update((all) -> all ++ [_Begin(number, work)]),
+    Jobs.cancel(number) -> State.update((all) -> all ++ [_End(number)])
   })
-  isInLine = Interface.change(running.interface, Peers.between(before, after))
-  Foldable.forEach(given, (order) -> {
-    _ = Chan.send(running.orders, order)
-    ()
-  })
-  match after.moved {
-    Some(network) if before.moved == None -> {
-      _ = Chan.send(running.moved, network)
-      ()
-    },
-    else -> ()
+  isInLine = Interface.change(running.interface, _changes(running.interface, before, after))
+  Foldable.forEach(given, (order) -> Chan.send(running.orders, order))
+  if before.moved == None {
+    Foldable.forEach(after.moved, (network) -> Chan.send(running.moved, network))
   }
   (Interface.honest(told, isInLine), after)
 }
 
-(Array<Told>, Node) _look[Async, WireGuard, OwnKeys, Clock, Log](_Running running, Node before) {
+// The last look may be older than the last change, and a peer that started afresh as it was then would
+// lose the endpoint that it was given since. So the peers are read again when any has to change.
+Array<PeerChange> _changes[WireGuard, Log](String interface, Node before, Node after) {
+  changes = Peers.between(before, after, after.peers)
+  if Array.isEmpty(changes) {
+    []
+  } else {
+    match Interface.read(interface) {
+      Some(device) -> Peers.between(before, after, device.peers),
+      None -> changes
+    }
+  }
+}
+
+(Array<Told>, Node) _look[Async, WireGuard, Secrets, Clock, Log](_Running running, Node before) {
   match Interface.read(running.interface) {
     Some(device) -> {
-      (told, after) = _follow(running, before, Happened(Looked(device.peers)))
+      (told, after) = _follow(running, before, Happened(Step.looked(device.peers)))
       _ = Interface.change(running.interface, Peers.strangers(after))
       (told, after)
     },
@@ -98,13 +124,12 @@ Option<Bytes> run[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<RpcError>, r](
   }
 }
 
-_leave[WireGuard, Log](String interface, Node start) {
+// An interface that is gone has no peers.
+_leave[WireGuard, Log](String interface, Node node) {
   match WireGuard.read(interface) {
     Ok(device) -> {
-      _ = Interface.change(interface, Peers.strangers(Node(...start, peers = device.peers)))
-      ()
+      _ = Interface.change(interface, Peers.strangers(Node(...node, peers = device.peers)))
     },
-    // An interface that is gone has no peers.
     Err(_) -> ()
   }
 }

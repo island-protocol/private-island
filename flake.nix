@@ -2,7 +2,7 @@
   description = "The backend of private island in Kelp";
 
   inputs = {
-    kelp.url = "github:purplenoodlesoop/kelp/a0a0e5f83d95614eaf437c2025702e0190a64341";
+    kelp.url = "github:purplenoodlesoop/kelp/9388c84a95b69f51287b9f68d7a921ce77068aa4";
     protocol = {
       url = "github:island-protocol/island";
       inputs.nixpkgs.follows = "kelp/nixpkgs";
@@ -25,6 +25,8 @@
         island-coordinator = "Coordinator";
         island-agent = "HomeAgent";
         island = "Island";
+        # Not a program of the island: a machine test plays an app with it.
+        trial-ship-logs = "Trial.ShipLogs";
       };
       project = kelp.lib.project {
         src = ./.;

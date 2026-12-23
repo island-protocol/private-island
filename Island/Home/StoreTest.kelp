@@ -2,15 +2,17 @@
 
 import Island.EdgeKeys
 import Island.Home.Home (Home, PairKeys, Trial)
-import Island.Home.Store (Places, StoreError)
+import Island.Home.Store (Places)
 import Island.Home.TestHome
 import Island.TestKeys
+import Island.Trouble (Trouble)
 import Lib.Unix
 import Std.File (FileError)
 import Std.Map
 import Std.SortedMap
+import Std.String
 
-homeIsAsItWasLeft[Test, Go]() {
+homeIsAsItWasLeft[Test, Go, Async]() {
   (ada, bob) = (TestHome.person(10, "Ada"), TestHome.person(11, "Bob Laptop"))
   full = TestHome.with([ada, bob], () -> State.get())
   key = TestKeys.sharedKey
@@ -23,21 +25,17 @@ homeIsAsItWasLeft[Test, Go]() {
         PairKeys(
           current = key(22),
           proven = Some(key(21)),
-          trial = Some(Trial(
-            fallback = key(21),
-            since = TestHome.later(5),
-            isRestarted = True,
-            provenAfter = None
-          ))
+          trial = Some(Trial(fallback = key(21), since = TestHome.later(5), isRestarted = True))
         )
       )
     ])
   )
   outcome = kept((places) -> {
-    mapError(Unavailable, () -> Store.save(places, TestHome.new, paired))
-    names = mapError(Unavailable, () -> File.read(places.names))
-    modes =
-      mapError(Unavailable, () -> Functor.map(["${places.state}/pairs", places.names], Unix.mode))
+    // The program begins with that, and it makes the folders.
+    _ = load(places)
+    Trouble.withFiles(() -> Store.save(places, TestHome.new, paired))
+    names = Trouble.withFiles(() -> File.read(places.names))
+    modes = Trouble.withFiles(() -> Functor.map(["${places.state}/pairs", places.names], Unix.mode))
     (load(places), names, modes)
   })
   (loaded, names, modes) = outcome
@@ -46,23 +44,19 @@ homeIsAsItWasLeft[Test, Go]() {
   Test.assertEqual(SortedMap.keys(full.rosters), SortedMap.keys(loaded.rosters))
   Test.assert(loaded.approved == paired.approved)
   Test.assert(Map.get(loaded.pairs, ada.publicKey) == Map.get(paired.pairs, ada.publicKey))
-  trial = Trial(
-    fallback = key(21),
-    since = TestHome.later(6),
-    isRestarted = False,
-    provenAfter = Some(TestHome.later(6))
-  )
+  trial = Trial(fallback = key(21), since = TestHome.later(6), isRestarted = False)
   Test.assert(
     Map.get(loaded.pairs, bob.publicKey) ==
       Some(PairKeys(current = key(22), proven = Some(key(21)), trial = Some(trial)))
   )
 }
 
-theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go]() {
+theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go, Async]() {
   (rotated, base) = (TestKeys.sharedKey(30), TestHome.base)
   moved = Home(...TestHome.new, edgeKeys = EdgeKeys.start(base, rotated, [], TestHome.start))
   (afterReboot, afterRestart) = kept((places) -> {
-    mapError(Unavailable, () -> Store.save(places, TestHome.new, moved))
+    _ = load(places)
+    Trouble.withFiles(() -> Store.save(places, TestHome.new, moved))
     using = (inUse) ->
       Store.load(places, TestHome.settings, base, inUse, TestHome.start).edgeKeys.key
     (using(Some(base)), using(Some(TestKeys.sharedKey(31))))
@@ -71,29 +65,29 @@ theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go]() {
   Test.assert(afterRestart == TestKeys.sharedKey(31))
 }
 
-aDamagedRosterStopsTheProgram[Test, Go]() {
+aDamagedRosterStopsTheProgram[Test, Go, Async]() {
   outcome = try(() -> File.temporary((folder) -> {
     File.write("${folder}/roster", "nonsense")
     places = Places(state = folder, names = "${folder}/names", drainMembers = None)
     match try(() -> load(places)) {
-      Err(Damaged(...)) -> True,
-      else -> False
+      Err(Trouble(words)) -> String.contains(words, "holds no roster"),
+      Ok(_) -> False
     }
   }))
   Test.assertEqual(Ok(True), outcome)
 }
 
-Home load[Go, Fail<StoreError>](Places places) {
+Home load[Go, Fail<Trouble>](Places places) {
   Store.load(places, TestHome.settings, TestHome.base, None, TestHome.start)
 }
 
-a kept[Go](a fn[Go, Fail<StoreError>](Places) action) {
+a kept[Go](a fn[Go, Fail<Trouble>](Places) action) {
   outcome = try(() -> File.temporary((folder) ->
     try(() -> action(Places(state = folder, names = "${folder}/names", drainMembers = None)))
   ))
   match outcome {
     Ok(Ok(value)) -> value,
-    Ok(Err(error)) -> unreachable(Store.errorMessage(error)),
+    Ok(Err(error)) -> unreachable(error.words),
     Err(error) -> unreachable(File.errorMessage(error))
   }
 }

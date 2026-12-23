@@ -35,14 +35,6 @@ Watching ended(Watching watching, Instant now) {
   }
 }
 
-/// Whether nothing was heard for this long.
-Bool isQuiet(Watching watching, Duration silence, Instant now) {
-  match watching {
-    Open(since, heard) -> Time.add(getOr(heard, since), silence) <= now,
-    Lost(...) -> False
-  }
-}
-
 /// Whether a lost stream has waited long enough.
 Bool isOverdue(Watching watching, Instant now) {
   match watching {

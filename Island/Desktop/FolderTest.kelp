@@ -35,7 +35,6 @@ aFullLogIsPutAsideOnce[Test, Go]() {
     line = String.repeat("x", 99_999) ++ "\n"
     Foldable.forEach([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (_) -> {
       _ = Files.append("log-1000", line)
-      ()
     })
     Functor.map(["log-1000.1", "log-1000"], (name) ->
       try(() -> Functor.map(File.info("${folder}/${name}"), (info) -> info.size))

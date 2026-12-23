@@ -2,51 +2,31 @@
 /// proven, and nothing that the caller says of itself counts.
 
 import Island.Calls (Origin)
-import Island.Home.Home (Home, Machine)
-import Island.Roster (Member)
+import Island.Home.Home (Home)
 import Lib.Ip (Endpoint)
 import Lib.X25519 (PublicKey)
 
-type Identity(Option<Endpoint> from, Caller caller)
+/// `device` is the key of a member, or of a machine that the host configures. It is `None` for home
+/// itself, the edge, and whoever home does not know.
+type Identity(Endpoint from, Option<PublicKey> device)
 
-type Caller =
-  | OfMember(Member)
-  /// A machine that the host configures, other than the edge.
-  | OfMachine(Machine)
-  /// Home itself, the edge, or nobody that home knows.
-  | OfAnother
+type Standing = AsDevice | AsAnother
 
-type Standing = AsMember | AsMachine | AsAnother
-
-Identity identify(Home home, Origin origin) {
-  match origin {
-    OwnSocket -> Identity(from = None, caller = OfAnother),
-    Network(from, ...) -> {
-      member = Foldable.find(Home.members(home), (one) -> one.address == from.ip)
-      machine = Foldable.find(Home.takingPart(home), (one) -> one.address == from.ip)
-      caller = match (member, machine) {
-        (Some(found), _) -> OfMember(found),
-        (None, Some(found)) -> OfMachine(found),
-        (None, None) -> OfAnother
-      }
-      Identity(from = Some(from), caller)
-    }
-  }
+Identity identify(Home home, Endpoint from) {
+  members = Functor.map(Home.members(home), (one) -> (one.address, one.publicKey))
+  machines = Functor.map(Home.takingPart(home), (one) -> (one.address, one.publicKey))
+  found = Foldable.find(members ++ machines, ((address, _)) -> address == from.ip)
+  Identity(from, device = Functor.map(found, ((_, publicKey)) -> publicKey))
 }
 
 Standing standingOf(Identity identity) {
-  match identity.caller {
-    OfMember(_) -> AsMember,
-    OfMachine(_) -> AsMachine,
-    OfAnother -> AsAnother
-  }
+  if identity.device == None { AsAnother } else { AsDevice }
 }
 
-/// The key of a caller that is a member or a machine.
+/// The key of a caller that stands as a device.
 PublicKey keyOf(Identity identity) {
-  match identity.caller {
-    OfMember(member) -> member.publicKey,
-    OfMachine(machine) -> machine.publicKey,
-    OfAnother -> unreachable("the table of methods lets only members and machines get here")
+  match identity.device {
+    Some(publicKey) -> publicKey,
+    None -> unreachable("the table of methods lets only devices get here")
   }
 }

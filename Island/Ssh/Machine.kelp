@@ -11,7 +11,8 @@ import Island.Trouble (Trouble)
 import Island.Wire (CertificateKind)
 import Lib.Command (Commands)
 import Lib.Ip (Endpoint)
-import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Target)
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Security, SourcePort, Target)
 import Lib.Ssh (Certificate, Kind, PublicKey)
 import Lib.Unix
 import Std.Bytes (Bytes)
@@ -80,14 +81,11 @@ refresh[Authority, Working, Fail<RpcError>](Keeping keeping) {
     text("authority.pub", "${authority}\n")
     text("known_hosts", ClientFiles.knownHosts(hosts, authority))
     text("ssh_config", ClientFiles.clientConfig(state, hosts, users))
-    match hostKey {
-      Some(path) -> _attempt("the host certificate was not renewed", () ->
-        _certify(state, authority, Ssh.Host, "${path}.pub", "${state}/host-cert.pub")
-      ),
-      None -> ()
-    }
+    Foldable.forEach(hostKey, (path) -> _attempt("the host certificate was not renewed", () ->
+      _certify(state, authority, Ssh.Host, "${path}.pub", "${state}/host-cert.pub")
+    ))
     Foldable.forEach(users, (user) ->
-      _attempt("the SSH certificate of ${ClientFiles.nameOf(user)} was not renewed", () -> {
+      _attempt("the SSH certificate of ${Textual.format(user)} was not renewed", () -> {
         key = ClientFiles.keyOf(state, user)
         _makeKey(user, key)
         _certify(state, authority, User, "${key}.pub", "${key}-cert.pub")
@@ -107,18 +105,18 @@ a _asking[Go, Async, Fail<RpcError>, r](
     security = Plaintext,
     source = PrivilegedPort
   )
-  options = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))
-  Rpc.connect(target, (connection) -> match action() {
+  Client.connect(target, (connection) -> match action() {
     Authority.revoked() ->
-      try(() -> Rpc.call(connection, Wire.hubRevoked, Wire.RevokedRequest, options)),
-    Authority.certify(request) -> try(() -> Rpc.call(connection, Wire.hubCertify, request, options))
+      try(() -> Client.call(connection, Wire.hubRevoked, Wire.RevokedRequest, Client.usual)),
+    Authority.certify(request) ->
+      try(() -> Client.call(connection, Wire.hubCertify, request, Client.usual))
   })
 }
 
 // Gives the user a key, once. Whom it belongs to is set every time, in case that the program ended
 // before it was.
 _makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
-  name = ClientFiles.nameOf(user)
+  name = Textual.format(user)
   owner = orFail(Unix.userNamed(name), Trouble(words = "this machine has no such user"))
   isNew = Trouble.withFiles(() -> {
     folder = getOr(String.stripSuffix(key, "/id_ed25519"), key)

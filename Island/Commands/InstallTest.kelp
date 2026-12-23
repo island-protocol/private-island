@@ -5,16 +5,19 @@ import Island.Commands.EdgeInstall
 import Island.Commands.HomeCommands
 import Island.Commands.HomeInstall
 import Island.Commands.Install
-import Island.Commands.LockFolder
+import Island.Commands.LockFolderTest
 import Island.Commands.Operator (Operator)
-import Island.Commands.Options
+import Island.Commands.ServerOptions (PeerOption)
 import Island.Commands.SigningTest
 import Island.Coordinator.Config as EdgeConfig
+import Island.Destination
 import Island.Home.Config as HomeConfig
 import Island.LockKey
+import Island.OwnTunnel (OwnPeer)
 import Island.TestKeys
 import Island.Trouble (Trouble)
 import Lib.Flags (Stopped)
+import Lib.Ip
 import Lib.X25519
 import Std.Array
 import Std.File (FileError)
@@ -23,7 +26,7 @@ import Std.String
 
 theCoordinatorReadsWhatWasInstalled[Test, Go]() {
   within((folder) -> {
-    lock = LockFolder.make("${folder}/lock", "laptop")
+    lock = LockFolderTest.made("${folder}/lock", "laptop", False)
     keyFile = "${folder}/coordinator.key"
     options =
       edgeOptions ++
@@ -61,7 +64,7 @@ theAgentReadsWhatWasInstalled[Test, Go]() {
     })
     HomeConfig.Written again = decoded(Json.encode(written))
     Test.assert(again == written)
-    Test.assertEqual(HomeInstall.addressSources, again.publicAddressSources)
+    Test.assertEqual(HomeInstall.usualSources, again.publicAddressSources)
     Test.assertEqual(
       [(TestKeys.ip(3), TestKeys.publicKey(3))],
       Functor.map(again.machines, (one) -> (one.address, one.publicKey))
@@ -86,16 +89,25 @@ whatIsMissingIsAskedOfAPerson[Test, Go]() {
 }
 
 aPeerIsOneText[Test]() {
+  peers = (String text) ->
+    try(() -> Flags.parse(EdgeCommands.commandLine, edgeOptions ++ ["--peer", text]))
   allowed = "key=${key(1)},allowed=10.20.0.1/32"
-  peer = TestKeys.found(Options.parsePeer(
-    "${allowed},allowed=10.20.0.0/24,endpoint=203.0.113.10:51820,psk=/psk,keepalive=1"
-  ))
-  Test.assertEqual((2, Some("203.0.113.10:51820"), Some("/psk"), Some(1)), (
-    Array.length(peer.allowedIps),
-    Functor.map(peer.endpoint, (endpoint) -> "${endpoint}"),
-    peer.presharedKeyFile,
-    peer.persistentKeepalive
-  ))
+  whole = "${allowed},allowed=10.20.0.0/24,endpoint=203.0.113.10:51820,psk=/psk,keepalive=1"
+  match peers(whole) {
+    Ok(EdgeCommands.Install(installing)) -> Test.assertEqual(
+      [
+        PeerOption(OwnPeer(
+          publicKey = TestKeys.publicKey(1),
+          allowedIps = Array.filterMap(["10.20.0.1/32", "10.20.0.0/24"], Ip.parsePrefix),
+          endpoint = Destination.parse("203.0.113.10:51820"),
+          presharedKeyFile = Some("/psk"),
+          persistentKeepalive = Some(1)
+        ))
+      ],
+      installing.server.peers
+    ),
+    else -> Test.assert(False)
+  }
   refused = [
     "",
     "allowed=10.20.0.1/32",
@@ -105,7 +117,10 @@ aPeerIsOneText[Test]() {
     "${allowed},keepalive=often",
     "${allowed},psk"
   ]
-  Test.assertEqual([], Array.filterMap(refused, Options.parsePeer))
+  Foldable.forEach(refused, (text) -> match peers(text) {
+    Err(Misused(_)) -> (),
+    else -> Test.assertEqual("", text)
+  })
 }
 
 aUnitIsHardened[Test]() {

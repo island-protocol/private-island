@@ -8,7 +8,7 @@ import Lib.Command (CommandError, Commands)
 import Lib.Unix
 import Std.Array
 import Std.Bytes
-import Std.File (FileError)
+import Std.File
 import Std.Process
 import Std.String
 
@@ -25,7 +25,7 @@ run[Operator, Commands, Go, Fail<Trouble>](String binary, Bool isTemporary) {
     },
     else -> ()
   }
-  _file(() -> {
+  Trouble.withFiles(() -> {
     File.createFolder(_policies)
     Unix.replace("${_policies}/${Policy.action}.policy", Bytes.fromString(Policy.text), 0o644)
   })
@@ -73,13 +73,5 @@ Bool _hidesProcesses(String line) {
 }
 
 _tool[Commands, Fail<Trouble>](String program, Array<String> arguments) {
-  _ = Trouble.orTrouble(
-    try(() -> Command.outputOf(Command.of(program, arguments))),
-    Command.errorMessage
-  )
-  ()
-}
-
-_file[Fail<Trouble>, r](fn[Fail<FileError>, r]() action) {
-  Trouble.orTrouble(try(action), File.errorMessage)
+  _ = Trouble.saying(Command.errorMessage, () -> Command.outputOf(Command.of(program, arguments)))
 }

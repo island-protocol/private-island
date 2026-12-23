@@ -8,25 +8,22 @@ import Island.Approval (Approved, Refusal, SignedRoster, Trust)
 import Island.Chain (NotTaken, Pinned)
 import Island.Commands.LockFolder
 import Island.Commands.Operator (Operator)
-import Island.LockKey (SigningKey)
+import Island.LockKey (Signature, SigningKey)
 import Island.Recovery
 import Island.Roster (Roster, RosterError)
 import Island.RosterMessage
 import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Bip39 (PhraseError)
-import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Target)
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Security, SourcePort, Target)
+import Std.Bytes (Bytes)
 import Std.File
 import Std.Json
 import Std.String
-import Std.Time
 
-/// What signs.
-type Signer =
-  /// The lock key in this folder.
-  | InFolder(String)
-  /// The recovery key, whose words are typed.
-  | InWords
+/// Whom to trust, and which keys sign: those in folders, and the recovery key, whose words are typed.
+type Signers(String trust, Array<String> folders as "lock", Bool hasPhrase as "phrase")
 
 /// Home, where rosters are kept.
 effect Rosters {
@@ -73,10 +70,9 @@ confirm[Operator, Fail<Trouble>]() {
 }
 
 /// The roster with a signature by each.
-SignedRoster sign[Operator, Go, Fail<Trouble>](Roster roster, Array<Signer> signers) {
+SignedRoster sign[Operator, Go, Fail<Trouble>](Roster roster, Signers signers) {
   bytes = RosterMessage.encode(roster)
-  message = Approval.signedBytes(bytes)
-  match Functor.map(signers, (signer) -> LockKey.sign(_keyOf(signer), message)) {
+  match _signatures(bytes, signers) {
     [signature, ...countersignatures] ->
       SignedRoster(bytes, roster, signature, countersignatures, carried = None),
     [] -> Trouble.trouble("sign with --lock or --phrase")
@@ -84,15 +80,13 @@ SignedRoster sign[Operator, Go, Fail<Trouble>](Roster roster, Array<Signer> sign
 }
 
 /// More signatures under those that are there.
-SignedRoster countersign[Operator, Go, Fail<Trouble>](SignedRoster signed, Array<Signer> signers) {
-  message = Approval.signedBytes(signed.bytes)
-  added = Functor.map(signers, (signer) -> LockKey.sign(_keyOf(signer), message))
+SignedRoster countersign[Operator, Go, Fail<Trouble>](SignedRoster signed, Signers signers) {
+  added = _signatures(signed.bytes, signers)
   SignedRoster(...signed, countersignatures = signed.countersignatures ++ added)
 }
 
 deliver[Rosters, Fail<Trouble>](SignedRoster signed) {
   _ = Trouble.orTrouble(Rosters.deliver(RosterMessage.toWire(signed)), Rpc.errorMessage)
-  ()
 }
 
 String refusalMessage(Refusal refusal) {
@@ -118,30 +112,33 @@ a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
     security = Plaintext,
     source = AnyPort
   )
-  options = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))
   match action() {
-    Rosters.history(after) -> try(() -> Rpc.connect(target, (connection) ->
-      Rpc.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), options)
+    Rosters.history(after) -> try(() -> Client.connect(target, (connection) ->
+      Client.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), Client.usual)
     )),
-    Rosters.deliver(roster) -> try(() -> Rpc.connect(target, (connection) ->
-      Rpc.call(connection, Wire.hubDeliver, Wire.DeliverRequest(roster = Some(roster)), options)
-    ))
+    Rosters.deliver(roster) -> try(() -> Client.connect(target, (connection) -> Client.call(
+      connection,
+      Wire.hubDeliver,
+      Wire.DeliverRequest(roster = Some(roster)),
+      Client.usual
+    )))
   }
 }
 
-SigningKey _keyOf[Operator, Go, Fail<Trouble>](Signer signer) {
-  match signer {
-    InFolder(folder) -> LockFolder.readSigning(folder),
-    InWords -> {
-      typed = orFail(
-        Operator.askSecret("type the 24 words of the recovery phrase: "),
-        Trouble(words = "no recovery phrase was typed")
-      )
-      words = Trouble.saying(_phraseMessage, () -> Bip39.parse(typed))
-      (signing, _) = Recovery.keyOf(words, "recovery")
-      signing
-    }
-  }
+Array<Signature> _signatures[Operator, Go, Fail<Trouble>](Bytes roster, Signers signers) {
+  inFolders = Functor.map(signers.folders, LockFolder.readSigning)
+  keys = if signers.hasPhrase { inFolders ++ [_recoveryKey()] } else { inFolders }
+  Functor.map(keys, (key) -> LockKey.sign(key, Approval.signedBytes(roster)))
+}
+
+SigningKey _recoveryKey[Operator, Go, Fail<Trouble>]() {
+  typed = orFail(
+    Operator.askSecret("type the 24 words of the recovery phrase: "),
+    Trouble(words = "no recovery phrase was typed")
+  )
+  (signing, _) =
+    Recovery.keyOf(Trouble.saying(_phraseMessage, () -> Bip39.parse(typed)), "recovery")
+  signing
 }
 
 String _notTaken(NotTaken error) {

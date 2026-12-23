@@ -2,87 +2,132 @@
 /// edge's news of the roster, of offers, and of the directory while home cannot be reached.
 
 import Island.Candidates
-import Island.Member.Errand (Duty, Errand, Errands)
-import Island.Member.Node (Node)
+import Island.DirectoryMessage
+import Island.Member.Beside (Deciding, Jobs, Outside)
+import Island.Member.Neighbours
+import Island.Member.Node (Duty, Node, Stream)
+import Island.Member.Rosters
+import Island.Member.ToHome
 import Island.Watching (Watching)
+import Island.Wire
+import Lib.Rpc (RpcError)
 import Std.Log (Log)
-import Std.Time (Duration, Instant)
+import Std.Map
+import Std.Set
+import Std.Time (Instant)
 
-/// Home speaks at least every 20 s and the edge every 25 s: three times that in silence means that
-/// the stream is gone.
-Duration directorySilence = Time.seconds(60)
-
-Duration membersSilence = Time.seconds(75)
-
-/// Opens home's directory stream, with the addresses that this device has now.
-openDirectory[State<Node>, Errands](Instant now) {
-  settings = State.get().settings
-  addresses = getOr(State.get().addresses, [])
-  candidates = Candidates.held(settings.subnet, settings.listenPort, addresses)
-  State.update((node) -> Node(...node, directoryStream = Watching.opened(now)))
-  Node.begin(WatchDirectory(candidates, start = settings.start))
-}
-
-/// Opens the edge's stream, for a device with a link to it.
-openMembers[State<Node>, Errands](Instant now) {
-  if State.get().edge != None {
-    State.update((node) -> Node(...node, membersStream = Watching.opened(now)))
-    Node.begin(WatchMembers)
-  }
-}
-
-/// Ends the edge's stream until the link to it has started afresh.
-closeMembers[State<Node>, Errands](Instant now) {
-  Node.stop(Members)
-  State.update((node) -> Node(...node, membersStream = Lost(since = now)))
-}
-
-directorySpoke[State<Node>](Instant now) {
-  State.update((node) -> Node(...node, directoryStream = Watching.spoke(node.directoryStream, now)))
-}
-
-membersSpoke[State<Node>](Instant now) {
-  State.update((node) -> Node(...node, membersStream = Watching.spoke(node.membersStream, now)))
-}
-
-directoryEnded[State<Node>, Errands, Log](String reason, Instant now) {
-  Log.info("home's directory stream ended: ${reason}", [])
-  after = Watching.ended(State.get().directoryStream, now)
-  match after {
-    Open(...) -> openDirectory(now),
-    Lost(...) -> State.update((node) -> Node(...node, directoryStream = after))
-  }
-}
-
-membersEnded[State<Node>, Errands, Log](String reason, Instant now) {
-  Log.info("the members stream ended: ${reason}", [])
-  after = Watching.ended(State.get().membersStream, now)
-  match after {
-    Open(...) -> openMembers(now),
-    Lost(...) -> State.update((node) -> Node(...node, membersStream = after))
-  }
-}
-
-/// Gives up a stream that went quiet, and opens a lost one when it could succeed now or has waited
-/// long enough.
-look[State<Node>, Errands, Log](Bool isHopeful, Instant now) {
-  if Watching.isQuiet(State.get().directoryStream, directorySilence, now) {
-    Node.stop(Directory)
-    directoryEnded("it went quiet", now)
-  }
-  if Watching.isQuiet(State.get().membersStream, membersSilence, now) {
-    Node.stop(Members)
-    membersEnded("it went quiet", now)
-  }
+/// Opens a stream: home's with the addresses that this device has now, and the edge's when there is
+/// a link to it.
+open[State<Node>, Jobs](Stream stream, Instant now) {
   node = State.get()
-  if _isToOpen(node.directoryStream, isHopeful, now) { openDirectory(now) }
-  isRejoining = Node.isBusy(node, Rejoining)
-  if !isRejoining && _isToOpen(node.membersStream, isHopeful, now) { openMembers(now) }
+  Node(settings, ...) = node
+  duty = Following(stream)
+  match stream {
+    FromHome -> {
+      addresses = getOr(node.addresses, [])
+      candidates = Candidates.held(settings.subnet, settings.listenPort, addresses)
+      _set(stream, Watching.opened(now))
+      Beside.follow(
+        duty,
+        (hear) -> Outside.watchDirectory(candidates, settings.start, hear),
+        (signed, at) -> {
+          _spoke(stream, at)
+          _hearDirectory(signed, True, at)
+        },
+        (ended, at) -> _goOn(stream, ended, at)
+      )
+    },
+    FromEdge if node.edge != None -> {
+      _set(stream, Watching.opened(now))
+      Beside.follow(
+        duty,
+        (hear) -> Outside.watchMembers(hear),
+        (message, at) -> {
+          _spoke(stream, at)
+          _hearMembers(message, at)
+        },
+        (ended, at) -> _goOn(stream, ended, at)
+      )
+    },
+    FromEdge -> ()
+  }
 }
 
-Bool _isToOpen(Watching stream, Bool isHopeful, Instant now) {
-  match stream {
-    Lost(...) -> isHopeful || Watching.isOverdue(stream, now),
-    Open(...) -> False
+/// Ends a stream for now.
+close[State<Node>, Jobs](Stream stream, Instant now) {
+  Beside.stop(Following(stream))
+  _set(stream, Lost(since = now))
+}
+
+/// Opens a lost stream when it could succeed now or has waited long enough. The edge's waits for a
+/// rejoin that is under way.
+look[Deciding](Bool isHopeful, Instant now) {
+  Foldable.forEach(Map.toArray(State.get().streams), ((stream, watching)) -> {
+    isWaiting = stream == FromEdge && Beside.isBusy(State.get(), Rejoining)
+    match watching {
+      Lost(...) if !isWaiting && (isHopeful || Watching.isOverdue(watching, now)) ->
+        open(stream, now),
+      else -> ()
+    }
+  })
+}
+
+_goOn[Deciding](Stream stream, Result<RpcError, ()> ended, Instant now) {
+  reason = match ended {
+    Ok(()) -> "closed",
+    Err(error) -> Rpc.errorMessage(error)
+  }
+  name = match stream {
+    FromHome -> "home's directory stream",
+    FromEdge -> "the members stream"
+  }
+  Log.info("${name} ended: ${reason}", [])
+  Foldable.forEach(Map.get(State.get().streams, stream), (watching) ->
+    match Watching.ended(watching, now) {
+      Open(...) -> open(stream, now),
+      Lost(...) as lost -> _set(stream, lost)
+    }
+  )
+}
+
+_spoke[State<Node>](Stream stream, Instant now) {
+  Foldable.forEach(Map.get(State.get().streams, stream), (watching) ->
+    _set(stream, Watching.spoke(watching, now))
+  )
+}
+
+_set[State<Node>](Stream stream, Watching watching) {
+  State.update((node) -> Node(...node, streams = Map.insert(node.streams, stream, watching)))
+}
+
+// ---------------------------------------------------------------------------
+// What they say
+
+_hearMembers[Deciding](Wire.WatchMembersResponse message, Instant now) {
+  Foldable.forEach(message.roster, (roster) -> Rosters.hear(roster, now))
+  Foldable.forEach(message.directory, (signed) -> _hearDirectory(signed, False, now))
+  // The roster may have brought the neighbour who offers.
+  Neighbours.settle(now)
+  Neighbours.takeOffers(message.offers, now)
+}
+
+// Home's directory, straight from it or relayed by the edge. The edge may hold one back and show it
+// later, so of its own only one newer than all before counts.
+_hearDirectory[Deciding](Wire.SignedDirectory signed, Bool isStraight, Instant now) {
+  Node(settings, directed = latest, ...) = State.get()
+  match DirectoryMessage.verified(settings.hub.directoryKey, settings.subnet, now, signed) {
+    Some(directory) if isStraight || directory.issued > latest -> {
+      listed = Set.fromArray(Functor.map(directory.seen, (one) -> one.publicKey))
+      State.update((node) -> Node(
+        ...node,
+        directed = directory.issued,
+        taking = if isStraight { listed } else { node.taking }
+      ))
+      Foldable.forEach(directory.home, (endpoint) -> ToHome.aim(endpoint, now))
+      Neighbours.hear(directory, now)
+      Rosters.catchUp(directory.rosterVersion)
+    },
+    Some(_) -> (),
+    None -> Log.warning("the hub's directory did not verify", [])
   }
 }

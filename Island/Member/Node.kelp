@@ -9,17 +9,15 @@ import Island.EdgeKeys (EdgeKeys)
 import Island.Ladder (Trial)
 import Island.Links (Links)
 import Island.Listing (Listing, Start)
-import Island.Member.Errand (Busy, Duty, Errand, Errands)
 import Island.Member.PairKey (PairKey)
 import Island.Member.Restarts (Restarts)
-import Island.Network (DirectoryKey, Network)
+import Island.Network (Hub, Network)
 import Island.Watching (Watching)
-import Lib.Ip (Endpoint, Ip, Prefix)
+import Island.WantedPeer (Aim)
+import Lib.Ip (Ip, Prefix)
 import Lib.Key (Key)
-import Lib.MlKem (Encapsulated, OneTimeKey)
 import Lib.WireGuard (Device, Peer)
 import Lib.X25519 (PrivateKey, PublicKey)
-import Std.Array
 import Std.Bytes (Bytes)
 import Std.Map (Map)
 import Std.Set (Set)
@@ -42,8 +40,7 @@ type Node(
   Option<HomeLink> home,
   /// `None` for a machine, which has no link to the edge.
   Option<EdgeSide> edge,
-  Watching directoryStream,
-  Watching membersStream,
+  Map<Stream, Watching> streams,
   Map<PublicKey, Neighbour> neighbours,
   /// What home last said of each device, and when home signed the latest directory.
   Map<PublicKey, Listing> listings,
@@ -52,8 +49,9 @@ type Node(
   Set<PublicKey> taking,
   /// The offers that were answered, by their keys, until nobody could take them any more.
   Map<Bytes, Instant> answered,
-  /// What is being done elsewhere.
-  Busy errands,
+  /// The number of the work under way for each duty, and the last one given.
+  Map<Duty, Int> busy,
+  Int lastWork,
   /// The network descriptor to follow from now on, once the roster names another.
   Option<Bytes> moved
 )
@@ -65,7 +63,7 @@ type Settings(
   Start start,
   /// Where the device listens, in all its networks.
   UInt16 listenPort,
-  Home hub,
+  Hub hub,
   /// The network of the island's addresses.
   Prefix subnet,
   Trust trust,
@@ -78,30 +76,26 @@ type Settings(
   /// The members that pair only with home.
   Set<Ip> limited,
   /// How often keys are replaced.
-  Duration every,
-  /// `None` for a machine.
-  Option<EdgeSettings> edge
+  Duration every
 )
 
-type Home(PublicKey publicKey, Ip address, UInt16 port, DirectoryKey directoryKey)
-
-/// `canRejoin` is false when nobody said where the edge can be reached without the island.
-type EdgeSettings(PublicKey publicKey, Key base, Bool canRejoin)
+/// The edge as a member's pins name it. `canRejoin` is false when nobody said where it can be reached
+/// without the island.
+type EdgePins(PublicKey publicKey, Key base, Bool canRejoin)
 
 type HomeLink(
   PairKey keys,
   /// `Peers` starts the link over whenever the count in it differs.
   Restarts restarts,
-  /// Home's public endpoint. `Peers` applies it whenever `aims`, which counts how often it was to be
-  /// applied, differs.
-  Option<Endpoint> endpoint,
-  Int aims,
+  /// Home's public endpoint, as home signed it.
+  Option<Aim> aim,
   /// How often pairing failed in a row, and when to pair next.
   Int failures,
   Instant due
 )
 
 type EdgeSide(
+  EdgePins pins,
   EdgeKeys keys,
   /// `Peers` starts the link over whenever the count in it differs.
   Restarts restarts,
@@ -117,8 +111,6 @@ type Neighbour(
   Option<PairKey> keys,
   /// The search for an endpoint that answers, `None` while the link is direct.
   Option<Trial> trial,
-  /// Whether its address is reached straight, and not through home.
-  Bool isDirect,
   /// When it moved or started again: only a later handshake counts.
   Option<Instant> left,
   /// How often its peer was started afresh: `Peers` does so whenever this differs.
@@ -129,25 +121,26 @@ type Neighbour(
   Option<Instant> retry
 )
 
-/// Keys that have to be unguessable.
-effect OwnKeys {
-  (OneTimeKey, MlKem.PublicKey) oneTime(),
-  /// A new secret for the owner of the key, and what tells it to them.
-  Encapsulated secretFor(MlKem.PublicKey key)
-}
+/// What tells the device of changes: home's directory, and the edge's news of its members.
+type Stream = FromHome | FromEdge
 
-/// A device that starts with the peers its WireGuard has.
-Node start(Settings settings, Device device, Instant now) {
-  keyOf = (PublicKey publicKey) ->
-    Monad.flatMap(Foldable.find(device.peers, (peer) -> peer.publicKey == publicKey), (peer) ->
-      peer.presharedKey
-    )
-  member = Monad.flatMap(settings.edge, (edge) ->
-    match (keyOf(settings.hub.publicKey), keyOf(edge.publicKey)) {
-      (Some(homeKey), Some(edgeKey)) -> Some((edge, homeKey, edgeKey)),
-      else -> None
-    }
-  )
+/// What a device has done elsewhere, one thing at a time for each.
+type Duty =
+  | Following(Stream)
+  | Rejoining
+  | EdgeKey
+  | HomeKey
+  | NeighbourKey(PublicKey)
+  | Answering(PublicKey)
+  | History
+
+/// A device that starts with the peers its WireGuard has. `edge` is there for a member.
+Node start(Settings settings, Option<EdgePins> edge, Device device, Instant now) {
+  // The key that the host gave a peer. Without one, no handshake succeeds until the two pair.
+  keyOf = (PublicKey publicKey, Key other) -> {
+    peer = Foldable.find(device.peers, (one) -> one.publicKey == publicKey)
+    getOr(Monad.flatMap(peer, (one) -> one.presharedKey), other)
+  }
   Node(
     settings,
     roster = None,
@@ -156,27 +149,27 @@ Node start(Settings settings, Device device, Instant now) {
     looked = now,
     links = Empty.empty(),
     began = now,
-    home = Functor.map(member, ((_, key, _)) -> HomeLink(
-      keys = PairKey.first(key, now),
+    home = Functor.map(edge, (pins) -> HomeLink(
+      keys = PairKey.first(keyOf(settings.hub.publicKey, pins.base), now),
       restarts = Restarts.none,
-      endpoint = None,
-      aims = 0,
+      aim = None,
       failures = 0,
       due = now
     )),
-    edge = Functor.map(member, ((edge, _, key)) -> EdgeSide(
-      keys = EdgeKeys.start(edge.base, key, [], now),
+    edge = Functor.map(edge, (pins) -> EdgeSide(
+      pins,
+      keys = EdgeKeys.start(pins.base, keyOf(pins.publicKey, pins.base), [], now),
       restarts = Restarts.none,
       rejoined = None
     )),
-    directoryStream = Lost(since = now),
-    membersStream = Lost(since = now),
+    streams = Empty.empty(),
     neighbours = Empty.empty(),
     listings = Empty.empty(),
     directed = Time.fromUnix(0),
     taking = Empty.empty(),
     answered = Empty.empty(),
-    errands = Empty.empty(),
+    busy = Empty.empty(),
+    lastWork = 0,
     moved = None
   )
 }
@@ -189,10 +182,7 @@ Option<Instant> handshakeWith(Node node, PublicKey publicKey) {
 
 /// Whether the peer is the edge.
 Bool isEdge(Node node, PublicKey publicKey) {
-  match node.settings.edge {
-    Some(edge) -> edge.publicKey == publicKey,
-    None -> False
-  }
+  Foldable.any(node.edge, (edge) -> edge.pins.publicKey == publicKey)
 }
 
 changeHome[State<Node>](HomeLink fn(HomeLink) change) {
@@ -208,23 +198,4 @@ changeNeighbour[State<Node>](PublicKey publicKey, Neighbour fn(Neighbour) change
     ...node,
     neighbours = Map.update(node.neighbours, publicKey, (one) -> Functor.map(one, change))
   ))
-}
-
-/// Begins an errand, in place of the one with the same duty.
-begin[State<Node>, Errands](Errand errand) {
-  busy = Errand.begin(State.get().errands, errand)
-  State.update((node) -> Node(...node, errands = busy))
-}
-
-/// Ends the errand with this duty.
-stop[State<Node>, Errands](Duty duty) {
-  busy = Errand.stop(State.get().errands, duty)
-  State.update((node) -> Node(...node, errands = busy))
-}
-
-Bool isBusy(Node node, Duty duty) {
-  match Errand.running(node.errands, duty) {
-    Some(_) -> True,
-    None -> False
-  }
 }

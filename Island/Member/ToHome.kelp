@@ -5,35 +5,24 @@
 /// after 5, 10, 20, 40 and then every 60 seconds until one succeeds, and at once when something
 /// happens that could make it succeed.
 
-import Island.HomeSignature
 import Island.Links
-import Island.Member.Errand (Duty, Errand, Errands, Way)
-import Island.Member.Node (HomeLink, Node, OwnKeys)
+import Island.Member.Agreeing
+import Island.Member.Beside (Deciding, Jobs, Outside, Route)
+import Island.Member.Node (Duty, HomeLink, Node, Settings)
 import Island.Member.PairKey
 import Island.Member.Restarts
-import Island.Pair (Offer)
-import Island.PairMessage
-import Island.Wire
+import Island.WantedPeer (Aim)
 import Lib.Ip (Endpoint)
 import Lib.Key (Key)
-import Lib.MlKem (OneTimeKey)
 import Std.Log (Log)
 import Std.Time (Duration, Instant)
 
 /// How long a link that started afresh is left alone before it gets a new key.
 Duration settling = Time.seconds(5)
 
-/// Asks home for a new key, over the link first.
-pair[State<Node>, Errands, OwnKeys](Instant now) {
-  _offer(Straight, now)
-}
-
 /// Something happened that could make a failed pairing succeed.
-tryAgain[State<Node>, Errands, OwnKeys](Instant now) {
-  match State.get().home {
-    Some(home) if home.failures > 0 -> pair(now),
-    else -> ()
-  }
+tryAgain[State<Node>, Jobs](Instant now) {
+  if Foldable.any(State.get().home, (home) -> home.failures > 0) { _pair(now) }
 }
 
 /// Starts the link afresh, for a device that woke or came onto another network. A key that nobody
@@ -42,53 +31,13 @@ tryAgain[State<Node>, Errands, OwnKeys](Instant now) {
 /// A new key waits until the link has settled. An offer that home takes while the link starts once
 /// more loses its answer, and then only home is on the new key.
 restart[State<Node>](Instant now) {
-  handshake = Node.handshakeWith(State.get(), State.get().settings.hub.publicKey)
+  handshake = _handshake(State.get())
   Node.changeHome((home) -> HomeLink(
     ...home,
     keys = PairKey.look(home.keys, handshake, now),
     restarts = Restarts.restarted(home.restarts, now),
     due = Time.add(now, settling)
   ))
-}
-
-/// Home answered an offer.
-answered[State<Node>, Errands, OwnKeys, Log](
-  OneTimeKey own,
-  Offer offer,
-  Way way,
-  Wire.PairResponse response,
-  Instant now
-) {
-  match _agreed(State.get(), own, offer, response) {
-    Some(key) -> {
-      every = State.get().settings.every
-      // Started afresh and not only given the key: a handshake sent on the old one would hold up the
-      // next for five seconds.
-      Node.changeHome((home) -> HomeLink(
-        ...home,
-        keys = PairKey.replaced(home.keys, key, now),
-        restarts = Restarts.restarted(home.restarts, now),
-        failures = 0,
-        due = Time.add(now, every)
-      ))
-      Log.info("paired with the hub", [])
-    },
-    None -> failed(way, "the hub's answer is not signed by the hub", now)
-  }
-}
-
-/// A pairing failed: over the link, and then the edge may still carry it, or for this time.
-failed[State<Node>, Errands, OwnKeys, Log](Way way, String reason, Instant now) {
-  match (way, State.get().home) {
-    (Straight, Some(_)) -> _offer(ThroughEdge, now),
-    (ThroughEdge, Some(home)) -> {
-      failures = home.failures + 1
-      wait = retryAfter(failures)
-      Log.warning("pairing with home failed (attempt ${failures}): ${reason}; again in ${wait}", [])
-      Node.changeHome((link) -> HomeLink(...link, failures, due = Time.add(now, wait)))
-    },
-    (_, None) -> ()
-  }
 }
 
 /// How long to wait after so many failures in a row.
@@ -104,80 +53,92 @@ Duration retryAfter(Int failures) {
 
 /// What follows from a look at the link. `isHopeful` says that a pairing which failed could succeed
 /// now, `wentSilent` that the link just did.
-look[State<Node>, Errands, OwnKeys, Log](Bool isHopeful, Bool wentSilent, Instant now) {
+look[Deciding](Bool isHopeful, Bool wentSilent, Instant now) {
   node = State.get()
-  match node.home {
-    Some(before) -> {
-      handshake = Node.handshakeWith(node, node.settings.hub.publicKey)
-      keys = PairKey.look(before.keys, handshake, now)
-      restarts = Restarts.look(before.restarts, handshake, now)
-      isBack = keys.key != before.keys.key
-      if isBack {
-        Log.warning("no handshake followed the new key with the hub; back to the previous one", [])
-      }
-      Node.changeHome((home) -> HomeLink(
-        ...home,
-        keys,
-        restarts = if isBack { Restarts.restarted(restarts, now) } else { restarts }
-      ))
-      // No handshake came: a packet was lost, or the two are on different keys. The edge can settle
-      // that, whatever the link does.
-      isUnanswered = restarts.count != before.restarts.count
-      isDue = before.due <= now || wentSilent || isHopeful && before.failures > 0
-      if isUnanswered && !_isWithEdge(node) {
-        _offer(ThroughEdge, now)
-      } else if isDue && !Node.isBusy(node, HomeKey) {
-        pair(now)
-      }
-    },
-    None -> ()
-  }
+  Foldable.forEach(node.home, (before) -> {
+    handshake = _handshake(node)
+    keys = PairKey.look(before.keys, handshake, now)
+    restarts = Restarts.look(before.restarts, handshake, now)
+    isBack = keys.key != before.keys.key
+    if isBack {
+      Log.warning("no handshake followed the new key with the hub; back to the previous one", [])
+    }
+    Node.changeHome((home) -> HomeLink(
+      ...home,
+      keys,
+      restarts = if isBack { Restarts.restarted(restarts, now) } else { restarts }
+    ))
+    // No handshake came at the first start: a packet was lost, or the two are on different keys. The
+    // edge can settle that, whatever the link does. A key that was only just agreed is the same on
+    // both ends, and yet another one would end the handshakes on it.
+    isUnanswered =
+      PairKey.isProven(keys) &&
+      Restarts.isSecond(restarts) &&
+      restarts.count != before.restarts.count
+    isDue = before.due <= now || wentSilent || isHopeful && before.failures > 0
+    if isUnanswered {
+      _agree(() -> _agreed(node.settings, ThroughEdge, now))
+    } else if isDue && !Beside.isBusy(node, HomeKey) {
+      _pair(now)
+    }
+  })
 }
 
 /// Points the link at home's public endpoint, as home signed it. A link that works where it is stays
 /// there, unless the endpoint is a new one.
 aim[State<Node>](Endpoint endpoint, Instant now) {
-  node = State.get()
-  isFresh = Links.isFresh(Node.handshakeWith(node, node.settings.hub.publicKey), now)
-  Node.changeHome((home) ->
-    if home.endpoint == Some(endpoint) && isFresh {
-      home
-    } else {
-      HomeLink(...home, endpoint = Some(endpoint), aims = home.aims + 1)
-    }
+  isFresh = Links.isFresh(_handshake(State.get()), now)
+  Node.changeHome((home) -> match home.aim {
+    Some(last) if last.endpoint == endpoint && isFresh -> home,
+    Some(last) -> HomeLink(...home, aim = Some(Aim(endpoint, count = last.count + 1))),
+    None -> HomeLink(...home, aim = Some(Aim(endpoint, count = 1)))
+  })
+}
+
+// Asks home for a new key: over the link, and through the edge when that does not work.
+_pair[State<Node>, Jobs](Instant now) {
+  settings = State.get().settings
+  _agree(() -> match _agreed(settings, ToHome, now) {
+    Ok(key) -> Ok(key),
+    Err(_) -> _agreed(settings, ThroughEdge, now)
+  })
+}
+
+Result<String, Key> _agreed[Go, Outside](Settings settings, Route route, Instant now) {
+  Agreeing.with(settings, settings.hub.publicKey, route, now)
+}
+
+_agree[State<Node>, Jobs](Result<String, Key> fn[Go, Outside]() work) {
+  Beside.begin(HomeKey, work, (outcome, now) -> {
+    Node(settings, home, ...) = State.get()
+    after = Functor.map(home, (link) -> match outcome {
+      Ok(key) -> _adopted(link, key, settings.every, now),
+      Err(reason) -> _failed(link, reason, now)
+    })
+    State.update((node) -> Node(...node, home = after))
+  })
+}
+
+// Started afresh and not only given the key: a handshake sent on the old one would hold up the next
+// for five seconds.
+HomeLink _adopted[Log](HomeLink home, Key key, Duration every, Instant now) {
+  Log.info("paired with the hub", [])
+  HomeLink(
+    ...home,
+    keys = PairKey.replaced(home.keys, key, now),
+    restarts = Restarts.restarted(home.restarts, now),
+    failures = 0,
+    due = Time.add(now, every)
   )
 }
 
-// Whether an offer is on its way through the edge.
-Bool _isWithEdge(Node node) {
-  match Errand.running(node.errands, HomeKey) {
-    Some((_, PairWithHome(way, ...))) -> way == ThroughEdge,
-    else -> False
-  }
+HomeLink _failed[Log](HomeLink home, String reason, Instant now) {
+  failures = home.failures + 1
+  wait = retryAfter(failures)
+  Log.warning("pairing with home failed (attempt ${failures}): ${reason}; again in ${wait}", [])
+  HomeLink(...home, failures, due = Time.add(now, wait))
 }
 
-_offer[State<Node>, Errands, OwnKeys](Way way, Instant now) {
-  settings = State.get().settings
-  hub = settings.hub.publicKey
-  match Pair.proofKey(settings.privateKey, hub) {
-    Some(proofKey) -> {
-      (own, kem) = OwnKeys.oneTime()
-      offer = Pair.offer(proofKey, settings.publicKey, hub, kem, now)
-      Node.begin(PairWithHome(own, offer, way))
-    },
-    None -> ()
-  }
-}
-
-// The new key, `None` unless home itself signed the answer to this offer.
-Option<Key> _agreed(Node node, OneTimeKey own, Offer offer, Wire.PairResponse response) {
-  (answer, signature) = PairMessage.fromResponse(response)
-  covered = Pair.answerBytes(offer, answer.ciphertext)
-  if HomeSignature.isSigned(node.settings.hub.directoryKey, covered, signature) {
-    Functor.map(MlKem.open(own, answer.ciphertext), (secret) ->
-      Pair.presharedKey(offer.from, offer.to, secret)
-    )
-  } else {
-    None
-  }
+Option<Instant> _handshake(Node node) {
+  Node.handshakeWith(node, node.settings.hub.publicKey)
 }

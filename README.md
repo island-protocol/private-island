@@ -1,13 +1,13 @@
 # island in Kelp
 
 The backend of [private island](https://github.com/island-protocol/private-island),
-a self-hosted, post-quantum mesh network, being rewritten in
+a self-hosted, post-quantum mesh network, rewritten in
 [Kelp](https://github.com/purplenoodlesoop/kelp). It is designed from
 [the island protocol](https://github.com/island-protocol/island), not translated
 from the Haskell backend: a Kelp server is meant to take the place of a Haskell
 one on the same machine, and back.
 
-**It is not finished, and nothing here runs a network yet.** To use island, use
+**Everything is written, and no real network runs on it yet.** To use island, use
 private island.
 
 | Part | State |
@@ -20,14 +20,14 @@ private island.
 | The command line: joining, rosters, networks, recovery, the operator's commands, `install` | written; private island's machine tests pass with it |
 | SSH by identity, a machine's side | written; private island's SSH test passes with it |
 | Home's agent, the member and the machine | written; private island's machine tests pass with them |
-| The Go code inside the apps | designed, not written |
+| The Go code inside the apps | written; the Go tests of the apps pass with it; not yet in the apps |
 
 - [`DESIGN.md`](DESIGN.md): how the code is written, the shape of the programs, and what is still open.
 - [`FINDINGS.md`](FINDINGS.md): what Kelp made hard, for the language to learn from.
 - `Island/`: the modules, each with its tests beside it.
 
 What still differs or is missing is listed in `DESIGN.md`, "Differences in behaviour"
-and "Missing in the member and the machine".
+and "What is not done".
 
 ## Building
 

@@ -84,5 +84,4 @@ _checkDistinct[Hash<k>, Fail<RosterError>](
     if Set.contains(seen, key) { fail(shared(key)) }
     Set.insert(seen, key)
   })
-  ()
 }

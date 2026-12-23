@@ -4,12 +4,16 @@ import Island.EdgeLink
 import Lib.Ip (Ip)
 import Lib.Key (Key)
 import Lib.Protobuf (Message)
-import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Streaming, Target, Unary)
+import Lib.Rpc (Address, RpcError, Streaming, Unary)
+import Lib.Rpc.Client (Options, Security, SourcePort, Target)
 import Std.Map
 import Std.Time (Clock, Duration, Instant)
 
 /// Where the edge serves the caller, and the base key of the caller's link.
 type EdgeAccess(Ip address, UInt16 port, Security security, Key base)
+
+/// How long a stream may be without a word. The edge speaks every 25 seconds.
+Duration silence = Time.seconds(75)
 
 /// How long a call may take.
 Duration patience = Time.seconds(15)
@@ -21,20 +25,19 @@ a ask[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   q request
 ) {
   options = _options(edge, method.path, Some(patience))
-  Rpc.connect(_target(edge), (connection) -> Rpc.call(connection, method, request, options))
+  Client.connect(_target(edge), (connection) -> Client.call(connection, method, request, options))
 }
 
-/// Runs the action on each message of a stream until that ends. `Island.Watching` says when one that
-/// does not end is lost.
+/// Runs the action on each message of a stream until that ends, or says nothing for `silence`.
 watch[Go, Async, Fail<RpcError>, Message<q>, Message<a>, r](
   EdgeAccess edge,
   Streaming<q, a> method,
   q request,
   fn[Fail<RpcError>, r](a) action
 ) {
-  options = _options(edge, method.path, None)
-  Rpc.connect(_target(edge), (connection) ->
-    Rpc.receive(connection, method, request, options, action)
+  options = Options(..._options(edge, method.path, None), silence = Some(silence))
+  Client.connect(_target(edge), (connection) ->
+    Client.receive(connection, method, request, options, action)
   )
 }
 
@@ -49,5 +52,5 @@ Target _target(EdgeAccess edge) {
 Options _options[Go](EdgeAccess edge, String path, Option<Duration> deadline) {
   now = Time.runClock(() -> Clock.now())
   proof = EdgeLink.callHeader(edge.base, path, now)
-  Options(...Rpc.usual, deadline, headers = Map.fromArray([("island-call", proof)]))
+  Options(...Client.usual, deadline, headers = Map.fromArray([("island-call", proof)]))
 }

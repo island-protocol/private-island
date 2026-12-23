@@ -5,23 +5,27 @@ import Island.Commands.HomeCommands
 import Island.Commands.HomeInstall
 import Island.Commands.Operator
 import Island.Home.Config (Config)
-import Island.Home.Home (Secrets)
+import Island.EdgeCall (EdgeAccess)
+import Island.Home.Asking (Others)
+import Island.Home.Beside (Outside, Secrets, Turn)
+import Island.Home.Dialling
+import Island.Home.PublicAddress
 import Island.Home.LogDrain
 import Island.Home.Server
-import Island.Home.Signing (SigningKey)
-import Island.Home.Step (News)
+import Island.Home.Signing
 import Island.Home.Store
 import Island.Journal
 import Island.Trouble (Trouble)
 import Island.Ssh.Authority
 import Island.Ssh.Keygen
 import Lib.Command (Commands)
-import Lib.Flags
-import Lib.Http
+import Lib.Flags (Argument)
+import Lib.Http (ClientOptions)
 import Lib.Ip
 import Lib.Key
 import Lib.MlKem
-import Lib.Network (Interface, NetworkError)
+import Lib.Network (Interface)
+import Lib.Rpc.Client (Security)
 import Lib.WireGuard (Device, WireGuard)
 import Lib.X25519 (PrivateKey)
 import Linux.OwnInterface
@@ -33,52 +37,52 @@ import Std.Time (Clock)
 main[Go, Async]() {
   request = Flags.run(HomeCommands.commandLine)
   Trouble.runProgram(() -> match request {
-    HomeCommands.Run(configuration) -> _run(configuration),
-    HomeCommands.Drain(configuration) -> _drain(configuration),
+    HomeCommands.Run(Argument(configuration)) -> _run(configuration),
+    HomeCommands.Drain(Argument(configuration)) -> _drain(configuration),
     HomeCommands.Install(installing) ->
       Operator.run(() -> Command.run(() -> HomeInstall.run(installing)))
   })
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
-  config = Trouble.saying(Config.errorMessage, () -> Config.load(path))
-  match config.tunnel {
-    Some(tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
-      Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
-    ),
-    None -> ()
-  }
-  _handled(config.signing, () -> {
+  config = Config.load(path)
+  Foldable.forEach(config.tunnel, (tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
+    Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
+  ))
+  Journal.run(() -> Command.run(() -> _prepareAuthority(Store.sshFolder(config.places))))
+  _really(config, () -> {
     (privateKey, device) = _untilKeyed(config.interface, False)
     settings = config.settings(privateKey)
     edge = Foldable.find(device.peers, (peer) -> peer.publicKey == settings.edge.publicKey)
     inUse = Monad.flatMap(edge, (peer) -> peer.presharedKey)
-    loaded = try(() -> Store.load(config.places, settings, config.edgeBase, inUse, Clock.now()))
-    home = Trouble.orTrouble(loaded, Store.errorMessage)
-    _prepareAuthority(Store.sshFolder(config.places))
-    network = (send) -> _watchNetwork(config.interface, send)
-    Trouble.saying(Server.errorMessage, () -> Server.run(config, home, network))
+    home = Store.load(config.places, settings, config.edgeBase, inUse, Clock.now())
+    Server.run(config, home, (give) -> _watchNetwork(config.interface, give))
   })
 }
 
 _drain[Go, Async, Fail<Trouble>](String path) {
-  outcome = try(() ->
-    Journal.run(() -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
-  )
-  Trouble.orTrouble(outcome, LogDrain.errorMessage)
+  Journal.run(() -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
 }
 
 // The real world behind the server's effects.
-a _handled[Go, Async, r](
-  SigningKey signing,
-  a fn[Secrets, WireGuard, Http.Http, Commands, Clock, Log, r]() action
-) {
+a _really[Go, Async, r](Config config, a fn[Secrets, Outside, WireGuard, Clock, Log, r]() action) {
+  edge = EdgeAccess(
+    address = config.edge.ip,
+    port = config.edge.port,
+    security = Plaintext,
+    base = config.edgeBase
+  )
+  others = Others(
+    edge,
+    addressServices = config.addressSources,
+    sshFolder = Store.sshFolder(config.places)
+  )
   Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> Command.run(() ->
-    Http.run(_answerLimit, () -> match action() {
+    Http.run(_answerLimit, () -> Asking.really(others, () -> match action() {
       Secrets.unguessable() -> Key.random(),
       Secrets.secretFor(key) -> MlKem.encapsulate(key),
-      Secrets.sign(message) -> Signing.sign(signing, message)
-    })
+      Secrets.sign(message) -> Signing.sign(config.signing, message)
+    }))
   ))))
 }
 
@@ -109,22 +113,16 @@ _prepareAuthority[Go, Commands, Log](String folder) {
 }
 
 // Home's addresses, and every change of an address or a route. The kernel tells a burst of them.
-_watchNetwork[Go, Async](String interface, fn[Async](News) send) {
+_watchNetwork[Go, Async, Fail<Trouble>](String interface, fn[Async](Turn) give) {
   settle = Time.seconds(1)
-  outcome = try(() -> Task.scope(() -> {
-    _ = Task.spawn(() -> Network.watchRoutes(settle, () -> send(RoutesChanged)))
-    Network.watch(settle, (interfaces) -> send(AddressesAre(_addressesOf(interface, interfaces))))
+  Trouble.saying(Network.errorMessage, () -> Task.scope(() -> {
+    Task.start(() -> Network.watchRoutes(settle, () ->
+      give(Turn((now) -> PublicAddress.ask("a network change", now)))
+    ))
+    Network.watch(settle, (interfaces) ->
+      give(Turn((_) -> Dialling.moved(_addressesOf(interface, interfaces))))
+    )
   }))
-  match outcome {
-    Ok(()) -> (),
-    Err(error) -> {
-      Journal.run(() ->
-        Log.error("network changes are not watched: ${Network.errorMessage(error)}", [])
-      )
-      Task.sleep(Time.seconds(30))
-      _watchNetwork(interface, send)
-    }
-  }
 }
 
 Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
@@ -133,5 +131,5 @@ Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
   Functor.map(usable, (one) -> Ip.address(one.address))
 }
 
-// More than any of the services has to say.
-Int _answerLimit = 1024
+// More than any of the services has to say, and from no other address than the one asked.
+ClientOptions _answerLimit = ClientOptions(...Http.clientDefaults, body = 1024, redirects = 0)

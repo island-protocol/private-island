@@ -2,11 +2,10 @@
 /// what it knows next, and what it has others do.
 
 import Island.Calls (Call, Callers, Origin, Ticket, Told)
-import Island.DirectoryMessage
 import Island.Links (Change, Transition)
+import Island.Member.Beside (Deciding, Jobs, Secrets, Turn)
 import Island.Member.Neighbours
-import Island.Member.Errand (Errand, Errands, Report)
-import Island.Member.Node (Node, OwnKeys)
+import Island.Member.Node (Node, Stream)
 import Island.Member.Rosters
 import Island.Member.ToEdge
 import Island.Member.ToHome
@@ -19,26 +18,11 @@ import Island.Wire
 import Lib.Ip (Ip)
 import Lib.Rpc (RpcError, Status)
 import Lib.WireGuard (Peer)
+import Std.Array
 import Std.Bytes (Bytes)
 import Std.Log (Log)
 import Std.Set
 import Std.Time (Duration, Instant)
-
-/// What happens to a device besides calls.
-type News =
-  /// The peers of its WireGuard, read once a second. This is also how time passes here: everything
-  /// that waits for a moment is looked at then.
-  | Looked(Array<Peer>)
-  /// The addresses that the device holds outside the island: at the start, and after every change of
-  /// its networks.
-  | NetworkChanged(Array<Ip>)
-  /// The system says that the device is awake again after a sleep.
-  | Awoke
-  /// The errand with this number has something to say.
-  | Reported(Int number, Report report)
-
-/// What deciding takes.
-type Deciding = [State<Node>, Errands, OwnKeys, Log]
 
 type NodeMethod = Method<Option<Member>, Standing, Deciding>
 
@@ -57,50 +41,38 @@ Duration sameWake = Time.seconds(5)
 Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
 
 /// What follows from an event.
-(Array<Told>, Node) step[Errands, OwnKeys, Log](
+(Array<Told>, Node) step[Jobs, Secrets, Log](
   Node node,
   Instant now,
-  Event<News, NodeMethod> event
+  Event<Turn, NodeMethod> event
 ) {
   ((_, told), after) = runState(node, () -> Calls.collected(() -> {
     match event {
       Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
       Taken(_) | Left(_) -> (),
-      Happened(Looked(peers)) -> _look(peers, now),
-      Happened(NetworkChanged(addresses)) -> {
-        State.update((before) -> Node(...before, addresses = Some(addresses)))
-        _startOver(now)
-      },
-      Happened(Awoke) -> _awake(now),
-      Happened(Reported(number, report)) -> {
-        (errand, errands) = Errand.reported(State.get().errands, number, report)
-        State.update((before) -> Node(...before, errands))
-        match errand {
-          Some(one) -> _hear(one, report, now),
-          None -> ()
-        }
-      }
+      Happened(Turn(turn)) -> turn(now)
     }
     Neighbours.settle(now)
   }))
+  Neighbours.tell(node, after)
   (told, after)
 }
 
-// At the start, after a sleep, and on another network nothing of what was is worth waiting for. The
-// edge puts its link back on the base key, the link to home starts afresh, and the streams are opened
-// again. The edge's waits for the link to it.
-_startOver[Deciding](Instant now) {
-  State.update((node) -> Node(...node, began = now))
-  Neighbours.tryAgain()
-  ToHome.restart(now)
-  if ToEdge.rejoin(now) { Watches.closeMembers(now) } else { Watches.openMembers(now) }
-  Watches.openDirectory(now)
+/// The addresses that the device holds outside the island: at the start, and after every change of
+/// its networks.
+Turn networkIs(Array<Ip> addresses) {
+  Turn((now) -> {
+    State.update((node) -> Node(...node, addresses = Some(addresses)))
+    _startOver(now)
+  })
 }
 
-// Linux ends every WireGuard session when it goes to sleep, and does not begin a handshake within
-// five seconds of the last. So when a look saw the wake a moment ago, the links start afresh once
-// more. The calls begun then go on.
-_awake[Deciding](Instant now) {
+/// The system says that the device is awake again after a sleep.
+///
+/// Linux ends every WireGuard session when it goes to sleep, and does not begin a handshake within
+/// five seconds of the last. So when a look saw the wake a moment ago, the links start afresh once
+/// more. The calls begun then go on.
+Turn awoke = Turn((now) -> {
   node = State.get()
   if node.addresses != None {
     Log.info("the device is awake", [])
@@ -111,138 +83,52 @@ _awake[Deciding](Instant now) {
       _startOver(now)
     }
   }
+})
+
+/// The peers of the device's WireGuard, read once a second. This is also how time passes here:
+/// everything that waits for a moment is looked at then.
+Turn looked(Array<Peer> peers) {
+  Turn((now) -> {
+    before = State.get()
+    (transitions, links) = Links.read(before.links, now, Functor.map(peers, Links.readingOf))
+    State.update((node) -> Node(...node, peers, looked = now, links))
+    Neighbours.look(now)
+    isLate = now > Time.add(before.looked, nap) || now < before.looked
+    hasSlept = isLate && (now < before.began || now >= Time.add(before.began, sameWake))
+    if before.addresses != None {
+      if hasSlept {
+        Log.info("the device woke: starting its links over", [])
+        _startOver(now)
+      } else {
+        _lookAtLinks(transitions, now)
+      }
+    }
+  })
 }
 
-_look[Deciding](Array<Peer> peers, Instant now) {
-  before = State.get()
-  (transitions, links) = Links.read(before.links, now, Functor.map(peers, Links.readingOf))
-  State.update((node) -> Node(...node, peers, looked = now, links))
-  Neighbours.look(now)
-  isLate = now > Time.add(before.looked, nap) || now < before.looked
-  hasSlept = isLate && (now < before.began || now >= Time.add(before.began, sameWake))
-  if before.addresses != None {
-    if hasSlept {
-      Log.info("the device woke: starting its links over", [])
-      _startOver(now)
-    } else {
-      _lookAtLinks(transitions, now)
-    }
-  }
+// At the start, after a sleep, and on another network nothing of what was is worth waiting for. The
+// edge puts its link back on the base key, the link to home starts afresh, and the streams are opened
+// again.
+_startOver[Deciding](Instant now) {
+  State.update((node) -> Node(...node, began = now))
+  Neighbours.tryAgain()
+  ToHome.restart(now)
+  ToEdge.rejoin(now)
+  Watches.open(FromHome, now)
 }
 
 _lookAtLinks[Deciding](Array<Transition> transitions, Instant now) {
   node = State.get()
   home = node.settings.hub.publicKey
   about = (Bool fn(Transition) holds) -> Foldable.any(transitions, holds)
-  homeHasNews = about((one) -> one.peer == home && _isNews(one.change))
-  edgeHasNews = about((one) -> Node.isEdge(node, one.peer) && _isNews(one.change))
+  homeHasNews = about((one) -> one.peer == home && Links.isSignOfLife(one.change))
+  edgeHasNews = about((one) -> Node.isEdge(node, one.peer) && Links.isSignOfLife(one.change))
   homeWentSilent = about((one) -> one.peer == home && one.change == WentSilent)
   edgeWentSilent = about((one) -> Node.isEdge(node, one.peer) && one.change == WentSilent)
   if about((one) -> Links.isEncouraging(one.change)) { Neighbours.tryAgain() }
   ToHome.look(homeHasNews || edgeHasNews, homeWentSilent, now)
   ToEdge.look(edgeHasNews, edgeWentSilent, now)
   Watches.look(homeHasNews || edgeHasNews, now)
-}
-
-// Whether a link carries something again. Every handshake counts, not only one that ends a silence: a
-// link that starts over between two looks seems never to have been silent.
-Bool _isNews(Change change) {
-  match change {
-    MovedTo(_) | Handshook(_) | CameAlive -> True,
-    WentSilent | Forgotten -> False
-  }
-}
-
-_hear[Deciding](Errand errand, Report report, Instant now) {
-  match (errand, report) {
-    (WatchDirectory(...), DirectoryCame(signed)) -> {
-      Watches.directorySpoke(now)
-      _direct(signed, True, now)
-    },
-    (WatchDirectory(...), _) -> Watches.directoryEnded(_reason(report), now),
-    (WatchMembers, MembersCame(message)) -> {
-      Watches.membersSpoke(now)
-      _hearMembers(message, now)
-    },
-    (WatchMembers, _) -> Watches.membersEnded(_reason(report), now),
-    (AskRejoin(...), Done) -> {
-      ToEdge.rejoined(now)
-      Watches.openMembers(now)
-    },
-    (AskRejoin(...), _) -> {
-      Log.warning("the edge was not rejoined: ${_reason(report)}", [])
-      Watches.openMembers(now)
-    },
-    (AskEdgeKey(own, ...), EdgeKeyCame(response)) -> ToEdge.agreed(own, response, now),
-    (AskEdgeKey(...), _) -> {
-      Log.warning("the link to the edge was not rotated: ${_reason(report)}", [])
-      ToEdge.refused()
-    },
-    (ConfirmEdgeKey(...), Done) -> ToEdge.confirmed(now),
-    (ConfirmEdgeKey(...), Failed(error)) -> ToEdge.unconfirmed(error, now),
-    (PairWithHome(own, offer, way), AnswerCame(response)) ->
-      ToHome.answered(own, offer, way, response, now),
-    (PairWithHome(way, ...), _) -> ToHome.failed(way, _reason(report), now),
-    (PairWith(own, offer, at), AnswerCame(response)) ->
-      Neighbours.answered(own, offer, at, response, now),
-    (PairWith(offer, at, ...), _) -> Neighbours.failed(offer.to, at, _reason(report), now),
-    (SendAnswer(to, ...), Failed(error)) -> Neighbours.unanswered(to, error.message, now),
-    (ReadHistory(way, ...), HistoryCame(rosters)) ->
-      _onRoster(() -> Rosters.read(way, rosters), now),
-    (ReadHistory(way, ...), _) -> Rosters.failed(way, _reason(report)),
-    else -> ()
-  }
-}
-
-_hearMembers[Deciding](Wire.WatchMembersResponse message, Instant now) {
-  match message.roster {
-    Some(roster) -> _onRoster(() -> Rosters.hear(roster), now),
-    None -> ()
-  }
-  match message.directory {
-    Some(signed) -> _direct(signed, False, now),
-    None -> ()
-  }
-  // The roster may have brought the neighbour who offers.
-  Neighbours.settle(now)
-  Neighbours.takeOffers(message.offers, now)
-}
-
-// Home's directory, straight from it or relayed by the edge. The edge may hold one back and show it
-// later, so of its own only one newer than all before counts.
-_direct[Deciding](Wire.SignedDirectory signed, Bool isStraight, Instant now) {
-  Node(settings, directed = latest, ...) = State.get()
-  match DirectoryMessage.verified(settings.hub.directoryKey, settings.subnet, now, signed) {
-    Some(directory) if isStraight || directory.issued > latest -> {
-      State.update((node) -> Node(...node, directed = directory.issued))
-      if isStraight {
-        listed = Set.fromArray(Functor.map(directory.seen, (one) -> one.publicKey))
-        State.update((node) -> Node(...node, taking = listed))
-      }
-      match directory.home {
-        Some(endpoint) -> ToHome.aim(endpoint, now),
-        None -> ()
-      }
-      Neighbours.hear(directory, now)
-      Rosters.catchUp(directory.rosterVersion)
-    },
-    Some(_) -> (),
-    None -> Log.warning("the hub's directory did not verify", [])
-  }
-}
-
-// A device that a new roster admits can pair with home from now on.
-_onRoster[Deciding](fn[Deciding]() take, Instant now) {
-  wasMember = Rosters.isMember(State.get())
-  take()
-  if !wasMember && Rosters.isMember(State.get()) { ToHome.tryAgain(now) }
-}
-
-String _reason(Report report) {
-  match report {
-    Failed(error) -> Rpc.errorMessage(error),
-    else -> "closed"
-  }
 }
 
 // ---------------------------------------------------------------------------

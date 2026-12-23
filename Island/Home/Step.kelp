@@ -1,148 +1,79 @@
 /// The whole of home as one function: from what it knows and what just happened to what it knows
-/// next, what the callers are told, and what is to be done beside.
+/// next, what the callers are told, and what work begins beside.
 
-import Island.Calls (Call, Callers, Origin, Ticket, Told)
+import Island.Calls (Call, Callers, Origin, Told)
 import Island.Directory (LogDrain)
-import Island.Home.Certificates
+import Island.Home.Beside (Deciding, Jobs, Secrets, Turn, Work)
 import Island.Home.Dialling
 import Island.Home.Directories
-import Island.Home.Home (Home, Job, Jobs, PairKeys, Revocation, Secrets)
+import Island.Home.Home (Home)
 import Island.Home.Identity
 import Island.Home.Pairing
 import Island.Home.PublicAddress
+import Island.Home.Rosters
 import Island.Home.Served (HomeMethod)
 import Island.Home.TheEdge
 import Island.Links
 import Island.Methods
 import Island.Serving (Event)
 import Island.Streams
-import Island.Wire
-import Lib.Ip (Ip)
-import Lib.Key (Key)
 import Lib.Rpc
 import Lib.WireGuard (Device)
-import Lib.X25519 (PublicKey)
-import Std.Bytes (Bytes)
 import Std.Log (Log)
 import Std.Time (Instant)
 
-/// What happens to home besides calls.
-type News =
-  | Started
-  /// Home's WireGuard, read once a second. This is also how time passes here: everything that waits
-  /// for a moment is looked at then.
-  | Looked(Device)
-  /// Home's addresses on its own networks.
-  | AddressesAre(Array<Ip>)
-  /// An address or a route of the machine changed.
-  | RoutesChanged
-  | DrainIs(Option<LogDrain>)
-  | EdgeSpoke(Wire.WatchPeersResponse)
-  | EdgeStreamEnded(String reason)
-  // What came of the jobs.
-  | KeyAgreed(UInt64 number, Key secret)
-  | KeyRefused(String reason)
-  | KeyConfirmed
-  | KeyUnanswered(String reason)
-  | AnswerLost(PublicKey member, Key key, PairKeys before, String reason)
-  | HandedOver
-  | Published
-  | NotPublished(String reason)
-  | AddressAnswered(Array<Option<Ip>>)
-  | CertificateSigned(Ticket ticket, String id, Result<String, Wire.CertifyResponse> outcome)
-  | RevokedListed(Ticket ticket, Revocation wanted, Result<String, Wire.RevokedResponse> outcome)
-
 /// What follows from an event.
-type Outcome(Home home, Array<Told> told, Array<Job> jobs)
+type Outcome(Home home, Array<Told> told, Array<Work> begun)
 
-/// `started` is when the program did.
-Outcome step[Secrets, Log](Home home, Instant started, Instant now, Event<News, HomeMethod> event) {
-  ((((), told), jobs), after) = runState(home, () -> runState([], () ->
-    match Calls.collected(() -> _follow(event, started, now)) {
-      Jobs.start(job) -> State.update((all) -> all ++ [job])
+Outcome step[Secrets, Log](Home home, Instant now, Event<Turn, HomeMethod> event) {
+  ((((), told), begun), after) = runState(home, () -> runState([], () ->
+    match Calls.collected(() -> _follow(event, now)) {
+      Jobs.start(work) -> State.update((all) -> all ++ [work])
     }
   ))
-  Outcome(home = after, told, jobs)
+  Outcome(home = after, told, begun)
 }
 
-_follow[State<Home>, Callers, Jobs, Secrets, Log](
-  Event<News, HomeMethod> event,
-  Instant started,
-  Instant now
-) {
+/// The first turn.
+Turn start = Turn((now) -> {
+  Rosters.settle()
+  TheEdge.follow(now)
+})
+
+/// The turn that a look at home's WireGuard gives, once a second, with the keys that the log drain
+/// has by now. This is also how time passes here:
+/// everything that waits for a moment is looked at then.
+Turn looked(Device device, Option<LogDrain> drain) {
+  Turn((now) -> {
+    readings = Functor.map(device.peers, Links.readingOf)
+    (transitions, links) = Links.read(State.get().links, now, readings)
+    State.update((home) -> Home(...home, links, port = device.listenPort, drain))
+    Pairing.settle(now)
+    Dialling.goOn(now)
+    TheEdge.look(transitions, now)
+  })
+}
+
+_follow[Deciding, Callers](Event<Turn, HomeMethod> event, Instant now) {
   match event {
-    Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
+    Called(ticket, origin = Network(from, ...) as origin, method, request) -> {
+      caller = Identity.identify(State.get(), from)
+      call = Call(ticket, caller, now)
+      refusal = Methods.answer(method, call, Identity.standingOf(caller), request)
+      Foldable.forEach(refusal, (error) -> Log.info(
+        "${Methods.nameOf(method)} from ${Calls.nameOf(origin)}, refused: " ++
+          Rpc.errorMessage(error),
+        []
+      ))
+    },
+    Called(...) -> unreachable("home serves no socket of its own"),
     Taken(ticket) ->
       State.update((home) -> Home(...home, watchers = Streams.taken(home.watchers, ticket))),
     Left(ticket) ->
       State.update((home) -> Home(...home, watchers = Streams.left(home.watchers, ticket))),
-    Happened(news) -> _hear(news, started, now)
+    Happened(Turn(take)) -> take(now)
   }
-  Directories.show(now)
+  PublicAddress.look(now)
   TheEdge.publish(now)
-}
-
-_hear[State<Home>, Callers, Jobs, Secrets, Log](News news, Instant started, Instant now) {
-  match news {
-    Started -> {
-      Home.settleMembers()
-      Jobs.start(FollowEdge)
-    },
-    Looked(device) -> _look(device, started, now),
-    AddressesAre(addresses) -> State.update((home) ->
-      if home.addresses == addresses {
-        home
-      } else {
-        // Whom home looks for on its network, it looks for again from the first address.
-        Home(...home, addresses, rounds = Empty.empty())
-      }
-    ),
-    RoutesChanged -> PublicAddress.ask("a network change"),
-    DrainIs(drain) -> State.update((home) -> Home(...home, drain)),
-    EdgeSpoke(message) -> TheEdge.heard(message, now),
-    EdgeStreamEnded(reason) -> TheEdge.lost(reason, now),
-    KeyAgreed(number, secret) -> TheEdge.keyAgreed(number, secret, now),
-    KeyRefused(reason) -> TheEdge.keyRefused(reason),
-    KeyConfirmed -> TheEdge.keyConfirmed(now),
-    KeyUnanswered(reason) -> TheEdge.keyUnanswered(reason, now),
-    AnswerLost(member, key, before, reason) -> {
-      Log.info("a pair offer was not answered: ${reason}", [])
-      Pairing.withdraw(member, key, before)
-    },
-    HandedOver -> State.update((home) -> Home(...home, isHandingOver = False)),
-    Published -> TheEdge.published(),
-    NotPublished(reason) -> TheEdge.notPublished(reason, now),
-    AddressAnswered(answers) -> PublicAddress.answered(answers, now),
-    CertificateSigned(ticket, id, outcome) -> Certificates.signed(ticket, id, outcome),
-    RevokedListed(ticket, wanted, outcome) -> Certificates.listed(ticket, wanted, outcome)
-  }
-}
-
-_look[State<Home>, Jobs, Log](Device device, Instant started, Instant now) {
-  (transitions, links) =
-    Links.read(State.get().links, now, Functor.map(device.peers, Links.readingOf))
-  State.update((home) -> Home(...home, peers = device.peers, port = device.listenPort, links))
-  Pairing.settle(started, now)
-  Dialling.goOn(now)
-  TheEdge.look(transitions, now)
-  TheEdge.encourage(transitions)
-  PublicAddress.askWhenDue(now)
-}
-
-_answer[State<Home>, Callers, Jobs, Secrets, Log](
-  Ticket ticket,
-  Origin origin,
-  HomeMethod method,
-  Bytes request,
-  Instant now
-) {
-  caller = Identity.identify(State.get(), origin)
-  call = Call(ticket, caller, now)
-  match Methods.answer(method, call, Identity.standingOf(caller), request) {
-    Some(refusal) -> Log.info(
-      "${Methods.nameOf(method)} from ${Calls.nameOf(origin)}, refused: ${Rpc.errorMessage(refusal)}",
-      []
-    ),
-    None -> ()
-  }
+  Directories.show(now)
 }

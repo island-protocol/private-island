@@ -69,16 +69,17 @@ Fingerprint fingerprintOf(LockKey key) {
   Fingerprint(Hash.sha256(Ed25519.toBytes(key.ed25519) ++ MlDsa.toBytes(key.mlDsa)))
 }
 
-/// The fingerprint in hexadecimal, as commands print and take it.
-String formatFingerprint(Fingerprint fingerprint) {
-  Fingerprint(bytes) = fingerprint
-  Hex.encode(bytes)
-}
-
-Option<Fingerprint> parseFingerprint(String text) {
-  match Hex.decode(text) {
-    Some(bytes) if Bytes.length(bytes) == 32 -> Some(Fingerprint(bytes)),
-    else -> None
+/// 64 hexadecimal digits, as commands print and take it.
+instance Textual<Fingerprint> {
+  parse(text) {
+    match Hex.decode(text) {
+      Some(bytes) if Bytes.length(bytes) == 32 -> Some(Fingerprint(bytes)),
+      else -> None
+    }
+  },
+  format(fingerprint) {
+    Fingerprint(bytes) = fingerprint
+    Hex.encode(bytes)
   }
 }
 

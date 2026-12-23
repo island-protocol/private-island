@@ -1,18 +1,22 @@
 /// Home's side of its link to the edge: the stream on which the edge tells it of rosters and
 /// offers, the keys of the link, and the directory that the edge has for the members.
 
+import Island.Calls (Callers)
 import Island.Directory (Directory)
-import Island.DirectoryMessage
 import Island.EdgeKeys (EdgeKeys, Request)
+import Island.Home.Beside (Deciding, Jobs, Outside, Secrets, Turn, Work)
 import Island.Home.Directories
-import Island.Home.Home (Home, Job, Jobs, Publishing, Secrets)
+import Island.Home.Home (Duty, Home)
 import Island.Home.Pairing
 import Island.Home.PublicAddress
 import Island.Home.Rosters
-import Island.Links (Change, Transition)
+import Island.Links (Transition)
 import Island.Watching (Watching)
 import Island.Wire
 import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Rpc (RpcError, Status)
+import Std.Array
 import Std.Log (Log)
 import Std.Time (Duration, Instant)
 
@@ -22,140 +26,141 @@ Duration renewal = Time.minutes(2)
 /// How long home waits after the edge did not take a directory, when nothing gives a reason to try.
 Duration retry = Time.seconds(30)
 
-/// Does what follows from a message of the stream.
-heard[State<Home>, Secrets, Jobs, Log](Wire.WatchPeersResponse message, Instant now) {
-  home = State.get()
-  _setStream(Watching.spoke(home.edgeStream, now))
-  if message.hub != None && message.hub != home.sighted {
-    State.update((before) -> Home(...before, sighted = message.hub))
-    PublicAddress.ask("the edge saw the hub move")
-  }
-  Rosters.fromTheEdge(message)
-  Pairing.answerRelayed(message.offers, now)
-}
+/// The most offers that home answers from one message.
+Int mostOffers = 16
 
-/// Goes on after the stream ended.
-lost[State<Home>, Jobs, Log](String reason, Instant now) {
-  Log.info("the coordinator's stream ended: ${reason}", [])
-  stream = Watching.ended(State.get().edgeStream, now)
-  _setStream(stream)
-  match stream {
-    Open(...) -> Jobs.start(FollowEdge),
-    Lost(...) -> ()
-  }
+/// Opens the stream. Each message is a turn, and so is its end.
+follow[State<Home>, Jobs](Instant now) {
+  State.update((home) -> Home(...home, edgeStream = Watching.opened(now)))
+  Jobs.start(Work(
+    duty = FollowingEdge,
+    run = (give) -> {
+      ended = Outside.watchPeers((message) -> give(Turn((at) -> _hear(message, at))))
+      give(Turn((at) -> _goOn(ended, at)))
+    }
+  ))
 }
 
 /// Does what is due after a look at the links: opens a lost stream again, and moves the link on to
 /// its next key.
-look[State<Home>, Jobs, Log](Array<Transition> transitions, Instant now) {
+look[Deciding](Array<Transition> transitions, Instant now) {
   home = State.get()
   edge = home.settings.edge.publicKey
-  hasNews = Foldable.any(transitions, (one) -> one.peer == edge && _isSignOfLife(one.change))
+  changes = Array.filter(transitions, (one) -> one.peer == edge)
+  hasNews = Foldable.any(changes, (one) -> Links.isSignOfLife(one.change))
   match home.edgeStream {
-    Lost(...) if hasNews || Watching.isOverdue(home.edgeStream, now) -> {
-      if !hasNews {
-        Log.info("no news from the link to the edge; opening the coordinator's stream again", [])
-      }
-      _setStream(Watching.opened(now))
-      Jobs.start(FollowEdge)
-    },
+    Lost(...) if hasNews || Watching.isOverdue(home.edgeStream, now) -> follow(now),
     else -> ()
   }
-  handshake = Monad.flatMap(Home.peerOf(home, edge), (peer) -> peer.handshake)
-  (request, keys) = EdgeKeys.look(home.edgeKeys, home.settings.rotation, handshake, hasNews, now)
+  if Foldable.any(changes, (one) -> Links.isEncouraging(one.change)) {
+    State.update((before) -> Home(...before, publishAt = now))
+  }
+  handshake = Monad.flatMap(Links.readingWith(home.links, edge), (reading) -> reading.handshake)
+  next = EdgeKeys.look(home.edgeKeys, home.settings.rotation, handshake, hasNews, now)
+  (_, keys) = next
   if keys.key != home.edgeKeys.key {
     Log.info("the link to the edge is silent; trying another key", [])
   }
-  _setKeys(keys, request)
-}
-
-/// The edge agreed a new key for the link.
-keyAgreed[State<Home>, Jobs](UInt64 number, Key secret, Instant now) {
-  (request, keys) = EdgeKeys.agreed(State.get().edgeKeys, number, secret, now)
-  _setKeys(keys, request)
-}
-
-keyConfirmed[State<Home>, Jobs](Instant now) {
-  _setKeys(EdgeKeys.confirmed(State.get().edgeKeys, now), None)
-}
-
-keyRefused[State<Home>, Jobs, Log](String reason) {
-  Log.info("the link to the edge was not rotated: ${reason}", [])
-  _setKeys(EdgeKeys.refused(State.get().edgeKeys), None)
-}
-
-/// Nobody answered the confirmation, so the edge may be on either key.
-keyUnanswered[State<Home>, Jobs, Log](String reason, Instant now) {
-  Log.info("the edge did not answer the confirmation of a key: ${reason}", [])
-  _setKeys(EdgeKeys.unanswered(State.get().edgeKeys, now), None)
+  _rotate(next)
 }
 
 /// Gives the edge the directory of now when that says something new, or the last one is old.
-publish[State<Home>, Secrets, Jobs](Instant now) {
+publish[Deciding](Instant now) {
   home = State.get()
-  Publishing(published = last, sending, failed) = home.publishing
   current = Directories.forTheEdge(home, now)
-  isNews = match last {
-    Some(directory) -> Time.add(directory.issued, renewal) <= now || !_isSame(directory, current),
-    None -> True
-  }
-  isWaiting = match failed {
-    Some((directory, again)) -> now < again && _isSame(directory, current),
+  isSame = match home.published {
+    Some(last) -> last == Directory(...current, issued = last.issued),
     None -> False
   }
-  if sending == None && isNews && !isWaiting {
-    bytes = DirectoryMessage.encode(current)
-    signature = Secrets.sign(DirectoryMessage.signedBytes(bytes))
-    _setPublishing(Publishing(published = last, sending = Some(current), failed = None))
-    Jobs.start(Publish(directory = DirectoryMessage.toWire(bytes, signature)))
+  isIdle = !Beside.isBusy(home, Publishing)
+  if isIdle && (!isSame || home.publishAt <= now) {
+    State.update((before) ->
+      Home(...before, published = Some(current), publishAt = Time.add(now, renewal))
+    )
+    request = Wire.PublishRequest(directory = Some(Directories.signed(current)))
+    Beside.begin(
+      Publishing,
+      () -> Outside.publish(request),
+      (outcome, at) -> match outcome {
+        Ok(_) -> (),
+        Err(error) -> {
+          Log.info("the directory was not published: ${Rpc.errorMessage(error)}", [])
+          State.update((before) -> Home(...before, publishAt = Time.add(at, retry)))
+        }
+      }
+    )
   }
 }
 
-/// The edge has the directory that was sent.
-published[State<Home>]() {
-  _setPublishing(
-    Publishing(published = State.get().publishing.sending, sending = None, failed = None)
+_hear[Deciding](Wire.WatchPeersResponse message, Instant now) {
+  sighted = State.get().sighted
+  State.update((home) -> Home(...home, edgeStream = Watching.spoke(home.edgeStream, now)))
+  if message.hub != None && message.hub != sighted {
+    State.update((home) -> Home(...home, sighted = message.hub))
+    PublicAddress.ask("the edge saw the hub move", now)
+  }
+  Rosters.fromTheEdge(message)
+  Foldable.forEach(Array.slice(message.offers, 0, mostOffers), (offer) ->
+    Pairing.answerRelayed(offer, now)
   )
 }
 
-notPublished[State<Home>, Log](String reason, Instant now) {
-  Log.info("the directory was not published: ${reason}", [])
-  Publishing(published = last, sending, ...) = State.get().publishing
-  failed = Functor.map(sending, (directory) -> (directory, Time.add(now, retry)))
-  _setPublishing(Publishing(published = last, sending = None, failed))
-}
-
-/// Lets a directory that did not get there go out again, now that a link came to life or moved.
-encourage[State<Home>](Array<Transition> transitions) {
-  if Foldable.any(transitions, (one) -> Links.isEncouraging(one.change)) {
-    _setPublishing(Publishing(...State.get().publishing, failed = None))
+_goOn[Deciding](Result<RpcError, ()> ended, Instant now) {
+  reason = match ended {
+    Ok(()) -> "closed",
+    Err(error) -> Rpc.errorMessage(error)
+  }
+  Log.info("the coordinator's stream ended: ${reason}", [])
+  match Watching.ended(State.get().edgeStream, now) {
+    Open(...) -> follow(now),
+    Lost(...) as lost -> State.update((home) -> Home(...home, edgeStream = lost))
   }
 }
 
-Bool _isSame(Directory one, Directory other) {
-  one == Directory(...other, issued = one.issued)
-}
-
-Bool _isSignOfLife(Change change) {
-  match change {
-    MovedTo(_) | Handshook(_) | CameAlive -> True,
-    WentSilent | Forgotten -> False
-  }
-}
-
-_setKeys[State<Home>, Jobs](EdgeKeys edgeKeys, Option<Request> request) {
+// Keeps the keys, and asks the edge for what they need next.
+_rotate[Deciding]((Option<Request>, EdgeKeys) next) {
+  (request, edgeKeys) = next
   State.update((home) -> Home(...home, edgeKeys))
   match request {
-    Some(NewKey) -> Jobs.start(AskNewKey),
-    Some(Confirmation(number)) -> Jobs.start(ConfirmKey(number)),
+    Some(NewKey) -> Beside.begin(Rotating, _agreed, (answer, now) -> {
+      keys = State.get().edgeKeys
+      match answer {
+        Ok((number, secret)) -> _rotate(EdgeKeys.agreed(keys, number, secret, now)),
+        Err(error) -> _stay(error)
+      }
+    }),
+    Some(Confirmation(number)) -> {
+      confirmation = Wire.ConfirmRequest(rotation = number)
+      Beside.begin(
+        Rotating,
+        () -> Outside.confirm(confirmation),
+        (answer, now) -> {
+          keys = State.get().edgeKeys
+          match answer {
+            Ok(_) -> _rotate((None, EdgeKeys.confirmed(keys, now))),
+            // The edge may have taken it all the same.
+            Err(RpcError(status = Unavailable | DeadlineExceeded | Unknown | Cancelled, ...)) ->
+              _rotate((None, EdgeKeys.unanswered(keys, now))),
+            Err(error) -> _stay(error)
+          }
+        }
+      )
+    },
     None -> ()
   }
 }
 
-_setStream[State<Home>](Watching edgeStream) {
-  State.update((home) -> Home(...home, edgeStream))
+// The number and the secret of a new key.
+Result<RpcError, (UInt64, Key)> _agreed[Go, Outside]() {
+  (own, kem) = MlKem.oneTime()
+  try(() -> {
+    answer = orRaise(Outside.rotate(Wire.RotateRequest(kemPublicKey = kem)))
+    noKey = RpcError(status = DataLoss, message = "the edge's answer is no ciphertext")
+    (answer.rotation, orFail(MlKem.open(own, answer.kemCiphertext), noKey))
+  })
 }
 
-_setPublishing[State<Home>](Publishing publishing) {
-  State.update((home) -> Home(...home, publishing))
+_stay[Deciding](RpcError error) {
+  Log.info("the link to the edge was not rotated: ${Rpc.errorMessage(error)}", [])
+  _rotate((None, EdgeKeys.refused(State.get().edgeKeys)))
 }

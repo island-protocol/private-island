@@ -1,135 +1,91 @@
 /// `island-agent install`: home's agent on a machine without NixOS.
 
 import Island.Commands.Install (Unit)
-import Island.Commands.LockFolder
 import Island.Commands.Operator (Operator)
-import Island.Commands.Options (KeyOption, MachineOption, PeerOption)
+import Island.Commands.ServerOptions
 import Island.Home.Config (Written)
 import Island.Home.Home (Machine)
-import Island.LockKey (Role)
-import Island.Pool (Pool)
 import Island.Trouble (Trouble)
 import Lib.Command (Commands)
 import Lib.Flags (Detail)
-import Lib.Ip (Ip, Prefix)
-import Lib.X25519
+import Lib.Ip (Ip)
 import Std.Array
 import Std.Json
 
 type Installing(
-  String interface,
+  ServerOptions.ServerOptions server,
   Option<Ip> coordinator,
   UInt16 port,
   UInt16 deliver,
-  Array<MachineOption> machine,
-  Option<Ip> hubAddress,
   String domain,
   Int rotateEvery,
   Option<String> edgePskFile,
-  Option<Ip> poolFirst,
-  Option<Ip> poolLast,
-  Option<Ip> edgeAddress,
-  Option<KeyOption> edgeKey,
-  Array<String> lockKey,
-  UInt64 minRosterVersion,
-  Option<String> recoveryKey,
-  Option<String> rosterDigest,
-  Array<String> publicAddressSource,
+  Array<String> sources as "public-address-source",
   UInt16 hubPort,
-  Option<String> directoryKey,
-  Option<Prefix> tunnelAddress,
-  UInt16 listenPort,
-  String privateKeyFile,
-  Array<PeerOption> peer,
-  Bool runtime
+  Option<String> directoryKey
 )
 
 Array<Detail> details =
-  Options.installDetails ++
+  ServerOptions.details ++
   [
-    Flags.withDefault("interface", "island", "The WireGuard interface"),
+    Flags.withDefault("private-key-file", "/etc/island/agent.key", "Made when missing"),
     Flags.about("coordinator", "The edge's island address"),
     Flags.withDefault("port", "7401", "The coordinator's port for the agent"),
     Flags.withDefault("deliver", "740", "Where members bring rosters to the hub"),
-    Flags.about("hub-address", "This machine's island address"),
     Flags.withDefault("domain", "island", "The domain of the members' names"),
     Flags.withDefault("rotate-every", "120", "How many `SECONDS` the key to the edge is used"),
     Flags.about("edge-psk-file", "The `FILE` with the pre-shared key of the edge's peer"),
-    Flags.about("pool-first", "The first address that the coordinator gives devices"),
-    Flags.about("pool-last", "The last address that the coordinator gives devices"),
-    Flags.about("edge-address", "The edge's island address"),
-    Flags.about("edge-key", "The edge's WireGuard public key"),
     Flags.about(
       "public-address-source",
       "The `URL` of a service that answers the hub's public IPv4 address"
     ),
     Flags.withDefault("hub-port", "51820", "This machine's public WireGuard port"),
-    Flags.about("directory-key", "The `FINGERPRINT` of the key that signs the directory"),
-    Flags.withDefault("private-key-file", "/etc/island/agent.key", "Made when it is missing")
+    Flags.about("directory-key", "The `FINGERPRINT` of the key that signs the directory")
   ]
 
 /// Two services that belong to different companies, since the agent believes only what both say.
-Array<String> addressSources = ["https://api.ipify.org", "https://ipv4.icanhazip.com"]
+Array<String> usualSources = ["https://api.ipify.org", "https://ipv4.icanhazip.com"]
 
 Unit unit = Unit(
   name = "island-agent",
   description = "Keep the hub's island peers equal to the members",
-  binary = "/usr/local/bin/island-agent",
-  config = "/etc/island/agent.json",
-  stateFolders = ["island-agent", "island-names"],
-  sharedFolders = ["/var/lib/island-names"],
-  runtimeFolder = "island-agent",
+  folder = "island-agent",
+  sharedFolder = Some("island-names"),
   keepsRuntime = True,
   capabilities = ["CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE"],
-  memoryMax = Some("512M")
+  memoryMax = Some("512M"),
+  config = "/etc/island/agent.json"
 )
 
 run[Operator, Commands, Go, Fail<Trouble>](Installing installing) {
-  written = configuration(installing)
-  Install.requireRoot()
-  Install.install(unit, Json.encode(written), installing.runtime)
+  Install.install(unit, Json.encode(configuration(installing)), installing.server.runtime)
 }
 
 /// The configuration that the options say, with what is missing asked of the operator.
 Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
-  ip = (String option, Option<Ip> given) -> Install.needed(option, given, Ip.parse)
-  coordinator = ip("coordinator", installing.coordinator)
-  hubAddress = ip("hub-address", installing.hubAddress)
-  first = ip("pool-first", installing.poolFirst)
-  last = ip("pool-last", installing.poolLast)
-  edgeAddress = ip("edge-address", installing.edgeAddress)
-  KeyOption(edgeKey) = Install.needed("edge-key", installing.edgeKey, (text) ->
-    Functor.map(X25519.parse(text), KeyOption)
-  )
-  tunnel = Install.tunnel(
-    installing.tunnelAddress,
-    installing.listenPort,
-    installing.privateKeyFile,
-    Functor.map(installing.peer, Options.peerOf)
-  )
-  sources = installing.publicAddressSource
+  server = installing.server
   Written(
-    interface = installing.interface,
-    coordinator,
+    ...ServerOptions.settle(server),
+    coordinator = Install.needed("coordinator", installing.coordinator),
     port = installing.port,
     deliver = installing.deliver,
-    machines = Functor.map(installing.machine, (one) -> Machine(...one, name = None)),
-    hubAddress,
+    machines = Functor.map(server.machines, (one) -> Machine(...one, name = None)),
+    hubAddress = Install.needed("hub-address", server.hubAddress),
     names = "/var/lib/island-names/members",
     domain = installing.domain,
     rotateEvery = installing.rotateEvery,
     edgeKeyFile = installing.edgePskFile,
-    pool = Pool(first, last),
-    edge = Machine(publicKey = edgeKey, address = edgeAddress, name = None),
+    edge = Machine(
+      publicKey = Install.needed("edge-key", server.edgeKey),
+      address = Install.needed("edge-address", server.edgeAddress),
+      name = None
+    ),
     state = "/var/lib/island-agent",
-    lockKeys = Functor.map(installing.lockKey, (folder) -> LockFolder.read(folder, Device)),
-    minRosterVersion = Some(installing.minRosterVersion),
-    publicAddressSources = if Array.isEmpty(sources) { addressSources } else { sources },
+    publicAddressSources =
+      if Array.isEmpty(installing.sources) { usualSources } else { installing.sources },
     hubPort = installing.hubPort,
-    rosterDigest = Options.digest(installing.rosterDigest),
     directoryKey = installing.directoryKey,
-    prefix = Functor.map(tunnel, (own) -> own.prefix),
-    tunnel,
+    prefix = Functor.map(server.tunnelAddress, Ip.bits),
     services = None,
     limited = None,
     name = None,
