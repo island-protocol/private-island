@@ -6,6 +6,7 @@ import Island.Commands.JoinTest (Running)
 import Island.Commands.LockFolderTest
 import Island.Commands.Operator (Operator)
 import Island.Commands.SigningTest
+import Island.Coordinator.Store
 import Island.Coordinator.TestEdge
 import Island.Destination (Destination)
 import Island.LockKey (Role)
@@ -17,6 +18,7 @@ import Lib.Flags (Argument)
 import Lib.Ip (Endpoint)
 import Lib.MlKem
 import Lib.Rpc (Listen)
+import Lib.Sqlite
 import Lib.X25519
 import Std.Array
 import Std.File (FileError)
@@ -49,6 +51,8 @@ aCoordinatorThatIsJustStartingIsWaitedFor[Test, Go, Async]() {
       Destination(host = "edge.example", port = 7443),
       Empty.empty()
     )
+    // A disk takes its time to make the database, and the wait is not about that.
+    _ = try(() -> Sqlite.open("${folder}/members.db", () -> try(Store.prepare)))
     Task.race(
       () -> {
         Task.sleep(Time.milliseconds(200))
