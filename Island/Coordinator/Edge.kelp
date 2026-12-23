@@ -93,7 +93,11 @@ type Enrolled(
   Option<Instant> rejoined
 )
 
-type LockKeyOwner = OfDevice(PublicKey) | OfRecovery
+type LockKeyOwner =
+  | OfDevice(PublicKey)
+  | OfRecovery
+  /// As older coordinators marked an offer: by the digest of the key itself.
+  | OfEarlier(Bytes mark)
 
 /// The network descriptors that were ever in force, the island's first among them, and those that
 /// members offer.

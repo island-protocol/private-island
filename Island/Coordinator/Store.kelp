@@ -195,17 +195,19 @@ LockKey _lockKey[Fail<StoreError>](Bytes bytes) {
 }
 
 Bytes _ownerBytes(LockKeyOwner owner) {
-  Bytes.fromString(match owner {
-    OfDevice(publicKey) -> X25519.format(publicKey),
-    OfRecovery -> "recovery"
-  })
+  match owner {
+    OfDevice(publicKey) -> Bytes.fromString(X25519.format(publicKey)),
+    OfRecovery -> Bytes.fromString("recovery"),
+    OfEarlier(mark) -> mark
+  }
 }
 
-LockKeyOwner _ownerIn[Fail<StoreError>](Bytes bytes) {
-  match String.fromBytes(bytes) {
-    Some("recovery") -> OfRecovery,
-    Some(text) -> OfDevice(_read(X25519.parse(text), "lock_offers")),
-    None -> fail(Damaged(table = "lock_offers"))
+LockKeyOwner _ownerIn(Bytes mark) {
+  text = String.fromBytes(mark)
+  if text == Some("recovery") {
+    OfRecovery
+  } else {
+    getOr(Functor.map(Monad.flatMap(text, X25519.parse), OfDevice), OfEarlier(mark))
   }
 }
 

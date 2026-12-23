@@ -9,6 +9,7 @@ import Lib.Ip
 import Lib.Key (Key)
 import Lib.Sqlite (SqliteError)
 import Lib.X25519
+import Std.Array
 import Std.Bytes (Bytes)
 import Std.Map
 import Std.SortedMap
@@ -23,9 +24,12 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
     ...empty,
     enrolled = TestEdge.joinedBy([ada, bob]).enrolled,
     rosters = SortedMap.fromArray([(1, roster)]),
-    lockKeyOffers = Map.fromArray(
-      [(OfDevice(ada.publicKey), TestEdge.phone.key), (OfRecovery, TestEdge.laptop.key)]
-    ),
+    lockKeyOffers = Map.fromArray([
+      (OfDevice(ada.publicKey), TestEdge.phone.key),
+      (OfRecovery, TestEdge.laptop.key),
+      // What a coordinator of long ago left: 32 bytes that are no text.
+      (OfEarlier(mark = Bytes.fromArray(Array.repeat(200, 32))), TestEdge.phone.key)
+    ]),
     descriptors = Descriptors(
       known = Map.fromArray([(first, Bytes.fromString("network"))]),
       first = Some(first),
