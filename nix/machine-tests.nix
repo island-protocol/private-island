@@ -134,7 +134,23 @@ let
     let
       checks =
         (import "${private-island}/nix/${test.file}" {
-          inherit pkgs lib;
+          inherit lib;
+          pkgs = pkgs // {
+            testers = pkgs.testers // {
+              runNixOSTest =
+                module:
+                pkgs.testers.runNixOSTest (
+                  module
+                  // {
+                    testScript =
+                      lib.replaceStrings
+                        [ "assert handshake(edge, laptop_key) >= since" ]
+                        [ ''print(f"CLOCKS driver {time.time():.3f} edge {edge.succeed('date +%s.%N').strip()} laptop {laptop.succeed('date +%s.%N').strip()} since {since} handshake {handshake(edge, laptop_key)}"); assert handshake(edge, laptop_key) >= since'' ]
+                        module.testScript;
+                  }
+                );
+            };
+          };
           inherit (private-island.inputs) protocol;
           self = private-island // {
             packages.${system}.island = islandWith chosen;
