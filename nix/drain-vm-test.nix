@@ -105,7 +105,9 @@ pkgs.testers.runNixOSTest {
           coordinator = "10.20.0.3";
           hubAddress = "10.20.0.1";
           rotateEvery = 10;
-          publicAddressSources = [ "file:///run/island-test/address" ];
+          publicAddressSources = [
+            "file://${pkgs.writeText "address" nodes.hub.networking.primaryIPAddress}"
+          ];
           edgePresharedKeyFile = linkKey;
           inherit edge pool lockKeys;
           machines = [ edge ];
