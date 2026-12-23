@@ -464,7 +464,7 @@ is, for each connection.
 
 | Rule | Where it is kept | What tests it |
 |---|---|---|
-| Only root and the group `island` reach it | the socket, `0660` and root's, moved to its place when it has both; its folder, `0750` | the machine test; `Lib.LocalSocket`'s |
+| Only root and the group `island` reach it | the socket, `0660` and root's, moved to its place when it has both, or `0600` when the machine has no such group; its folder, `0750` | the machine test; `Lib.LocalSocket`'s |
 | Whose request it is comes from the kernel, never from the request | `Server._connected` | the machine test |
 | One user's keys, secrets, log, links and choice are nobody else's | every file and exchange has the user's number in its name | `StepTest`: secrets, exchanges, links and log, choice |
 | Its files are root's alone | `Folder`, `0600` and `0700` | `FolderTest`, the machine test |
@@ -550,8 +550,8 @@ The edge filter and the DNS divert run inside wireguard-go, per packet, on its
 buffers. Two things are needed.
 
 **One rule, said twice.** The rules are data (`Island.EdgeFilter`, in the types of
-`Lib.PacketRules`): each is a list of tests of a number in the packet, and the desktop
-helper gives that list to nftables. Asking the list about every packet of a phone is
+`Lib.PacketRules`): of the packets from or to the edge, only these pass. The desktop
+helper gives them to nftables. Asking them about every packet of a phone is
 too slow, 240 to 400 ns a packet in a development build, so `Island/Apps/Filter.kelp`
 writes the decision out. That is a second copy of a rule of security: who changes one
 changes both, and `Island/Apps/FilterTest.kelp` holds them to each other on random
