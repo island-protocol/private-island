@@ -1,0 +1,45 @@
+/// systemd-resolved, which finds the addresses of names.
+
+import Lib.DBus (Method, OnBus)
+import Lib.InterfaceName (InterfaceIndex)
+import Lib.Ip (Ip)
+import Std.Bytes (Bytes)
+
+/// What a link says goes for the names that are asked through its interface.
+type Manager(
+  Method<(InterfaceIndex, Array<Resolver>), ()> setLinkDNS,
+  Method<(InterfaceIndex, Array<Domain>), ()> setLinkDomains,
+  Method<(InterfaceIndex, Bool), ()> setLinkDefaultRoute,
+  Method<InterfaceIndex, ()> revertLink
+)
+
+type Resolver(Family family, Bytes address)
+
+type Family = InIPv4 | InIPv6
+
+/// Names that end in it are asked of the link's resolvers. When it is for routing only, it is not
+/// put behind names of one word.
+type Domain(String name, Bool isForRoutingOnly)
+
+Manager manager = DBus.interface(DBus.main("org.freedesktop.resolve1"))
+
+Resolver resolver(Ip ip) {
+  Resolver(family = if Ip.isV4(ip) { InIPv4 } else { InIPv6 }, address = Ip.toBytes(ip))
+}
+
+/// Every name there is.
+Domain everything = Domain(name = ".", isForRoutingOnly = True)
+
+// The kernel's `AF_INET` and `AF_INET6`.
+instance OnBus<Family> {
+  form() {
+    DBus.through(
+      (family) -> if family == InIPv4 { 2 } else { 10 },
+      (Int32 number) -> match number {
+        2 -> Some(InIPv4),
+        10 -> Some(InIPv6),
+        else -> None
+      }
+    )
+  }
+}

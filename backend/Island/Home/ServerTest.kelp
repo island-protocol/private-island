@@ -125,7 +125,7 @@ serve[Go, Async, State<Array<Peer>>](String folder, UInt16 port) {
       Trust(...trust, policy = Policy(...trust.policy, pool = Pool(first = here, last = here)))
   )
   config = Config(
-    interface = "island",
+    interface = TestKeys.island,
     tunnel = None,
     serving = Endpoint(ip = here, port),
     // Nobody serves the edge here.

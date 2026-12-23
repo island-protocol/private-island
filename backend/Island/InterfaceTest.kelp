@@ -23,16 +23,16 @@ noCallWasASuccessWhenWireGuardFailed[Test]() {
 }
 
 aChangeThatTheKernelRefusesIsSaid[Test]() {
-  Test.assert(!_isMade([RemovePeer(publicKey = TestKeys.publicKey(1))]))
+  Test.assert(!_isMade([RemovePeer(TestKeys.publicKey(1))]))
   // Nothing to change needs no kernel.
   Test.assert(_isMade([]))
 }
 
 // Whether the change is made, by a kernel that refuses all.
 Bool _isMade(Array<PeerChange> peers) {
-  match Interface.change("island", peers) {
-    WireGuard.change(_, _) -> Err(NoSuchInterface(interface = "island")),
-    WireGuard.read(_) -> Err(NoSuchInterface(interface = "island")),
+  match Interface.change(TestKeys.island, peers) {
+    WireGuard.change(_, _) -> Err(NoSuchInterface(interface = TestKeys.island)),
+    WireGuard.read(_) -> Err(NoSuchInterface(interface = TestKeys.island)),
     Log.write(_, _, _) -> ()
   }
 }

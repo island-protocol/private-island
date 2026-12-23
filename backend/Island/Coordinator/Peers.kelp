@@ -4,7 +4,7 @@
 import Island.Coordinator.Edge (Edge, Enrolled)
 import Lib.Ip
 import Lib.Key (Key)
-import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.WireGuard (Peer, PeerChange, PeerSetting)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Map (Map)
@@ -24,7 +24,7 @@ Array<PeerChange> between(Edge before, Edge after) {
     Some(key) if before.homeKey != after.homeKey -> [_rekeyed(after.settings.hubKey, key)],
     else -> []
   }
-  Functor.map(gone, (publicKey) -> RemovePeer(publicKey)) ++ devices ++ home
+  Functor.map(gone, RemovePeer) ++ devices ++ home
 }
 
 /// What the interface needs when these are its peers. The machines that the host itself configures
@@ -41,20 +41,16 @@ Array<PeerChange> repairs(Edge edge, Array<Peer> peers) {
   strange = Array.filter(Map.keys(present), (key) ->
     !Edge.isFixed(edge, key) && !Map.contains(edge.enrolled, key)
   )
-  Functor.map(strange, (publicKey) -> RemovePeer(publicKey)) ++ Functor.map(wrong, _peer)
+  Functor.map(strange, RemovePeer) ++ Functor.map(wrong, _peer)
 }
 
 PeerChange _peer(Enrolled device) {
   SetPeer(
     publicKey = device.publicKey,
-    settings = PeerSettings(
-      ...WireGuard.unchanged,
-      presharedKey = Some(device.key),
-      allowed = Some([Ip.alone(device.address)])
-    )
+    settings = [PresharedKey(device.key), Allowed([Ip.alone(device.address)])]
   )
 }
 
 PeerChange _rekeyed(PublicKey publicKey, Key key) {
-  SetPeer(publicKey, settings = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key)))
+  SetPeer(publicKey, settings = [PresharedKey(key)])
 }

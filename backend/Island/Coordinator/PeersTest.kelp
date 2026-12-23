@@ -4,7 +4,7 @@ import Island.Coordinator.Edge (Edge, Enrolled)
 import Island.Coordinator.Peers
 import Island.Coordinator.TestEdge
 import Island.TestKeys
-import Lib.WireGuard (PeerChange, PeerSettings)
+import Lib.WireGuard (PeerChange, PeerSetting)
 import Lib.X25519 (PublicKey)
 
 everyDifferenceIsCarriedOver[Test, Go]() {
@@ -28,7 +28,7 @@ aRotatedLinkKeepsEverythingButItsKey[Test, Go]() {
     enrolled = TestEdge.joinedBy([Enrolled(...ada, key)]).enrolled,
     homeKey = Some(key)
   )
-  rekeyed = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key))
+  rekeyed = [PresharedKey(key)]
   Test.assert(
     Peers.between(before, after) ==
       [

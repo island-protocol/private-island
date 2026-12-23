@@ -2,8 +2,9 @@
 /// the callers are told in line with the interface.
 
 import Island.Calls (Delivery, Told)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Rpc (RpcError, Status)
-import Lib.WireGuard (Device, DeviceChange, PeerChange, WireGuard)
+import Lib.WireGuard (Change, Device, PeerChange, WireGuard)
 import Lib.X25519 (PrivateKey)
 import Std.Array
 import Std.Log (Log)
@@ -14,7 +15,7 @@ import Std.Time
 type KeyedDevice(PrivateKey privateKey, Device device)
 
 /// The interface as it is now, `None` and a line in the log when it does not read.
-Option<Device> read[WireGuard, Log](String interface) {
+Option<Device> read[WireGuard, Log](InterfaceName interface) {
   match WireGuard.read(interface) {
     Ok(device) -> Some(device),
     Err(error) -> {
@@ -26,16 +27,16 @@ Option<Device> read[WireGuard, Log](String interface) {
 
 /// The interface once it is there with its private key. The host may still be making it when a
 /// program starts, and nothing announces a key.
-KeyedDevice whenKeyed[Async, WireGuard, Log](String interface) {
+KeyedDevice whenKeyed[Async, WireGuard, Log](InterfaceName interface) {
   _whenKeyed(interface, False)
 }
 
 /// Makes the changes. `False` when the kernel refused, which the next look puts right.
-Bool change[WireGuard, Log](String interface, Array<PeerChange> peers) {
+Bool change[WireGuard, Log](InterfaceName interface, Array<PeerChange> peers) {
   if Array.isEmpty(peers) {
     True
   } else {
-    match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
+    match WireGuard.change(interface, [Peers(peers)]) {
       Ok(()) -> True,
       Err(error) -> {
         Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
@@ -55,7 +56,7 @@ Array<Told> honest(Array<Told> told, Bool isInLine) {
 
 RpcError _notInLine = RpcError(status = Internal, message = "WireGuard did not take the change")
 
-KeyedDevice _whenKeyed[Async, WireGuard, Log](String interface, Bool isTold) {
+KeyedDevice _whenKeyed[Async, WireGuard, Log](InterfaceName interface, Bool isTold) {
   read = WireGuard.read(interface)
   match read {
     Ok(Device(privateKey = Some(privateKey), ...) as device) -> KeyedDevice(privateKey, device),

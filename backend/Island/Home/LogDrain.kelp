@@ -111,13 +111,13 @@ Keys loadKeys[Go, Fail<Trouble>](String folder) {
   Trouble.withFiles(() -> {
     if File.info(x25519File) == None {
       made = X25519.random()
-      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), 0o644)
+      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), Unix.readable)
       raw = getOr(Base64.decode(expose(X25519.formatPrivate(made))), Empty.empty())
       File.writePrivate(x25519File, raw)
     }
     if File.info(kemFile) == None {
       made = MlKem.stored()
-      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), 0o644)
+      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), Unix.readable)
       File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
     }
   })

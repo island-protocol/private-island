@@ -14,7 +14,8 @@ import Island.Desktop.Reply
 import Island.Desktop.Request (Request)
 import Island.Desktop.Step (Event)
 import Lib.Ip (Ip)
-import Lib.LocalSocket (Caller, Connection, Listen, SocketError)
+import Lib.LocalSocket (Caller, Callers, Connection, Listen, SocketError)
+import Lib.Unix (UserId)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Chan (Chan)
@@ -147,16 +148,16 @@ _serve[Go, Async, Outside, Log, State<Int>, Fail<SocketError>](
   Chan<_Letter> letters
 ) {
   Log.info("serving ${config.socket}", [])
-  listen = Listen(path = config.socket, mode = 0o660, group = Some(config.group))
-  answer = (Connection connection, Caller caller) -> _connected(letters, connection, caller)
-  match try(() -> LocalSocket.serve(listen, _connections, answer)) {
-    Err(NoSuchGroup(...)) -> {
+  callers = match Unix.groupNamed(config.group) {
+    Some(group) -> Members(group),
+    None -> {
       Log.warning("there is no group ${config.group}: only root can use the socket", [])
-      LocalSocket.serve(Listen(...listen, group = None), _connections, answer)
-    },
-    Err(error) -> fail(error),
-    Ok(()) -> ()
+      OwnUser
+    }
   }
+  LocalSocket.serve(Listen(path = config.socket, callers), _connections, (connection, caller) ->
+    _connected(letters, connection, caller)
+  )
 }
 
 // An app has one for its news, and one for each request.
@@ -181,7 +182,8 @@ _connected[Go, Async, Outside, State<Int>](
   ticket = Ticket(State.modify((next) -> (next, next + 1)))
   mailbox = _Mailbox(deliveries = Chan.make(_roomInMailbox), letGo = Chan.make(1))
   process = Monad.flatMap(caller.process, (number) -> Outside.process(number))
-  line = _Line(connection, ticket, mailbox, user = User(number = caller.user), process)
+  UserId(number) = caller.user
+  line = _Line(connection, ticket, mailbox, user = User(number), process)
   using(
     () -> Chan.send(letters, Opened(ticket, mailbox)),
     (_) -> Chan.send(letters, Happened(event = Left(ticket))),

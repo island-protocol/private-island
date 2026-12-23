@@ -16,7 +16,10 @@ onlyTheOwnerReadsWhatIsKept[Test, Go]() {
       try(() -> Unix.mode("${folder}/${name}"))
     )
   })
-  Test.assertEqual([Ok(0o600), Ok(0o700), Ok(0o600), Ok(0o600)], modes)
+  Test.assertEqual(
+    [Ok(Unix.private), Ok(Unix.privateFolder), Ok(Unix.private), Ok(Unix.private)],
+    modes
+  )
 }
 
 whatIsNotThereIsNoFailure[Test, Go]() {

@@ -164,7 +164,7 @@ serve[Go, Async](String folder, Settings settings, Listen enrolment, Network net
   local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
   config = Config(
     settings,
-    interface = "island",
+    interface = TestKeys.island,
     tunnel = None,
     devices = local,
     home = local,

@@ -11,6 +11,7 @@ import Island.OwnTunnel (OwnTunnel)
 import Island.Pool (Pool)
 import Island.Roster (Policy)
 import Island.Trouble (Trouble)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.X25519 (PrivateKey)
@@ -23,7 +24,7 @@ import Std.Time
 
 type Config(
   /// Home's WireGuard interface.
-  String interface,
+  InterfaceName interface,
   /// How to make the interface, `None` when the host does.
   Option<OwnTunnel> tunnel,
   /// Where home serves the island.
@@ -46,7 +47,7 @@ type Drain(String url, String keys)
 
 /// The file itself, which the NixOS module or `install` writes.
 type Written(
-  String interface,
+  InterfaceName interface,
   Ip coordinator,
   UInt16 port,
   UInt16 deliver,

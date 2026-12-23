@@ -35,14 +35,14 @@ install[Commands, Go, Fail<Trouble>](Unit unit, String configuration, Bool isTem
   placeProgram(_binaryOf(unit))
   Trouble.withFiles(() -> {
     File.createFolder(_folderOf(unit.config))
-    Unix.replace(unit.config, Bytes.fromString(configuration), 0o600)
+    Unix.replace(unit.config, Bytes.fromString(configuration), Unix.private)
   })
   start(unit.name, unitText(unit, _found("chmod")), isTemporary)
 }
 
 /// Fails unless root runs the command.
 requireRoot[Go, Fail<Trouble>]() {
-  if Unix.effectiveUser() != 0 { Trouble.trouble("install must run as root") }
+  if Unix.effectiveUser() != Unix.root { Trouble.trouble("install must run as root") }
 }
 
 /// Copies the running program to the path, unless it runs from there.
@@ -51,7 +51,7 @@ placeProgram[Go, Fail<Trouble>](String path) {
     own = Unix.ownPath()
     if own != path {
       File.createFolder(_folderOf(path))
-      Unix.replace(path, File.readBytes(own), 0o755)
+      Unix.replace(path, File.readBytes(own), Unix.executable)
     }
   })
 }
@@ -61,7 +61,7 @@ start[Commands, Go, Fail<Trouble>](String name, String text, Bool isTemporary) {
   folder = if isTemporary { "/run/systemd/system" } else { "/etc/systemd/system" }
   Trouble.withFiles(() -> {
     File.createFolder(folder)
-    Unix.replace("${folder}/${name}.service", Bytes.fromString(text), 0o644)
+    Unix.replace("${folder}/${name}.service", Bytes.fromString(text), Unix.readable)
   })
   systemctl(["daemon-reload"])
   systemctl(["enable"] ++ (if isTemporary { ["--runtime"] } else { [] }) ++ ["${name}.service"])

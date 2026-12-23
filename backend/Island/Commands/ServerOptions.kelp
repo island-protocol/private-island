@@ -10,6 +10,7 @@ import Island.OwnTunnel (OwnPeer, OwnTunnel)
 import Island.Pool (Pool)
 import Island.Trouble (Trouble)
 import Lib.Flags (Detail, FromFlag)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Ip, Prefix)
 import Lib.X25519 (PublicKey)
 import Std.Array
@@ -18,7 +19,7 @@ import Std.String
 
 /// What has no usual value is asked for when it is missing, and is an `Option` until then.
 type ServerOptions(
-  String interface,
+  InterfaceName interface,
   Option<Ip> hubAddress,
   Option<Ip> edgeAddress,
   Option<PublicKey> edgeKey,
@@ -82,7 +83,7 @@ instance FromFlag<PeerOption> {
 
 /// What the configurations of both servers have alike.
 type Settled(
-  String interface,
+  InterfaceName interface,
   Pool pool,
   Array<LockKey> lockKeys,
   Option<UInt64> minRosterVersion,

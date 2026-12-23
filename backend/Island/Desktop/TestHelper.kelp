@@ -9,6 +9,7 @@ import Island.Desktop.Step (Event)
 import Island.Desktop.Unguessable
 import Island.TestKeys
 import Island.TunnelConfig (TunnelConfig)
+import Lib.InterfaceName (InterfaceIndex)
 import Lib.Key
 import Lib.X25519 (PublicKey)
 import Std.Array
@@ -69,7 +70,7 @@ String applyCallTo(String home) {
 /// The interface of a running tunnel, whose peers all had their last handshake then.
 Interface interfaceOf(Tunnel tunnel, Option<Instant> handshake) {
   Interface(
-    index = 5,
+    index = InterfaceIndex(5),
     handshakes =
       Map.fromArray(Functor.map(tunnel.config.peers, (peer) -> (peer.publicKey, handshake)))
   )

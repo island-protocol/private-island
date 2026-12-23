@@ -8,6 +8,7 @@ import Island.Member.Node (EdgePins, Node, Settings)
 import Island.Member.Peers
 import Island.Member.Step (NodeMethod)
 import Island.Serving (Event)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Rpc (RpcError)
 import Lib.Rpc.Server (Listen)
 import Lib.WireGuard (Device, PeerChange, WireGuard)
@@ -24,13 +25,13 @@ import Std.Time (Clock)
 type Source<r> = fn[Go, Async, Log, r](fn[Async](Turn))
 
 /// What a device starts with: its settings, the edge for a member, and its WireGuard interface.
-type Start(Settings settings, Option<EdgePins> edge, String interface, Device device)
+type Start(Settings settings, Option<EdgePins> edge, InterfaceName interface, Device device)
 
 type _Order = _Begin(Int number, Work work) | _End(Int number)
 
 // What stays the same while it runs. `moved` takes the network descriptor that the roster names, once
 // it is another one.
-type _Running(String interface, Chan<_Order> orders, Chan<Bytes> moved)
+type _Running(InterfaceName interface, Chan<_Order> orders, Chan<Bytes> moved)
 
 /// Takes part in the island until the program is told to stop, or until the roster names another
 /// network descriptor, which it then returns. The neighbours' peers are gone afterwards, so that
@@ -101,7 +102,7 @@ _work[Go, Async, Outside](Chan<_Order> orders, fn[Async](Turn) give) {
 
 // The last look may be older than the last change, and a peer that started afresh as it was then would
 // lose the endpoint that it was given since. So the peers are read again when any has to change.
-Array<PeerChange> _changes[WireGuard, Log](String interface, Node before, Node after) {
+Array<PeerChange> _changes[WireGuard, Log](InterfaceName interface, Node before, Node after) {
   changes = Peers.between(before, after, after.peers)
   if Array.isEmpty(changes) {
     []
@@ -125,7 +126,7 @@ Array<PeerChange> _changes[WireGuard, Log](String interface, Node before, Node a
 }
 
 // An interface that is gone has no peers.
-_leave[WireGuard, Log](String interface, Node node) {
+_leave[WireGuard, Log](InterfaceName interface, Node node) {
   match WireGuard.read(interface) {
     Ok(device) -> {
       _ = Interface.change(interface, Peers.strangers(Node(...node, peers = device.peers)))

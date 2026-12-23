@@ -73,7 +73,7 @@ tell[Go, Fail<FileError>](Places places, Home home) {
   )
   // Everybody may read them, whatever umask the program was started with.
   publish = (String path, Array<String> lines) ->
-    Unix.replace(path, Bytes.fromString(_lines(lines)), 0o644)
+    Unix.replace(path, Bytes.fromString(_lines(lines)), Unix.readable)
   publish(
     places.names,
     Functor.map(members, ((member, name)) ->

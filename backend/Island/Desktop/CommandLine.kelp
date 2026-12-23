@@ -2,6 +2,7 @@
 
 import Island.Desktop.Config (Config)
 import Lib.Flags (Command, Detail)
+import Lib.InterfaceName (InterfaceName)
 import Std.Time
 
 type Request =
@@ -14,7 +15,7 @@ type Request =
 
 type _Run(
   String socket,
-  String interface,
+  InterfaceName interface,
   String state,
   String group,
   Int forgetAfter,
@@ -35,7 +36,11 @@ Command<a> tunneld(a fn(Request) of) {
       "Serve the app's tunnel, keys and lock key on a socket for one group.",
       [
         _socket,
-        Flags.withDefault("interface", Config.usual.interface, "The WireGuard interface it owns"),
+        Flags.withDefault(
+          "interface",
+          InterfaceName.format(Config.usual.interface),
+          "The WireGuard interface it owns"
+        ),
         Flags.withDefault("state", Config.usual.state, "The `FOLDER` that only root reads"),
         Flags.withDefault("group", Config.usual.group, "The group that may use the socket"),
         Flags.withDefault(

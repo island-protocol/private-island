@@ -3,10 +3,11 @@
 
 import Island.Destination (Destination)
 import Island.OwnTunnel (OwnPeer, OwnTunnel)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key
 import Lib.Network (Network, NetworkError)
-import Lib.WireGuard (DeviceChange, PeerChange, WireGuard, WireGuardError)
+import Lib.WireGuard (Change, PeerChange, WireGuard, WireGuardError)
 import Lib.X25519
 import Std.Array
 import Std.File (FileError)
@@ -23,7 +24,7 @@ type InterfaceError =
 
 /// Makes the interface when it is missing, and gives it the tunnel's key, port and address. Peers
 /// that it has already stay as they are, with the keys they came to.
-bringUp[Go, Network, WireGuard, Fail<InterfaceError>](String interface, OwnTunnel tunnel) {
+bringUp[Go, Network, WireGuard, Fail<InterfaceError>](InterfaceName interface, OwnTunnel tunnel) {
   address = orFail(
     Ip.prefix(tunnel.address, tunnel.prefix),
     NoPrefix(address = tunnel.address, bits = tunnel.prefix)
@@ -33,24 +34,18 @@ bringUp[Go, Network, WireGuard, Fail<InterfaceError>](String interface, OwnTunne
   if !Foldable.any(interfaces, (one) -> one.name == interface) {
     _network(Network.addWireGuard(interface))
   }
-  _wireGuard(WireGuard.change(
-    interface,
-    DeviceChange(privateKey = Some(privateKey), listenPort = Some(tunnel.listenPort), peers = [])
-  ))
+  _wireGuard(WireGuard.change(interface, [SetPrivateKey(privateKey), ListenOn(tunnel.listenPort)]))
   _network(Network.setAddresses(interface, [address]))
   _network(Network.bringUp(interface))
   present = _wireGuard(WireGuard.read(interface)).peers
   missing = Array.filter(tunnel.peers, (peer) ->
     !Foldable.any(present, (one) -> one.publicKey == peer.publicKey)
   )
-  _wireGuard(WireGuard.change(
-    interface,
-    DeviceChange(privateKey = None, listenPort = None, peers = Functor.map(missing, _added))
-  ))
+  _wireGuard(WireGuard.change(interface, [Peers(Functor.map(missing, _added))]))
 }
 
 /// Sends what is for the island through the interface: the network that the address is in.
-routeIsland[Network, Fail<InterfaceError>](String interface, Ip address, Int bits) {
+routeIsland[Network, Fail<InterfaceError>](InterfaceName interface, Ip address, Int bits) {
   subnet = orFail(Ip.prefix(address, bits), NoPrefix(address, bits))
   _network(Network.addRoute(interface, Ip.network(subnet)))
 }

@@ -83,7 +83,7 @@ serve[Go, Async](String folder, String socket) {
   local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
   config = Config(
     settings = TestEdge.settings(),
-    interface = "island",
+    interface = TestKeys.island,
     tunnel = None,
     devices = local,
     home = local,

@@ -2,7 +2,7 @@ import Island.TestKeys
 import Island.TestWireGuard
 import Island.WantedPeer (Aim, WantedPeer)
 import Lib.Ip (Endpoint)
-import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.WireGuard (Peer, PeerChange, PeerSetting)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Map (Map)
@@ -14,10 +14,9 @@ aPeerThatIsAsItShouldBeIsLeftAlone[Test]() {
 
 aNewKeyComesAlone[Test]() {
   other = TestKeys.sharedKey(2)
-  expected = PeerSettings(...WireGuard.unchanged, presharedKey = Some(other))
   Test.assert(
     changes(peer, WantedPeer(...peer, key = other)) ==
-      [SetPeer(publicKey = ada, settings = expected)]
+      [SetPeer(publicKey = ada, settings = [PresharedKey(other)])]
   )
 }
 
@@ -43,8 +42,7 @@ aPeerStartedAfreshWithoutAnEndpointGoesWhereItWasAimed[Test]() {
 
 theSameEndpointAimedAtAgainIsSetAgain[Test]() {
   again = WantedPeer(...peer, aim = Some(Aim(endpoint = lan, count = 1)))
-  expected = PeerSettings(...WireGuard.unchanged, endpoint = Some(lan))
-  Test.assert(changes(peer, again) == [SetPeer(publicKey = ada, settings = expected)])
+  Test.assert(changes(peer, again) == [SetPeer(publicKey = ada, settings = [ReachedAt(lan)])])
 }
 
 aPeerThatIsMissingComesBackWhole[Test]() {
@@ -57,9 +55,7 @@ aPeerThatIsMissingComesBackWhole[Test]() {
 }
 
 aPeerThatNobodyWantsGoes[Test]() {
-  Test.assert(
-    WantedPeer.between(only(peer), Empty.empty(), [present]) == [RemovePeer(publicKey = ada)]
-  )
+  Test.assert(WantedPeer.between(only(peer), Empty.empty(), [present]) == [RemovePeer(ada)])
 }
 
 PublicKey ada = TestKeys.publicKey(10)

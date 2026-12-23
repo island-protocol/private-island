@@ -2,15 +2,17 @@
 /// kernel, names through systemd-resolved, and polkit to have a person confirm.
 
 import Island.Desktop.Helper (HomeNames, Interface, Tunnel, User, Work)
-import Island.Desktop.Peers
+import Island.Desktop.Peers as Wanted
 import Island.Desktop.Policy
 import Island.Desktop.Server (Outside, Process, System)
 import Island.EdgeFilter
-import Lib.DBus (BusError, DBus, Member, Type, Value)
+import Lib.DBus (BusError, DBus)
 import Lib.Firewall (Firewall, FirewallError, Table)
-import Lib.Ip (Ip)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Network (Network, NetworkError)
-import Lib.WireGuard (DeviceChange, WireGuard, WireGuardError)
+import Lib.WireGuard (Change, WireGuard, WireGuardError)
+import Linux.Polkit (Question)
+import Linux.Resolved
 import Std.Array
 import Std.File
 import Std.Int
@@ -25,14 +27,15 @@ import Std.UInt64
 type _Kernel = [Network, WireGuard, Firewall]
 
 /// Handles what the helper needs of the system, for the interface of this name.
-a run[Go, Async, r](String name, a fn[System, Outside, r]() action) {
+a run[Go, Async, r](InterfaceName name, a fn[System, Outside, r]() action) {
   _withKernel(() -> DBus.run(() -> match action() {
     System.interface() -> try(() -> _read(name)),
     System.perform(work) -> match work {
       Start(tunnel, running, ...) -> try(() -> _start(name, tunnel, running)),
       Stop(_) -> try(() -> _stop(name)),
       NamesToHome(names) -> _soon(() -> _useHome(names)),
-      NamesToNetwork(index) -> _soon(() -> _resolver("RevertLink", index, []))
+      NamesToNetwork(index) ->
+        _soon(() -> _bus(() -> DBus.call(Resolved.manager.revertLink, index)))
     },
     Outside.process(number) -> _process(number),
     Outside.confirm(process, user, reason) -> _confirm(process, user, reason),
@@ -50,38 +53,33 @@ a _withKernel[Go, Async, r](a fn[_Kernel, r]() action) {
 // ---------------------------------------------------------------------------
 // The tunnel
 
-Option<Interface> _read[Go, WireGuard, Fail<String>](String name) {
+Option<Interface> _read[Network, WireGuard, Fail<String>](InterfaceName name) {
   match WireGuard.read(name) {
-    Ok(device) -> Functor.map(_indexOf(name), (index) -> Interface(
-      index,
-      handshakes =
-        Map.fromArray(Functor.map(device.peers, (peer) -> (peer.publicKey, peer.handshake)))
-    )),
+    Ok(device) -> {
+      there = Foldable.find(_network(Network.interfaces()), (one) -> one.name == name)
+      Functor.map(there, (one) -> Interface(
+        index = one.index,
+        handshakes =
+          Map.fromArray(Functor.map(device.peers, (peer) -> (peer.publicKey, peer.handshake)))
+      ))
+    },
     Err(NoSuchInterface(...)) -> None,
     Err(error) -> fail(WireGuard.errorMessage(error))
   }
 }
 
-// `None` when the interface went away just now.
-Option<Int> _indexOf[Go](String name) {
-  match try(() -> File.read("/sys/class/net/${name}/ifindex")) {
-    Ok(text) -> Int.parse(String.trim(text)),
-    Err(_) -> None
-  }
-}
-
 // The filter comes first, so that no packet passes without it. An interface made here goes away
 // again when the rest fails: one that is there would count as the running tunnel.
-_start[_Kernel, Fail<String>](String name, Tunnel tunnel, Option<Tunnel> running) {
+_start[_Kernel, Fail<String>](InterfaceName name, Tunnel tunnel, Option<Tunnel> running) {
   isNew = match WireGuard.read(name) {
     Err(NoSuchInterface(...)) -> True,
     else -> False
   }
   _firewall(Firewall.replace(Table(
-    name,
+    name = InterfaceName.format(name),
     interface = name,
-    inbound = EdgeFilter.inbound(tunnel.edge),
-    outbound = EdgeFilter.outbound(tunnel.edge)
+    inbound = [EdgeFilter.inbound(tunnel.edge)],
+    outbound = [EdgeFilter.outbound(tunnel.edge)]
   )))
   if isNew { _network(Network.addWireGuard(name)) }
   match try(() -> _configure(name, tunnel, running)) {
@@ -93,22 +91,20 @@ _start[_Kernel, Fail<String>](String name, Tunnel tunnel, Option<Tunnel> running
   }
 }
 
-_configure[_Kernel, Fail<String>](String name, Tunnel tunnel, Option<Tunnel> running) {
+_configure[_Kernel, Fail<String>](InterfaceName name, Tunnel tunnel, Option<Tunnel> running) {
   config = tunnel.config
   present = _wireGuard(WireGuard.read(name)).peers
-  peers = Peers.between(present, Functor.map(running, (old) -> old.config), tunnel)
-  _wireGuard(WireGuard.change(
-    name,
-    DeviceChange(privateKey = Some(config.privateKey), listenPort = config.listenPort, peers)
-  ))
+  peers = Wanted.between(present, Functor.map(running, (old) -> old.config), tunnel)
+  port = Array.filterMap([config.listenPort], (one) -> Functor.map(one, ListenOn))
+  _wireGuard(WireGuard.change(name, [SetPrivateKey(config.privateKey), Peers(peers)] ++ port))
   _network(Network.setAddresses(name, config.addresses))
   _network(Network.bringUp(name))
   _network(Network.setRoutes(name, Monad.flatMap(config.peers, (peer) -> peer.allowed)))
 }
 
-_stop[_Kernel, Fail<String>](String name) {
+_stop[_Kernel, Fail<String>](InterfaceName name) {
   _network(Network.remove(name))
-  _firewall(Firewall.remove(name))
+  _firewall(Firewall.remove(InterfaceName.format(name)))
 }
 
 a _network[Fail<String>](Result<NetworkError, a> result) {
@@ -133,35 +129,18 @@ a _kernelSays[Fail<String>](Result<e, a> result, String fn(e) wordsFor) {
 // ---------------------------------------------------------------------------
 // Names
 
-// Everything the machine asks goes to these resolvers, `.` being the domain of all names.
+// Everything the machine asks goes to these resolvers.
 _useHome[DBus, Fail<String>](HomeNames names) {
   HomeNames(index, resolvers) = names
-  addresses = Functor.map(resolvers, (ip) -> {
-    family = if Ip.isV4(ip) { 2 } else { 10 }
-    OfStruct([OfInt32(family), DBus.ofBytes(Ip.toBytes(ip))])
+  _bus(() -> {
+    DBus.call(Resolved.manager.setLinkDNS, (index, Functor.map(resolvers, Resolved.resolver)))
+    DBus.call(Resolved.manager.setLinkDomains, (index, [Resolved.everything]))
+    DBus.call(Resolved.manager.setLinkDefaultRoute, (index, True))
   })
-  domains = [OfStruct([OfText("."), OfBool(True)])]
-  _resolver(
-    "SetLinkDNS",
-    index,
-    [OfArray(items = Struct([Signed32, ArrayOf(Unsigned8)]), values = addresses)]
-  )
-  _resolver("SetLinkDomains", index, [OfArray(items = Struct([Text, Boolean]), values = domains)])
-  _resolver("SetLinkDefaultRoute", index, [OfBool(True)])
 }
 
-_resolver[DBus, Fail<String>](String method, Int index, Array<Value> values) {
-  member = Member(
-    service = "org.freedesktop.resolve1",
-    object = "/org/freedesktop/resolve1",
-    interface = "org.freedesktop.resolve1.Manager",
-    name = method
-  )
-  link = orFail(Int32.fromInt(index), "${index} is no interface's index")
-  match DBus.call(member, [OfInt32(link)] ++ values) {
-    Ok(_) -> (),
-    Err(error) -> fail(DBus.errorMessage(error))
-  }
+_bus[Fail<String>, r](fn[Fail<BusError>, r]() action) {
+  mapError(DBus.errorMessage, action)
 }
 
 // The helper does nothing else meanwhile, so a resolver that hangs may not keep it.
@@ -181,54 +160,26 @@ Duration forAnswer = Time.minutes(5)
 // polkit asks for the user's own password, with the app's reason as the question, and only when the
 // process is still the one that connected.
 Result<String, ()> _confirm[Async, DBus](Process process, User user, String reason) {
-  polkit = "org.freedesktop.PolicyKit1"
-  method = Member(
-    service = polkit,
-    object = "/org/freedesktop/PolicyKit1/Authority",
-    interface = "${polkit}.Authority",
-    name = "CheckAuthorization"
-  )
-  given = match (UInt32.fromInt(process.number), Int32.fromInt(Int.fromUInt32(user.number))) {
-    (Some(number), Some(id)) -> Some([
-      _subject(number, process.started, id),
-      OfText(Policy.action),
-      OfDictionary(
-        keys = Text,
-        values = Text,
-        entries = [(OfText("reason"), OfText(reason)), (OfText("polkit.message"), OfText(reason))]
-      ),
-      OfUInt32(_mayAskThePerson),
-      OfText("")
-    ]),
-    else -> None
-  }
-  match given {
-    None -> Err("polkit has no number for this user"),
-    Some(arguments) -> match Task.timeout(forAnswer, () -> DBus.call(method, arguments)) {
-      Some(Ok([OfStruct([OfBool(True), ...])])) -> Ok(()),
-      Some(Ok(_)) -> Err("the owner did not confirm"),
-      Some(Err(error)) -> Err("polkit could not ask: ${DBus.errorMessage(error)}"),
-      None -> Err("the owner did not confirm in time")
-    }
+  match (UInt32.fromInt(process.number), Int32.fromInt(Int.fromUInt32(user.number))) {
+    (Some(pid), Some(uid)) -> {
+      question = Question(
+        subject = Polkit.process(Polkit.Process(pid, started = process.started, uid)),
+        action = Policy.action,
+        details = Map.fromArray([("reason", reason), ("polkit.message", reason)]),
+        interaction = Polkit.withThePerson,
+        cancellation = ""
+      )
+      ask = () -> try(() -> DBus.call(Polkit.authority.checkAuthorization, question).decision)
+      match Task.timeout(forAnswer, ask) {
+        Some(Ok(decision)) if decision.isAuthorized -> Ok(()),
+        Some(Ok(_)) -> Err("the owner did not confirm"),
+        Some(Err(error)) -> Err("polkit could not ask: ${DBus.errorMessage(error)}"),
+        None -> Err("the owner did not confirm in time")
+      }
+    },
+    else -> Err("polkit has no number for this user")
   }
 }
-
-Value _subject(UInt32 number, UInt64 started, Int32 user) {
-  OfStruct([
-    OfText("unix-process"),
-    OfDictionary(
-      keys = Text,
-      values = Variant,
-      entries = [
-        (OfText("pid"), OfVariant(OfUInt32(number))),
-        (OfText("start-time"), OfVariant(OfUInt64(started))),
-        (OfText("uid"), OfVariant(OfInt32(user)))
-      ]
-    )
-  ])
-}
-
-UInt32 _mayAskThePerson = 1
 
 // The start is the 22nd field. The second is the program's name in parentheses, which can hold
 // anything, so what counts is what follows the last one.

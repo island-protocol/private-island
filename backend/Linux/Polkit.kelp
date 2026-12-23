@@ -1,0 +1,35 @@
+/// polkit, which has a person confirm what a program asks for.
+
+import Lib.DBus (Method, Properties)
+import Std.Map (Map)
+
+type Authority(Method<Question, (Decision decision)> checkAuthorization)
+
+type Question(
+  Subject subject,
+  /// What is asked for, by the name in its policy.
+  String action,
+  Map<String, String> details,
+  Interaction interaction,
+  /// By which the question could be taken back. It may be empty.
+  String cancellation
+)
+
+/// Whom it is about, a process.
+type Subject(String kind, Properties<Process> process)
+
+type Process(UInt32 pid, UInt64 started as "start-time", Int32 uid)
+
+type Interaction(UInt32)
+
+type Decision(Bool isAuthorized, Bool isChallenge, Map<String, String> details)
+
+Authority authority =
+  DBus.interface(DBus.below(DBus.main("org.freedesktop.PolicyKit1"), "Authority"))
+
+/// The person may be asked.
+Interaction withThePerson = Interaction(1)
+
+Subject process(Process process) {
+  Subject(kind = "unix-process", process = DBus.Properties(process))
+}

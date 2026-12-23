@@ -125,9 +125,7 @@ peersOfAnEarlierRunAreRemovedAndTheHostsKept[Test, Go, Async]() {
     TestStory.looks(1)
     Peers.strangers(State.get().node)
   })
-  Test.assert(
-    strangers(TestIsland.settings(10)) == [RemovePeer(publicKey = TestIsland.keyOf(beta))]
-  )
+  Test.assert(strangers(TestIsland.settings(10)) == [RemovePeer(TestIsland.keyOf(beta))])
   keeping = Settings(
     ...TestIsland.machine(),
     fixed = Set.fromArray(Functor.map([TestIsland.home, TestIsland.edge, beta], TestIsland.keyOf))

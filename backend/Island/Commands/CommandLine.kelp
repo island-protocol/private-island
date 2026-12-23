@@ -13,6 +13,7 @@ import Island.Roster (Member)
 import Island.Ssh.ClientFiles (LocalUser)
 import Island.Ssh.Machine (Keeping)
 import Lib.Flags (Argument, Command, Detail, Misuse)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key
 import Lib.X25519 (PublicKey)
@@ -83,7 +84,7 @@ Command<Request> _lockKeygen = Flags.command(
 type _Follow(
   Option<String> network,
   Option<GivenPins> pins,
-  String interface,
+  InterfaceName interface,
   Secret<String> edgeBase,
   Int rotateEvery
 )

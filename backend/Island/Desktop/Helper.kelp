@@ -10,6 +10,7 @@ import Island.EdgeFilter (EdgeService)
 import Island.Links (Links)
 import Island.LockKey (Signature, SigningKey)
 import Island.TunnelConfig (TunnelConfig)
+import Lib.InterfaceName (InterfaceIndex)
 import Lib.Ip (Ip)
 import Lib.MlKem (Encapsulated, OneTimeKey)
 import Lib.X25519 (PrivateKey, PublicKey)
@@ -72,9 +73,9 @@ type Tunnel(
 )
 
 /// The kernel's WireGuard interface. A new one of the same name has another index.
-type Interface(Int index, Map<PublicKey, Option<Instant>> handshakes)
+type Interface(InterfaceIndex index, Map<PublicKey, Option<Instant>> handshakes)
 
-type HomeNames(Int index, Array<Ip> resolvers)
+type HomeNames(InterfaceIndex index, Array<Ip> resolvers)
 
 /// What the state asks of the system.
 type Work =
@@ -83,7 +84,7 @@ type Work =
   | Stop(Ticket)
   /// Every name to home's resolvers, through the interface.
   | NamesToHome(HomeNames)
-  | NamesToNetwork(Int index)
+  | NamesToNetwork(InterfaceIndex index)
 
 type Cause = AskedBy(Ticket) | InterfaceGone | AppSilent
 

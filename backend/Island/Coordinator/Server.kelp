@@ -10,6 +10,7 @@ import Island.Coordinator.Step (News)
 import Island.Coordinator.Store
 import Island.Interface
 import Island.Serving (Event)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Rpc (RpcError)
 import Lib.Sqlite (Sqlite, SqliteError)
 import Lib.WireGuard (WireGuard)
@@ -59,7 +60,7 @@ String errorMessage(ServerError error) {
   Random,
   Log,
   Fail<ServerError>
-](String interface, Edge before, Event<News, EdgeMethod> event) {
+](InterfaceName interface, Edge before, Event<News, EdgeMethod> event) {
   (told, after) = Step.step(before, Clock.now(), event)
   mapError(NotStored, () -> Store.save(before, after))
   isInLine = Interface.change(interface, Peers.between(before, after))
@@ -75,7 +76,7 @@ String errorMessage(ServerError error) {
   Random,
   Log,
   Fail<ServerError>
-](String interface, Edge before) {
+](InterfaceName interface, Edge before) {
   match Interface.read(interface) {
     Some(device) -> {
       _ = Interface.change(interface, Peers.repairs(before, device.peers))

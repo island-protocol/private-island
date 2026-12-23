@@ -1,0 +1,8 @@
+/// logind, which puts the machine to sleep.
+
+import Lib.DBus (Signal)
+
+/// It says that the machine goes to sleep, and when it is awake again that it does not.
+type Manager(Signal<(Bool isStart)> prepareForSleep)
+
+Manager manager = DBus.interface(DBus.main("org.freedesktop.login1"))

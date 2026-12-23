@@ -18,7 +18,7 @@ aMachineThatTheNetworkDoesNotNameTakesNoPart[Test, Go, Async]() {
   Test.assertEqual(
     Err(Trouble(words = "this machine's WireGuard key is not among the network's machines")),
     withNetwork((path) -> Program.machine(
-      Serving(network = path, interface = "island", keep = [], limited = []),
+      Serving(network = path, interface = TestKeys.island, keep = [], limited = []),
       [still]
     ))
   )
@@ -48,7 +48,7 @@ follows[Program.Working](String path) {
   Program.follow(
     Following(
       pins = Described(path),
-      interface = "island",
+      interface = TestKeys.island,
       edgeBase = TestKeys.sharedKey(10),
       rotateEvery = Time.minutes(2)
     ),
