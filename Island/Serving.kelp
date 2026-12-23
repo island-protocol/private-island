@@ -35,7 +35,7 @@ serve[Go, Async, Fail<RpcError>, r](
   _ = runState(0, () -> Task.scope(() -> {
     Foldable.forEach(servers, ((listen, methods)) -> {
       routes = Functor.map(methods, (method) -> _route(letters, method))
-      _ = Task.spawn(() -> Rpc.serve(listen, Rpc.defaults, routes))
+      _ = Task.spawn(() -> Rpc.serve(listen, Rpc.defaults, routes, (_) -> Task.forever()))
       ()
     })
     _ = Task.spawn(() -> _everySecond(() -> _put(letters, _Look)))

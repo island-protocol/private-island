@@ -189,5 +189,4 @@ Person ada = Person(...TestHome.person(10, "Ada"), address = here)
 
 Ip here = TestKeys.found(Ip.parse("127.0.0.1"))
 
-Options options =
-  Options(deadline = Some(Time.seconds(5)), headers = Empty.empty(), message = 1024 * 1024)
+Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(5)))

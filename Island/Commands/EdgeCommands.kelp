@@ -210,5 +210,4 @@ _untilThere[Go, Async](String path) {
   }
 }
 
-Options _briefly =
-  Options(deadline = Some(Time.seconds(15)), headers = Empty.empty(), message = 4 * 1024 * 1024)
+Options _briefly = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))

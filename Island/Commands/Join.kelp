@@ -246,7 +246,6 @@ a _call[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   q request
 ) {
   target = Target(address = Host(host = edge.host, port = edge.port), security, source = AnyPort)
-  options =
-    Options(deadline = Some(Time.seconds(15)), headers = Empty.empty(), message = 1024 * 1024)
+  options = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))
   Rpc.connect(target, (connection) -> Rpc.call(connection, method, request, options))
 }

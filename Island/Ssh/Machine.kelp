@@ -107,8 +107,7 @@ a _asking[Go, Async, Fail<RpcError>, r](
     security = Plaintext,
     source = PrivilegedPort
   )
-  options =
-    Options(deadline = Some(Time.seconds(15)), headers = Empty.empty(), message = 4 * 1024 * 1024)
+  options = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))
   Rpc.connect(target, (connection) -> match action() {
     Authority.revoked() ->
       try(() -> Rpc.call(connection, Wire.hubRevoked, Wire.RevokedRequest, options)),

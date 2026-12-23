@@ -11,8 +11,7 @@ waitFor[Go, Async](Target target) {
 }
 
 _waitFor[Go, Async](Target target, Int tries) {
-  options =
-    Options(deadline = Some(Time.seconds(5)), headers = Empty.empty(), message = 1024 * 1024)
+  options = Options(...Rpc.usual, deadline = Some(Time.seconds(5)))
   answered = try(() -> Rpc.connect(target, (connection) ->
     Rpc.call(connection, Wire.hubCurrent, Wire.CurrentRequest, options)
   ))

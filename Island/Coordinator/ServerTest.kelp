@@ -119,5 +119,4 @@ a pretending[Go, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r](
   }))
 }
 
-Options options =
-  Options(deadline = Some(Time.seconds(5)), headers = Empty.empty(), message = 65536)
+Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(5)))

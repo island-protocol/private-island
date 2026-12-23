@@ -118,8 +118,7 @@ a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
     security = Plaintext,
     source = AnyPort
   )
-  options =
-    Options(deadline = Some(Time.seconds(15)), headers = Empty.empty(), message = 4 * 1024 * 1024)
+  options = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))
   match action() {
     Rosters.history(after) -> try(() -> Rpc.connect(target, (connection) ->
       Rpc.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), options)

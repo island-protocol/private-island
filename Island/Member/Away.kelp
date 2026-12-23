@@ -160,7 +160,7 @@ Target _island(Ip address, UInt16 port) {
 }
 
 Options _within(Option<Duration> deadline) {
-  Options(deadline, headers = Empty.empty(), message = 1024 * 1024)
+  Options(...Rpc.usual, deadline)
 }
 
 EdgeAccess _edge[Fail<RpcError>](Access access) {

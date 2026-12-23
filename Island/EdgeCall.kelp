@@ -49,5 +49,5 @@ Target _target(EdgeAccess edge) {
 Options _options[Go](EdgeAccess edge, String path, Option<Duration> deadline) {
   now = Time.runClock(() -> Clock.now())
   proof = EdgeLink.callHeader(edge.base, path, now)
-  Options(deadline, headers = Map.fromArray([("island-call", proof)]), message = 1024 * 1024)
+  Options(...Rpc.usual, deadline, headers = Map.fromArray([("island-call", proof)]))
 }

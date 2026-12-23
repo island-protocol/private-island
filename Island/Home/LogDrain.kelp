@@ -62,7 +62,7 @@ run[Go, Async, Http, Clock, Log, Fail<DrainError>](String path) {
   Log.info("the log drain listens on ${config.host}:${config.port}", [])
   listen = Plain(Endpoint(ip = config.host, port = config.port))
   route = Rpc.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
-  mapError(NotServed, () -> Rpc.serve(listen, Rpc.defaults, [route]))
+  mapError(NotServed, () -> Rpc.serve(listen, Rpc.defaults, [route], (_) -> Task.forever()))
 }
 
 /// Opens a batch and hands its lines to the log store.
