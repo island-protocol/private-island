@@ -107,7 +107,7 @@ serve[Go, Async](String folder, String socket) {
   }
 }
 
-a pretending[Go, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r]() action) {
+a pretending[Go, Async, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r]() action) {
   with Time.runClock()
   with Random.run()
   match action() {

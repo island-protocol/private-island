@@ -126,6 +126,7 @@ Keys loaded[Go](String folder) {
       Ok(Http.answer(status, Http.nothing))
     },
     Clock.now() -> TestKeys.found(Time.parse("2026-11-26T20:00:00Z")),
+    Clock.sleep(_) -> (),
     Log.write(_, _, _) -> ()
   })
 }

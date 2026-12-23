@@ -77,7 +77,7 @@ Result<Trouble, ()> withNetwork[Go, Async, r](
   }
 }
 
-a pretending[Go, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
+a pretending[Go, Async, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(TestIsland.wireGuard(10)),
     WireGuard.change(_, _) -> Ok(()),

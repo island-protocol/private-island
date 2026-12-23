@@ -80,7 +80,7 @@ type WrittenEnrolment(Ip host, UInt16 port, Option<String> certificate, Option<S
 
 /// Reads the file and the keys. The key that enrolment is sealed to, and its certificate, are made at
 /// the first start.
-Config load[Go, Fail<ConfigError>](String path) {
+Config load[Go, Async, Fail<ConfigError>](String path) {
   text = mapError(Unreadable, () -> File.read(path))
   Written written = mapError(NotJson, () -> Json.decode(text))
   tls = match (written.enrolment.certificate, written.enrolment.key) {
@@ -166,7 +166,7 @@ StoredKey kemKey[Go, Fail<ConfigError>](String folder) {
 
 // Devices pin the certificate itself, so it says nothing of value and is good for ten years. Its
 // SHA-256 is written beside it, for an operator to compare.
-_ensureCertificate[Go, Fail<ConfigError>](String certificateFile, String keyFile) {
+_ensureCertificate[Go, Async, Fail<ConfigError>](String certificateFile, String keyFile) {
   pem = mapError(Unreadable, () -> {
     if _isMissing(certificateFile) || _isMissing(keyFile) {
       now = Time.runClock(() -> Clock.now())

@@ -167,7 +167,10 @@ waitFor[Go, Async](String path) {
 
 // The interface has the peers of the tunnel that was started last. The owner of the lock key confirms
 // one reason.
-a pretending[Go, r](String folder, a fn[System, Outside, Files, Secrets, Clock, Log, r]() action) {
+a pretending[Go, Async, r](
+  String folder,
+  a fn[System, Outside, Files, Secrets, Clock, Log, r]() action
+) {
   (result, _) = runState(None, () -> Time.runClock(() -> Unguessable.run(() ->
     Folder.run(folder, () -> match action() {
       System.interface() -> Ok(State.get()),

@@ -73,9 +73,9 @@ run[Go, Async, System, Outside, Files, Secrets, Clock, Log, Fail<SocketError>](
   }))
 }
 
-_keepLooking[Async](Chan<_Letter> letters) {
+_keepLooking[Async, Clock](Chan<_Letter> letters) {
   Chan.send(letters, Happened(event = TimeToLook))
-  Task.sleep(betweenLooks)
+  Clock.sleep(betweenLooks)
   _keepLooking(letters)
 }
 

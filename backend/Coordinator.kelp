@@ -80,7 +80,7 @@ _checkDescriptor[Go, Fail<Trouble>](Config config) {
 }
 
 // The real world behind the server's effects.
-a _handled[Go, r](
+a _handled[Go, Async, r](
   Option<String> network,
   a fn[Deployment, Secrets, WireGuard, Clock, Random, Log, r]() action
 ) {
