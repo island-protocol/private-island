@@ -13,41 +13,39 @@ import Island.Home.Step (Outcome)
 import Island.Home.Store
 import Island.Interface
 import Island.Serving (Event)
+import Island.Trouble (Trouble)
 import Lib.Rpc (Listen, RpcError)
 import Lib.WireGuard (WireGuard)
 import Std.Bytes
 import Std.Chan (Chan)
-import Std.File (FileError)
+import Std.File
 import Std.Log (Log)
 import Std.Task
 import Std.Time (Clock)
 
-/// Why the agent cannot go on.
-type ServerError = NotStored(FileError) | NotServed(RpcError)
-
 /// What following an event takes.
-type Following = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<ServerError>]
+type Following = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<Trouble>]
 
 /// Serves the island until the program is told to stop. `network` gives a turn for each change in the
 /// machine's own network.
-run[Following, Outside](Config config, Home home, fn[Go, Async](fn[Async](Turn)) network) {
+run[Following, Outside](
+  Config config,
+  Home home,
+  fn[Go, Async, Fail<Trouble>](fn[Async](Turn)) network
+) {
   begun = Chan.make(64)
-  mapError(NotStored, () -> Store.tell(config.places, home))
+  Trouble.saying(File.errorMessage, () -> Store.tell(config.places, home))
   (_, first) = _follow(config, begun, home, Happened(Step.start))
-  mapError(NotServed, () -> Serving.serve(
-    [(Plain(config.serving), Served.hub)],
-    [(send) -> network(send), (send) -> _work(begun, send)],
-    first,
-    (before, event) -> _follow(config, begun, before, event),
-    (before) -> _look(config, begun, before)
-  ))
-}
-
-String errorMessage(ServerError error) {
-  match error {
-    NotStored(reason) -> "home's state: ${File.errorMessage(reason)}",
-    NotServed(reason) -> "the agent cannot serve: ${Rpc.errorMessage(reason)}"
-  }
+  mapError(
+    (RpcError error) -> Trouble(words = "the agent cannot serve: ${Rpc.errorMessage(error)}"),
+    () -> Serving.serve(
+      [(Plain(config.serving), Served.hub)],
+      [(send) -> network(send), (send) -> _work(begun, send)],
+      first,
+      (before, event) -> _follow(config, begun, before, event),
+      (before) -> _look(config, begun, before)
+    )
+  )
 }
 
 // Each piece of work is a task of its own, so that a slow edge holds up nothing else.
@@ -68,7 +66,7 @@ _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
   Event<Turn, HomeMethod> event
 ) {
   Outcome(home, told, begun = beginning) = Step.step(before, Clock.now(), event)
-  mapError(NotStored, () -> Store.save(config.places, before, home))
+  Trouble.saying(File.errorMessage, () -> Store.save(config.places, before, home))
   isInLine = Interface.change(config.interface, Peers.between(before, home))
   Foldable.forEach(beginning, (work) -> {
     _ = Chan.send(begun, work)

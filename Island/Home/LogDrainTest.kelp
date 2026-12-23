@@ -1,6 +1,6 @@
 /// Whose logs the drain takes, and what it makes of them.
 
-import Island.Home.LogDrain (Config, DrainError, Keys, Sender)
+import Island.Home.LogDrain (Config, Keys, Sender)
 import Island.LogPush (Labels, Push, Stream)
 import Island.Sealed (Purpose)
 import Island.TestKeys
@@ -56,7 +56,7 @@ Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), nam
     File.write("${folder}/members", members)
     keys = match try(() -> LogDrain.loadKeys(folder)) {
       Ok(made) -> made,
-      Err(error) -> unreachable(LogDrain.errorMessage(error))
+      Err(error) -> unreachable(error.words)
     }
     config = Config(
       host = TestKeys.ip(1),

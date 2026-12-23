@@ -2,13 +2,15 @@
 
 import Island.EdgeKeys
 import Island.Home.Home (Home, PairKeys, Trial)
-import Island.Home.Store (Places, StoreError)
+import Island.Home.Store (Places)
 import Island.Home.TestHome
 import Island.TestKeys
+import Island.Trouble (Trouble)
 import Lib.Unix
 import Std.File (FileError)
 import Std.Map
 import Std.SortedMap
+import Std.String
 
 homeIsAsItWasLeft[Test, Go, Async]() {
   (ada, bob) = (TestHome.person(10, "Ada"), TestHome.person(11, "Bob Laptop"))
@@ -31,10 +33,11 @@ homeIsAsItWasLeft[Test, Go, Async]() {
   outcome = kept((places) -> {
     // The program begins with that, and it makes the folders.
     _ = load(places)
-    mapError(Unavailable, () -> Store.save(places, TestHome.new, paired))
-    names = mapError(Unavailable, () -> File.read(places.names))
-    modes =
-      mapError(Unavailable, () -> Functor.map(["${places.state}/pairs", places.names], Unix.mode))
+    Trouble.saying(File.errorMessage, () -> Store.save(places, TestHome.new, paired))
+    names = Trouble.saying(File.errorMessage, () -> File.read(places.names))
+    modes = Trouble.saying(File.errorMessage, () ->
+      Functor.map(["${places.state}/pairs", places.names], Unix.mode)
+    )
     (load(places), names, modes)
   })
   (loaded, names, modes) = outcome
@@ -55,7 +58,7 @@ theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go, Async]() {
   moved = Home(...TestHome.new, edgeKeys = EdgeKeys.start(base, rotated, [], TestHome.start))
   (afterReboot, afterRestart) = kept((places) -> {
     _ = load(places)
-    mapError(Unavailable, () -> Store.save(places, TestHome.new, moved))
+    Trouble.saying(File.errorMessage, () -> Store.save(places, TestHome.new, moved))
     using = (inUse) ->
       Store.load(places, TestHome.settings, base, inUse, TestHome.start).edgeKeys.key
     (using(Some(base)), using(Some(TestKeys.sharedKey(31))))
@@ -69,24 +72,24 @@ aDamagedRosterStopsTheProgram[Test, Go, Async]() {
     File.write("${folder}/roster", "nonsense")
     places = Places(state = folder, names = "${folder}/names", drainMembers = None)
     match try(() -> load(places)) {
-      Err(Damaged(...)) -> True,
-      else -> False
+      Err(Trouble(words)) -> String.contains(words, "holds no roster"),
+      Ok(_) -> False
     }
   }))
   Test.assertEqual(Ok(True), outcome)
 }
 
-Home load[Go, Fail<StoreError>](Places places) {
+Home load[Go, Fail<Trouble>](Places places) {
   Store.load(places, TestHome.settings, TestHome.base, None, TestHome.start)
 }
 
-a kept[Go](a fn[Go, Fail<StoreError>](Places) action) {
+a kept[Go](a fn[Go, Fail<Trouble>](Places) action) {
   outcome = try(() -> File.temporary((folder) ->
     try(() -> action(Places(state = folder, names = "${folder}/names", drainMembers = None)))
   ))
   match outcome {
     Ok(Ok(value)) -> value,
-    Ok(Err(error)) -> unreachable(Store.errorMessage(error)),
+    Ok(Err(error)) -> unreachable(error.words),
     Err(error) -> unreachable(File.errorMessage(error))
   }
 }

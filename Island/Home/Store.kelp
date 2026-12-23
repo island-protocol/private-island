@@ -17,6 +17,7 @@ import Island.Home.Home (Home, PairKeys, Settings, Trial)
 import Island.Name
 import Island.RosterMessage
 import Island.Ssh.Ledger
+import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Ip
 import Lib.Key (Key)
@@ -27,7 +28,7 @@ import Std.Array
 import Std.Bytes
 import Std.File (FileError)
 import Std.Int
-import Std.Json (JsonError)
+import Std.Json
 import Std.Map (Map)
 import Std.SortedMap
 import Std.String
@@ -39,22 +40,6 @@ type Places(
   String names,
   Option<String> drainMembers
 )
-
-type StoreError =
-  | Unavailable(FileError)
-  /// A roster does not read. To go on without it would mean to accept an older one.
-  | Damaged(String path)
-  /// Without the ledger no certificate could be revoked.
-  | DamagedLedger(JsonError)
-
-String errorMessage(StoreError error) {
-  match error {
-    Unavailable(reason) -> File.errorMessage(reason),
-    Damaged(path) -> "${path} holds no roster; restore it, or remove it to start from the edge's",
-    DamagedLedger(reason) ->
-      "the ledger of SSH certificates does not read: ${Json.errorMessage(reason)}"
-  }
-}
 
 /// Where the SSH authority has its key.
 String sshFolder(Places places) {
@@ -131,14 +116,14 @@ String _lines(Array<String> lines) {
 // Reading
 
 /// Home as it was left. `inUse` is the key that the kernel has for the link to the edge.
-Home load[Go, Fail<StoreError>](
+Home load[Go, Fail<Trouble>](
   Places places,
   Settings settings,
   Key edgeBase,
   Option<Key> inUse,
   Instant now
 ) {
-  mapError(Unavailable, () -> {
+  Trouble.saying(File.errorMessage, () -> {
     File.createPrivateFolder("${places.state}/rosters")
     File.createPrivateFolder(sshFolder(places))
   })
@@ -148,7 +133,11 @@ Home load[Go, Fail<StoreError>](
   }))
   ledger = match _text("${sshFolder(places)}/issued.json") {
     "" -> Empty.empty(),
-    else text -> mapError(DamagedLedger, () -> Ledger.parse(text))
+    // Without the ledger no certificate could be revoked.
+    else text -> Trouble.saying(
+      (error) -> "the ledger of SSH certificates does not read: ${Json.errorMessage(error)}",
+      () -> Ledger.parse(text)
+    )
   }
   Home(
     ...Home.empty(settings, _edgeKeys(places.state, edgeBase, inUse, now), now),
@@ -161,18 +150,20 @@ Home load[Go, Fail<StoreError>](
   )
 }
 
-Array<String> _rosterFiles[Go, Fail<StoreError>](String state) {
-  names = mapError(Unavailable, () -> File.list("${state}/rosters"))
+Array<String> _rosterFiles[Go, Fail<Trouble>](String state) {
+  names = Trouble.saying(File.errorMessage, () -> File.list("${state}/rosters"))
   // Another name than a number is a file that was not finished.
   numbered = Array.filter(names, (name) -> Int.parse(name) != None)
   inForce = if _exists("${state}/roster") { ["${state}/roster"] } else { [] }
   Functor.map(numbered, (name) -> "${state}/rosters/${name}") ++ inForce
 }
 
-SignedRoster _roster[Go, Fail<StoreError>](String path) {
-  bytes = mapError(Unavailable, () -> File.readBytes(path))
-  mapError(
-    (ProtobufError _) -> Damaged(path),
+// To go on without a roster that does not read would mean to accept an older one.
+SignedRoster _roster[Go, Fail<Trouble>](String path) {
+  bytes = Trouble.saying(File.errorMessage, () -> File.readBytes(path))
+  Trouble.saying(
+    (ProtobufError _) ->
+      "${path} holds no roster; restore it, or remove it to start from the edge's",
     () -> {
       Wire.SignedRoster wire = Protobuf.decode(bytes)
       RosterMessage.fromWire(wire)
@@ -187,7 +178,7 @@ Approved _approved(SignedRoster latest, Array<SignedRoster> all) {
   Approved(signed = latest, network)
 }
 
-Map<PublicKey, PairKeys> _pairs[Go, Fail<StoreError>](String state) {
+Map<PublicKey, PairKeys> _pairs[Go, Fail<Trouble>](String state) {
   keys = (String name) -> Map.fromArray(_rows("${state}/${name}", (words) -> match words {
     [member, key] -> (_member(member), _key(key)),
     else -> fail(Unreadable)
@@ -216,7 +207,7 @@ Map<PublicKey, PairKeys> _pairs[Go, Fail<StoreError>](String state) {
 
 // After a restart of the machine the kernel has the base key, and the edge most likely the key that
 // was in use, so that one gets the first turn.
-EdgeKeys _edgeKeys[Go, Fail<StoreError>](String state, Key base, Option<Key> inUse, Instant now) {
+EdgeKeys _edgeKeys[Go, Fail<Trouble>](String state, Key base, Option<Key> inUse, Instant now) {
   kept = _rows("${state}/edge-pending", (words) -> _key(String.join(words, " ")))
   key = match (inUse, kept) {
     (Some(present), _) if present != base -> present,
@@ -230,7 +221,7 @@ EdgeKeys _edgeKeys[Go, Fail<StoreError>](String state, Key base, Option<Key> inU
 type Unreadable
 
 // What the lines of a file say, without those that do not read. None when the file is not there.
-Array<a> _rows[Go, Fail<StoreError>](String path, a fn[Fail<Unreadable>](Array<String>) read) {
+Array<a> _rows[Go, Fail<Trouble>](String path, a fn[Fail<Unreadable>](Array<String>) read) {
   Array.filterMap(String.lines(_text(path)), (line) -> match try(() -> read(String.words(line))) {
     Ok(row) -> Some(row),
     Err(_) -> None
@@ -246,10 +237,10 @@ Key _key[Fail<Unreadable>](String text) {
 }
 
 // Empty when the file is not there.
-String _text[Go, Fail<StoreError>](String path) {
-  if _exists(path) { mapError(Unavailable, () -> File.read(path)) } else { "" }
+String _text[Go, Fail<Trouble>](String path) {
+  if _exists(path) { Trouble.saying(File.errorMessage, () -> File.read(path)) } else { "" }
 }
 
-Bool _exists[Go, Fail<StoreError>](String path) {
-  mapError(Unavailable, () -> File.info(path)) != None
+Bool _exists[Go, Fail<Trouble>](String path) {
+  Trouble.saying(File.errorMessage, () -> File.info(path)) != None
 }

@@ -16,6 +16,11 @@ a orTrouble[Fail<Trouble>](Result<e, a> result, String fn(e) wordsFor) {
   }
 }
 
+/// What the action gives. Its failure is the trouble, in the words for it.
+a saying[Fail<Trouble>, r](String fn(e) wordsFor, a fn[Fail<e>, r]() action) {
+  mapError((error) -> Trouble(words = wordsFor(error)), action)
+}
+
 /// Runs a whole program. Trouble goes to standard error, and the program ends with status 1.
 runProgram[Go, r](fn[Fail<Trouble>, r]() program) {
   match try(program) {

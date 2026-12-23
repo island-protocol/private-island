@@ -118,7 +118,7 @@ a visiting[Go, Async](a fn[Go, Async, State<Array<Peer>>](Target, String) action
 serve[Go, Async, State<Array<Peer>>](String folder, UInt16 port) {
   signing = match try(() -> Signing.load("${folder}/signing", False)) {
     Ok(key) -> key,
-    Err(error) -> unreachable(Signing.errorMessage(error))
+    Err(error) -> unreachable(error.words)
   }
   trust = TestHome.settings.trust
   settings = Settings(
@@ -143,13 +143,13 @@ serve[Go, Async, State<Array<Peer>>](String folder, UInt16 port) {
     loaded = try(() -> Store.load(config.places, settings, config.edgeBase, None, Clock.now()))
     home = match loaded {
       Ok(found) -> found,
-      Err(error) -> unreachable(Store.errorMessage(error))
+      Err(error) -> unreachable(error.words)
     }
     Server.run(config, home, (_) -> ())
   }))
   match stopped {
     Ok(()) -> (),
-    Err(error) -> unreachable(Server.errorMessage(error))
+    Err(error) -> unreachable(error.words)
   }
 }
 

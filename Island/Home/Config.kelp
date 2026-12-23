@@ -4,17 +4,18 @@
 import Island.Approval (Trust)
 import Island.Digest (RosterDigest)
 import Island.Home.Home (Machine, Offered, Settings)
-import Island.Home.Signing (SigningError, SigningKey)
+import Island.Home.Signing (SigningKey)
 import Island.Home.Store (Places)
 import Island.LockKey (LockKey)
 import Island.OwnTunnel (OwnTunnel)
 import Island.Pool (Pool)
 import Island.Roster (Policy)
+import Island.Trouble (Trouble)
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.X25519 (PrivateKey)
-import Std.File (FileError)
-import Std.Json (JsonError)
+import Std.File
+import Std.Json
 import Std.Map (Map)
 import Std.Set
 import Std.String
@@ -42,16 +43,6 @@ type Config(
 
 /// The log drain: where devices reach it, and the folder where it puts its public keys.
 type Drain(String url, String keys)
-
-type ConfigError =
-  | Unreadable(FileError)
-  | NotJson(JsonError)
-  /// The file does not hold the key that it should.
-  | NoKey(String path)
-  | NoSigningKey(SigningError)
-  | MalformedPrefix(Int prefix)
-  /// The edge refuses whoever cannot prove its calls.
-  | EdgeKeyMissing
 
 /// The file itself, which the NixOS module or `install` writes.
 type Written(
@@ -85,19 +76,22 @@ type Written(
 type WrittenDrain(String url, String keys, String members)
 
 /// Reads the file and the keys. The key of the directory is made at the first start.
-Config load[Go, Fail<ConfigError>](String path) {
-  text = mapError(Unreadable, () -> File.read(path))
-  Written written = mapError(NotJson, () -> Json.decode(text))
+Config load[Go, Fail<Trouble>](String path) {
+  text = Trouble.saying(File.errorMessage, () -> File.read(path))
+  Written written = Trouble.saying(Json.errorMessage, () -> Json.decode(text))
   isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
   bits = getOr(written.prefix, 24)
-  island = orFail(Ip.prefix(written.hubAddress, bits), MalformedPrefix(prefix = bits))
+  island = orFail(
+    Ip.prefix(written.hubAddress, bits),
+    Trouble(words = "the configuration's prefix cannot be ${bits}")
+  )
   Config(
     interface = written.interface,
     tunnel = written.tunnel,
     serving = Endpoint(ip = written.hubAddress, port = written.deliver),
     edge = Endpoint(ip = written.coordinator, port = written.port),
-    edgeBase = _sharedKey(orFail(written.edgeKeyFile, EdgeKeyMissing)),
-    signing = mapError(NoSigningKey, () -> Signing.load("${written.state}/signing", isPinned)),
+    edgeBase = _sharedKey(orFail(written.edgeKeyFile, _noEdgeKey)),
+    signing = Signing.load("${written.state}/signing", isPinned),
     places = Places(
       state = written.state,
       names = written.names,
@@ -107,17 +101,6 @@ Config load[Go, Fail<ConfigError>](String path) {
     addressSources = written.publicAddressSources,
     settings = (privateKey) -> _settings(written, Ip.network(island), privateKey)
   )
-}
-
-String errorMessage(ConfigError error) {
-  match error {
-    Unreadable(reason) -> File.errorMessage(reason),
-    NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
-    NoKey(path) -> "${path} does not hold the key it should",
-    NoSigningKey(reason) -> Signing.errorMessage(reason),
-    MalformedPrefix(prefix) -> "the configuration's prefix cannot be ${prefix}",
-    EdgeKeyMissing -> "the configuration has no edgeKeyFile, so the edge would refuse every call"
-  }
 }
 
 Settings _settings(Written written, Prefix island, PrivateKey privateKey) {
@@ -148,7 +131,14 @@ Settings _settings(Written written, Prefix island, PrivateKey privateKey) {
   )
 }
 
-Key _sharedKey[Go, Fail<ConfigError>](String path) {
-  text = mapError(Unreadable, () -> File.read(path))
-  orFail(Key.parse(secret(String.trim(text))), NoKey(path))
+// The edge refuses whoever cannot prove its calls.
+Trouble _noEdgeKey =
+  Trouble(words = "the configuration has no edgeKeyFile, so the edge would refuse every call")
+
+Key _sharedKey[Go, Fail<Trouble>](String path) {
+  text = Trouble.saying(File.errorMessage, () -> File.read(path))
+  orFail(
+    Key.parse(secret(String.trim(text))),
+    Trouble(words = "${path} does not hold the key it should")
+  )
 }
