@@ -116,5 +116,7 @@ jobs:
         with:
           name: island-vpn
           skipPush: true
-      - run: nix develop .#backend -c sh -c 'cd backend && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 kelp build --release -o "$RUNNER_TEMP/island" IslandOnMac.kelp'
+      # The shell finds Go's packages by the go.sum where it begins.
+      - working-directory: backend
+        run: nix develop ..#backend -c env GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 kelp build --release -o "$RUNNER_TEMP/island" IslandOnMac.kelp
       - run: file "$RUNNER_TEMP/island" | grep 'Mach-O 64-bit arm64'
