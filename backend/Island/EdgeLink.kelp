@@ -1,0 +1,88 @@
+/// A device's link to the edge: the keys it runs on, and what the device proves with them.
+///
+/// Enrolment gives a link its base key. The key in use moves on every two minutes, always worked out
+/// from the base, so either side can go back to the base when the other lost its place.
+
+import Island.Statement
+import Lib.Hex
+import Lib.Key (Key, Salt)
+import Lib.X25519 (PublicKey)
+import Std.Bytes (Bytes)
+import Std.Int
+import Std.String
+import Std.Time (Duration, Instant)
+
+/// Asks the edge to put the link back on its base key.
+type Rejoin(PublicKey publicKey, Instant issued, Bytes proof)
+
+/// The base key of a new link, from the secret that enrolment agreed.
+Key baseOf(Key secret) {
+  Key.derive([secret], NoSalt, Statement.about("enrol edge", []))
+}
+
+/// The link's next key, from its base and a secret agreed for this rotation.
+Key rotated(Key base, Key secret) {
+  Key.derive([secret], SaltKey(base), Statement.about("rotate edge", []))
+}
+
+/// The header `island-call`, with which a device proves a call to the edge is its own.
+String callHeader(Key base, String method, Instant now) {
+  "${Time.toUnix(now)}.${Hex.encode(Key.authenticate(_callKey(base), _callBytes(method, now)))}"
+}
+
+/// Whether the header is the device's, for this method and made within two minutes of now.
+Bool provesCall(Key base, String method, Instant now, String header) {
+  stamp = Monad.flatMap(String.splitOnce(header, "."), _stamped)
+  Foldable.any(stamp, ((made, tag)) ->
+    _isWithin(callWindow, made, now) &&
+    Key.isAuthentic(_callKey(base), _callBytes(method, made), tag)
+  )
+}
+
+/// A rejoin to send now. The edge takes one for each second, so one that follows another in the
+/// same second is issued a second later.
+Rejoin rejoin(Key base, PublicKey publicKey, Instant now, Option<Instant> lastIssued) {
+  issued = match lastIssued {
+    Some(last) -> Ord.max(now, Time.add(last, Time.seconds(1))),
+    None -> now
+  }
+  Rejoin(publicKey, issued, proof = Key.authenticate(base, _rejoinBytes(publicKey, issued)))
+}
+
+/// Whether the edge takes a rejoin: it proves the base key, was issued within a minute of now, and
+/// later than the last one taken from this device.
+Bool isAcceptable(Rejoin rejoin, Key base, Instant now, Option<Instant> lastTaken) {
+  Rejoin(publicKey, issued, proof) = rejoin
+  isLater = Foldable.all(lastTaken, (last) -> issued > last)
+  isLater &&
+    _isWithin(rejoinWindow, issued, now) &&
+    Key.isAuthentic(base, _rejoinBytes(publicKey, issued), proof)
+}
+
+Duration callWindow = Time.minutes(2)
+
+Duration rejoinWindow = Time.minutes(1)
+
+Key _callKey(Key base) {
+  Key.derive([base], NoSalt, Statement.about("calls", []))
+}
+
+Bytes _callBytes(String method, Instant made) {
+  Statement.about("call", [Bytes.fromString(method), Statement.time(made)])
+}
+
+Bytes _rejoinBytes(PublicKey publicKey, Instant issued) {
+  Statement.about("rejoin", [Statement.key(publicKey), Statement.time(issued)])
+}
+
+Option<(Instant, Bytes)> _stamped((String, String) header) {
+  (stamp, tag) = header
+  match (Int.parse(stamp), Hex.decode(tag)) {
+    (Some(seconds), Some(bytes)) -> Some((Time.fromUnix(seconds), bytes)),
+    else -> None
+  }
+}
+
+Bool _isWithin(Duration window, Instant made, Instant now) {
+  Time.add(now, window) >= made && Time.add(made, window) >= now
+}

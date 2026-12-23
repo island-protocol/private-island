@@ -1,0 +1,59 @@
+/// How home asks others for real: the edge over the island, two services about home's address on the
+/// internet, and `ssh-keygen`.
+
+import Island.EdgeCall (EdgeAccess)
+import Island.Home.Beside (Outside)
+import Island.Ssh.Authority
+import Island.Wire
+import Lib.Command (Commands)
+import Lib.Http (Http)
+import Lib.Ip (Ip)
+import Std.File
+import Std.String
+import Std.Task
+import Std.Time (Duration)
+
+/// Whom home asks. The services answer with an address and nothing else.
+type Others(EdgeAccess edge, Array<String> addressServices, String sshFolder)
+
+/// How long a service may take to say home's address.
+Duration patience = Time.seconds(10)
+
+/// Handles `Outside`.
+a really[Go, Async, Http, Commands, r](Others others, a fn[Outside, r]() action) {
+  Others(edge, addressServices, sshFolder) = others
+  match action() {
+    Outside.watchPeers(hear) ->
+      try(() -> EdgeCall.watch(edge, Wire.islandWatchPeers, Wire.WatchPeersRequest, hear)),
+    Outside.rotate(request) -> try(() -> EdgeCall.ask(edge, Wire.islandRotate, request)),
+    Outside.confirm(request) -> try(() -> EdgeCall.ask(edge, Wire.islandConfirm, request)),
+    Outside.answer(request) -> try(() -> EdgeCall.ask(edge, Wire.islandAnswer, request)),
+    Outside.publish(request) -> try(() -> EdgeCall.ask(edge, Wire.islandPublish, request)),
+    Outside.sign(request) -> try(() -> EdgeCall.ask(edge, Wire.islandSign, request)),
+    Outside.keep(request) -> try(() -> EdgeCall.ask(edge, Wire.islandKeep, request)),
+    Outside.publicAddresses() -> Task.all(addressServices, 4, _addressFrom),
+    Outside.certificate(order, hosts) -> try(() -> Authority.sign(sshFolder, order, hosts)),
+    Outside.revocationList(wanted) ->
+      try(() -> Authority.list(sshFolder, wanted.serials, wanted.hosts))
+  }
+}
+
+// `None` when the service does not answer with an IPv4 address. A `file://` one is for tests.
+Option<Ip> _addressFrom[Go, Async, Http](String service) {
+  text = match String.stripPrefix(service, "file://") {
+    Some(path) -> toOption(try(() -> File.read(path))),
+    None -> if String.startsWith(service, "https://") { _fetched(service) } else { None }
+  }
+  match Monad.flatMap(text, (said) -> Ip.parse(String.trim(said))) {
+    Some(ip) if Ip.isV4(ip) -> Some(ip),
+    else -> None
+  }
+}
+
+Option<String> _fetched[Async, Http](String url) {
+  request = Http.Request(method = Http.Get, url, headers = Empty.empty(), body = Empty.empty())
+  match Task.timeout(patience, () -> Http.send(request)) {
+    Some(Ok(response)) if response.status == 200 -> String.fromBytes(response.body),
+    else -> None
+  }
+}

@@ -1,0 +1,51 @@
+/// The helper's files on a disk.
+
+import Island.Desktop.Folder
+import Island.Desktop.Helper (Files)
+import Lib.Unix
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.String
+
+onlyTheOwnerReadsWhatIsKept[Test, Go]() {
+  modes = inFolder((folder) -> {
+    _ = Files.write("lock-1000", secret(Bytes.fromString("a")))
+    _ = Files.write("secrets-1000/6b", secret(Bytes.fromString("a")))
+    _ = Files.append("log-1000", "a\n")
+    Functor.map(["lock-1000", "secrets-1000", "secrets-1000/6b", "log-1000"], (name) ->
+      try(() -> Unix.mode("${folder}/${name}"))
+    )
+  })
+  Test.assertEqual([Ok(0o600), Ok(0o700), Ok(0o600), Ok(0o600)], modes)
+}
+
+whatIsNotThereIsNoFailure[Test, Go]() {
+  answers = inFolder((_) -> {
+    read = match Files.read("secrets-1000/6b") {
+      Ok(None) -> True,
+      else -> False
+    }
+    (read, Files.remove("secrets-1000/6b"))
+  })
+  Test.assertEqual((True, Ok(())), answers)
+}
+
+aFullLogIsPutAsideOnce[Test, Go]() {
+  sizes = inFolder((folder) -> {
+    line = String.repeat("x", 99_999) ++ "\n"
+    Foldable.forEach([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (_) -> {
+      _ = Files.append("log-1000", line)
+    })
+    Functor.map(["log-1000.1", "log-1000"], (name) ->
+      try(() -> Functor.map(File.info("${folder}/${name}"), (info) -> info.size))
+    )
+  })
+  Test.assertEqual([Ok(Some(1_000_000)), Ok(Some(200_000))], sizes)
+}
+
+a inFolder[Go](a fn[Go, Files](String) action) {
+  match try(() -> File.temporary((folder) -> Folder.run(folder, () -> action(folder)))) {
+    Ok(result) -> result,
+    Err(error) -> unreachable(File.errorMessage(error))
+  }
+}

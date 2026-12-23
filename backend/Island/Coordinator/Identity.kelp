@@ -1,0 +1,54 @@
+/// Who calls the edge.
+
+import Island.Calls (Call, Origin)
+import Island.Coordinator.Edge (Edge, Enrolled)
+import Island.EdgeLink
+import Lib.Ip (Ip)
+import Lib.Key (Key)
+import Lib.X25519 (PublicKey)
+import Std.Time (Instant)
+
+type Identity = TheEdge | Home | Joined(Enrolled) | Stranger(Ip)
+
+type Standing =
+  | AsEdge
+  | AsHome
+  | AsMember
+  /// Enrolled, and in no roster yet.
+  | AsWaiting
+  | AsStranger
+
+/// Who makes a call of the method with this path.
+Identity identify(Edge edge, Origin origin, String path, Instant now) {
+  match origin {
+    OwnSocket -> TheEdge,
+    Network(from, proof) -> {
+      address = from.ip
+      isProven = (Key base) -> EdgeLink.provesCall(base, path, now, proof)
+      device = Foldable.find(edge.enrolled, (one) -> one.address == address)
+      match (device, edge.settings.hubBase) {
+        (_, Some(base)) if address == edge.settings.hubAddress && isProven(base) -> Home,
+        (Some(enrolled), _) if isProven(enrolled.base) -> Joined(enrolled),
+        else -> Stranger(address)
+      }
+    }
+  }
+}
+
+Standing standingOf(Edge edge, Identity identity) {
+  match identity {
+    TheEdge -> AsEdge,
+    Home -> AsHome,
+    Joined(enrolled) if Edge.isMember(edge, enrolled.publicKey) -> AsMember,
+    Joined(_) -> AsWaiting,
+    Stranger(_) -> AsStranger
+  }
+}
+
+/// The key of the device that calls, `None` for the edge, home and strangers.
+Option<PublicKey> deviceOf(Call<Identity> call) {
+  match call.caller {
+    Joined(device) -> Some(device.publicKey),
+    TheEdge | Home | Stranger(_) -> None
+  }
+}

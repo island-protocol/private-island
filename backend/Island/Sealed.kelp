@@ -1,0 +1,34 @@
+/// What travels sealed inside another connection, so that whoever records it, or carries it, reads
+/// nothing. A seal is made for one purpose and opens for no other.
+
+import Island.Statement
+import Lib.Key (Key, Salt)
+import Lib.Sealing (Nonce)
+import Lib.X25519 (PublicKey)
+import Std.Bytes (Bytes)
+
+type Purpose =
+  /// What a joining device tells the edge.
+  | EnrolRequest
+  | EnrolReply
+  /// Log lines on their way home from the device with this key.
+  | Logs(PublicKey)
+
+/// Seals the message under the secrets that both ends agreed, all of them together.
+Bytes seal(Array<Key> secrets, Purpose purpose, Nonce nonce, Bytes message) {
+  Sealing.seal(_keyFor(secrets, purpose), nonce, message)
+}
+
+/// The message, `None` when the secrets or the purpose are others, or a byte was changed.
+Option<Bytes> open(Array<Key> secrets, Purpose purpose, Bytes sealed) {
+  Sealing.open(_keyFor(secrets, purpose), sealed)
+}
+
+Key _keyFor(Array<Key> secrets, Purpose purpose) {
+  name = match purpose {
+    EnrolRequest -> "enrol request",
+    EnrolReply -> "enrol reply",
+    Logs(sender) -> "log ${sender}"
+  }
+  Key.derive(secrets, NoSalt, Statement.about(name, []))
+}

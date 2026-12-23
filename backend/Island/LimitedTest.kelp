@@ -1,0 +1,54 @@
+/// Whom a limited member may pair with and hear of, as the protocol's SPEC.md states it under
+/// "Limited members".
+
+import Island.Limited
+import Island.TestKeys
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Set (Set)
+import Std.Test
+
+aLimitedMemberPairsWithTheHubAlone[Test]() {
+  Test.forAll(((Bool, Bool) limits) -> {
+    (isOneLimited, isOtherLimited) = limits
+    one = Device(number = 1, isLimited = isOneLimited)
+    other = Device(number = 2, isLimited = isOtherLimited)
+    limited = limitedOf([one, other])
+    Test.assert(Limited.mayPair(limited, hub, keyOf(one), hub))
+    Test.assert(Limited.mayPair(limited, hub, hub, keyOf(one)))
+    Test.assertEqual(
+      !isOneLimited && !isOtherLimited,
+      Limited.mayPair(limited, hub, keyOf(one), keyOf(other))
+    )
+  })
+}
+
+aLimitedMemberHearsOfNobodyButTheHub[Test]() {
+  Test.forAll((Array<Bool> limits) -> {
+    devices = Functor.map(Array.indexed(limits), ((index, isLimited)) ->
+      Device(number = index % 200 + 1, isLimited)
+    )
+    everyone = [home] ++ Array.slice(devices, 0, 200)
+    free = Array.filter(everyone, (device) -> !device.isLimited)
+    Foldable.forEach(everyone, (reader) -> {
+      told = Limited.visibleTo(keyOf(reader), limitedOf(everyone), hub, everyone, keyOf)
+      expected =
+        if reader.isLimited { [home, reader] } else if reader == home { everyone } else { free }
+      Test.assertEqual(expected, told)
+    })
+  })
+}
+
+type Device(Int number, Bool isLimited)
+
+Device home = Device(number = 0, isLimited = False)
+
+PublicKey hub = keyOf(home)
+
+PublicKey keyOf(Device device) {
+  TestKeys.publicKey(device.number)
+}
+
+Set<PublicKey> limitedOf(Array<Device> devices) {
+  Set.fromArray(Functor.map(Array.filter(devices, (device) -> device.isLimited), keyOf))
+}

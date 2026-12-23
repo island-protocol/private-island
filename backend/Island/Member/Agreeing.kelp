@@ -1,0 +1,37 @@
+/// Agreeing a key with home or a neighbour, from the side that makes the offer.
+
+import Island.HomeSignature
+import Island.Member.Beside (Outside, Route)
+import Island.Member.Node (Settings)
+import Island.Pair
+import Island.PairMessage
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Rpc
+import Lib.X25519 (PublicKey)
+import Std.Time (Instant)
+
+/// The key that the peer agrees to, or why there is none. Home signs its answers, and the others
+/// prove theirs, so nobody on the way can put in one of its own.
+Result<String, Key> with[Go, Outside](Settings settings, PublicKey peer, Route route, Instant now) {
+  Settings(privateKey, publicKey, hub, ...) = settings
+  (own, kem) = MlKem.oneTime()
+  try(() -> {
+    proofKey = orFail(Pair.proofKey(privateKey, peer), "its WireGuard key is none")
+    offer = Pair.offer(proofKey, publicKey, peer, kem, now)
+    response = match Outside.pair(offer, route) {
+      Ok(given) -> given,
+      Err(error) -> fail(Rpc.errorMessage(error))
+    }
+    (answer, signature) = PairMessage.fromResponse(response)
+    isGenuine = if peer == hub.publicKey {
+      covered = Pair.answerBytes(offer, answer.ciphertext)
+      HomeSignature.isSigned(hub.directoryKey, covered, signature)
+    } else {
+      Pair.isAnswer(answer, offer, proofKey)
+    }
+    if !isGenuine { fail("the answer is somebody else's") }
+    secret = orFail(MlKem.open(own, answer.ciphertext), "the answer is no ciphertext")
+    Pair.presharedKey(publicKey, peer, secret)
+  })
+}

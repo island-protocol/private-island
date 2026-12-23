@@ -1,0 +1,59 @@
+/// WireGuard's peers for tests, changed as the kernel changes them.
+
+import Lib.Ip (Prefix)
+import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.X25519 (PublicKey)
+import Std.Array
+
+/// The peers after the changes. A network goes to the last peer that is given it, as in the kernel.
+Array<Peer> changed(Array<Peer> peers, Array<PeerChange> changes) {
+  Foldable.fold(changes, peers, (all, change) -> match change {
+    RemovePeer(publicKey) -> Array.filter(all, (peer) -> peer.publicKey != publicKey),
+    SetPeer(publicKey, settings) -> {
+      isThere = Foldable.any(all, (peer) -> peer.publicKey == publicKey)
+      known = if isThere { all } else { all ++ [_empty(publicKey)] }
+      Functor.map(known, (peer) ->
+        if peer.publicKey == publicKey {
+          _set(peer, settings)
+        } else {
+          _without(peer, getOr(settings.allowed, []))
+        }
+      )
+    }
+  })
+}
+
+Peer _set(Peer peer, PeerSettings settings) {
+  PeerSettings(presharedKey, endpoint, allowed, keepalive) = settings
+  Peer(
+    ...peer,
+    presharedKey = _or(presharedKey, peer.presharedKey),
+    endpoint = _or(endpoint, peer.endpoint),
+    allowed = getOr(allowed, peer.allowed),
+    keepalive = _or(keepalive, peer.keepalive)
+  )
+}
+
+Peer _without(Peer peer, Array<Prefix> taken) {
+  Peer(...peer, allowed = Array.filter(peer.allowed, (one) -> !Array.contains(taken, one)))
+}
+
+Peer _empty(PublicKey publicKey) {
+  Peer(
+    publicKey,
+    presharedKey = None,
+    endpoint = None,
+    handshake = None,
+    received = 0,
+    sent = 0,
+    allowed = [],
+    keepalive = None
+  )
+}
+
+Option<a> _or(Option<a> first, Option<a> second) {
+  match first {
+    Some(_) -> first,
+    None -> second
+  }
+}

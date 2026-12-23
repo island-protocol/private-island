@@ -1,0 +1,44 @@
+/// Where to connect to: a host by its name or address, and a port.
+
+import Lib.Ip
+import Std.Int
+import Std.String
+import Std.UInt16
+
+type Destination(String host, UInt16 port)
+
+/// Reads `edge.example:7443`, `192.0.2.1:7443` and `[2001:db8::1]:7443`. A port is 1 or more.
+Option<Destination> parse(String text) {
+  Monad.flatMap(_split(text), ((host, digits)) ->
+    match Monad.flatMap(Int.parse(digits), UInt16.fromInt) {
+      Some(port) if port > 0 && !String.isEmpty(host) -> Some(Destination(host, port)),
+      else -> None
+    }
+  )
+}
+
+String format(Destination destination) {
+  Destination(host, port) = destination
+  if String.contains(host, ":") { "[${host}]:${port}" } else { "${host}:${port}" }
+}
+
+// The host without brackets, and what follows the colon. Only an address in brackets has colons.
+Option<(String, String)> _split(String text) {
+  match String.stripPrefix(text, "[") {
+    Some(rest) -> match String.splitOnce(rest, "]:") {
+      Some((host, port)) if Functor.map(Ip.parse(host), Ip.isV4) == Some(False) ->
+        Some((host, port)),
+      else -> None
+    },
+    None -> String.splitOnce(text, ":")
+  }
+}
+
+instance Show<Destination> {
+  show(destination) { format(destination) }
+}
+
+instance Textual<Destination> {
+  parse(text) { parse(text) },
+  format(destination) { format(destination) }
+}

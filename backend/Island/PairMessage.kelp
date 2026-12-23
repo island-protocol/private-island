@@ -1,0 +1,61 @@
+/// Pair offers and their answers as they travel: straight to home or a machine, or through the edge.
+
+import Island.HomeSignature (HomeSignature)
+import Island.Pair (Answer, Offer)
+import Island.Wire
+import Lib.MlKem
+import Lib.X25519 (PublicKey)
+import Std.Time
+
+Wire.PairRequest toRequest(Offer offer) {
+  Offer(to, kem, issued, proof, ...) = offer
+  Wire.PairRequest(peerKey = to, kemPublicKey = kem, proof, issuedUnix = issued)
+}
+
+/// The offer in a call by the device with this key, to whomever it names.
+Offer fromRequest(PublicKey from, Wire.PairRequest request) {
+  Wire.PairRequest(peerKey, kemPublicKey, proof, issuedUnix) = request
+  Offer(from, to = peerKey, kem = kemPublicKey, issued = issuedUnix, proof)
+}
+
+/// The offer that the edge relays to the device with this key, `None` when it does not read.
+Option<Offer> relayedTo(PublicKey to, Wire.PairOffer offer) {
+  match (X25519.parse(offer.fromKey), MlKem.parse(offer.kemPublicKey)) {
+    (Some(from), Some(kem)) ->
+      Some(Offer(from, to, kem, issued = Time.fromUnix(offer.issuedUnix), proof = offer.proof)),
+    else -> None
+  }
+}
+
+/// An answer for whoever called. Home signs its answers, nobody else does.
+Wire.PairResponse toResponse(Answer answer, Option<HomeSignature> signature) {
+  HomeSignature(ed25519, mlDsa) = getOr(signature, _unsigned)
+  Wire.PairResponse(
+    kemCiphertext = answer.ciphertext,
+    proof = answer.proof,
+    ed25519Signature = ed25519,
+    mlDsaSignature = mlDsa
+  )
+}
+
+/// The answer to the offer that the edge relays under this number.
+Wire.AnswerRequest toAnswerRequest(UInt64 number, Answer answer, Option<HomeSignature> signature) {
+  HomeSignature(ed25519, mlDsa) = getOr(signature, _unsigned)
+  Wire.AnswerRequest(
+    offer = number,
+    kemCiphertext = answer.ciphertext,
+    proof = answer.proof,
+    ed25519Signature = ed25519,
+    mlDsaSignature = mlDsa
+  )
+}
+
+(Answer, HomeSignature) fromResponse(Wire.PairResponse response) {
+  Wire.PairResponse(kemCiphertext, proof, ed25519Signature, mlDsaSignature) = response
+  (
+    Answer(ciphertext = kemCiphertext, proof),
+    HomeSignature(ed25519 = ed25519Signature, mlDsa = mlDsaSignature)
+  )
+}
+
+HomeSignature _unsigned = HomeSignature(ed25519 = Empty.empty(), mlDsa = Empty.empty())

@@ -1,0 +1,23 @@
+/// How the helper is started. The command line has these as options.
+
+import Std.Time (Duration)
+
+type Config(
+  /// Where the app finds it.
+  String socket,
+  /// The group whose users may ask it.
+  String group,
+  /// The WireGuard interface that it makes and owns.
+  String interface,
+  /// The folder for its files.
+  String state,
+  Duration forgetAfter
+)
+
+Config usual = Config(
+  socket = "/run/island/tunnel.sock",
+  group = "island",
+  interface = "island",
+  state = "/var/lib/island-tunnel",
+  forgetAfter = Time.minutes(5)
+)

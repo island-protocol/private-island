@@ -1,0 +1,507 @@
+/// The helper's rules, each as a story of what happens on the machine.
+
+import Island.Desktop.Helper (Delivery, Ticket)
+import Island.Desktop.Message (Binary)
+import Island.Desktop.News
+import Island.Desktop.Problem
+import Island.Desktop.Reply (Halves, TunnelState)
+import Island.Desktop.Request (Request)
+import Island.Desktop.Step (Event)
+import Island.Desktop.TestHelper (Scene)
+import Island.TestKeys
+import Lib.Hash
+import Lib.Hex
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Map
+import Std.SortedMap
+import Std.String
+
+// ---------------------------------------------------------------------------
+// Starting and stopping
+
+nothingStartsWithoutTheEdgesAddress[Test, Go]() {
+  TestHelper.on(() -> {
+    Foldable.forEach([None, Some(""), Some("fd00::3"), Some("edge")], (edge) -> {
+      answer = TestHelper.asks(1, TestHelper.alice, Apply(config = TestHelper.config, edge))
+      Test.assert(isRefused(answer))
+    })
+    Test.assertEqual([], TestHelper.works())
+  })
+}
+
+aConfigurationThatIsRefusedLeavesItsReason[Test, Go]() {
+  TestHelper.on(() -> {
+    everywhere = String.replace(TestHelper.config, "10.20.0.3/32", "0.0.0.0/0")
+    answer =
+      TestHelper.asks(1, TestHelper.alice, Apply(config = everywhere, edge = Some("10.20.0.3")))
+    why = "the island never carries a default route"
+    Test.assertEqual(Reply.Error(code = Problem.Tunnel, message = why), answer)
+    Test.assertEqual([], TestHelper.works())
+    // The app of another user sees why the machine has no tunnel.
+    Test.assertEqual(
+      Reply.LastError(error = Some(why)),
+      TestHelper.asks(2, TestHelper.bob, LastError)
+    )
+    _ = TestHelper.applies(3, [])
+    Test.assertEqual(Reply.LastError(error = None), TestHelper.asks(4, TestHelper.bob, LastError))
+  })
+}
+
+whatRunsIsKnownByTheDigestOfItsText[Test, Go]() {
+  TestHelper.on(() -> {
+    Test.assertEqual(Reply.Digest(digest = None), TestHelper.asks(1, TestHelper.alice, Running))
+    Test.assertEqual(Reply.Applied(started = True), TestHelper.applies(2, []))
+    digest = Hex.encode(Hash.sha256(Bytes.fromString(TestHelper.config)))
+    Test.assertEqual(
+      Reply.Digest(digest = Some(digest)),
+      TestHelper.asks(3, TestHelper.bob, Running)
+    )
+  })
+}
+
+offMeansOff[Test, Go]() {
+  TestHelper.on(() -> {
+    Test.assertEqual(Reply.Done, TestHelper.asks(1, TestHelper.alice, SetWanted(on = False)))
+    Test.assertEqual(Reply.Applied(started = False), TestHelper.applies(2, []))
+    TestHelper.restart(3)
+    Test.assertEqual(Reply.Applied(started = False), TestHelper.applies(4, []))
+    Test.assertEqual([], TestHelper.works())
+    // It is alice's own choice.
+    Test.assertEqual(Reply.Wanted(on = False), TestHelper.asks(5, TestHelper.alice, Wanted))
+    Test.assertEqual(Reply.Wanted(on = True), TestHelper.asks(5, TestHelper.bob, Wanted))
+    Test.assertEqual(Reply.Done, TestHelper.asks(6, TestHelper.alice, SetWanted(on = True)))
+    Test.assertEqual(Reply.Applied(started = True), TestHelper.applies(7, []))
+  })
+}
+
+// While the names of the endpoints were looked up, the user turned island off.
+offMeansOffForWhatIsOnItsWay[Test, Go]() {
+  TestHelper.on(() -> {
+    config = TestHelper.configTo("home.example", [])
+    told = TestHelper.happens(
+      1,
+      Asked(
+        ticket = Ticket(1),
+        user = TestHelper.alice,
+        request = Apply(config, edge = Some("10.20.0.3"))
+      )
+    )
+    match told {
+      [(_, Locate(tunnel, hosts))] -> {
+        Test.assertEqual(["home.example"], hosts)
+        _ = TestHelper.asks(2, TestHelper.alice, SetWanted(on = False))
+        places = Ok(Map.fromArray([("home.example", TestKeys.ip(1))]))
+        answer = TestHelper.happens(3, Located(ticket = Ticket(1), tunnel, places))
+        Test.assertEqual([Reply.Applied(started = False)], TestHelper.answers(answer, 1))
+        Test.assertEqual([], TestHelper.works())
+      },
+      else -> Test.assert(False)
+    }
+  })
+}
+
+downTakesTheTunnelAway[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(1, [])
+    Test.assertEqual(Reply.Done, TestHelper.asks(2, TestHelper.bob, Down))
+    Test.assertEqual(["start 2", "stop"], TestHelper.works())
+    Test.assertEqual(
+      Reply.State(state = Disconnected),
+      TestHelper.asks(3, TestHelper.alice, Request.State)
+    )
+    // Nothing brings it back.
+    _ = TestHelper.happens(100, TimeToLook)
+    Test.assertEqual([], TestHelper.works())
+  })
+}
+
+// ---------------------------------------------------------------------------
+// An interface that goes away
+
+aLostInterfaceIsMadeAgain[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(1, [])
+    _ = TestHelper.watches(2, TestHelper.alice, 2)
+    TestHelper.loseInterface()
+    told = TestHelper.news(TestHelper.happens(3, NetworkChanged(isElsewhere = False)), 2)
+    Test.assertEqual(["start 2", "start 2"], TestHelper.works())
+    Test.assertEqual([Connecting, Connected], states(told))
+    Test.assert(!Array.contains(told, News.Wake))
+  })
+}
+
+aLostInterfaceStaysAwayWhenIslandIsOff[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(1, [])
+    _ = TestHelper.asks(2, TestHelper.alice, SetWanted(on = False))
+    TestHelper.loseInterface()
+    _ = TestHelper.happens(3, TimeToLook)
+    Test.assertEqual(["start 2"], TestHelper.works())
+    Test.assertEqual(
+      Reply.State(state = Disconnected),
+      TestHelper.asks(4, TestHelper.alice, Request.State)
+    )
+  })
+}
+
+aTunnelThatDoesNotStartWaitsForTheNetworkOrAMinute[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [])
+    TestHelper.loseInterface()
+    TestHelper.refuse(Some("no"))
+    _ = TestHelper.works()
+    _ = TestHelper.happens(5, TimeToLook)
+    _ = TestHelper.happens(64, TimeToLook)
+    Test.assertEqual(["start 2"], TestHelper.works())
+    _ = TestHelper.happens(65, TimeToLook)
+    Test.assertEqual(["start 2"], TestHelper.works())
+    _ = TestHelper.happens(70, NetworkChanged(isElsewhere = True))
+    Test.assertEqual(["start 2"], TestHelper.works())
+    Test.assertEqual(
+      Reply.LastError(error = Some("no")),
+      TestHelper.asks(71, TestHelper.alice, LastError)
+    )
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Names
+
+namesFollowHomesLink[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [])
+    _ = TestHelper.happens(5, TimeToLook)
+    Test.assertEqual(["start 2"], TestHelper.works())
+    TestHelper.handshook(8)
+    _ = TestHelper.happens(10, TimeToLook)
+    _ = TestHelper.happens(187, TimeToLook)
+    Test.assertEqual(["names to home"], TestHelper.works())
+    _ = TestHelper.happens(188, TimeToLook)
+    Test.assertEqual(["names to the network"], TestHelper.works())
+  })
+}
+
+aResolverThatDoesNotSwitchIsAskedAgainAMinuteLater[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [])
+    TestHelper.handshook(1)
+    TestHelper.refuse(Some("no"))
+    _ = TestHelper.happens(5, TimeToLook)
+    _ = TestHelper.happens(64, TimeToLook)
+    Test.assertEqual(["start 2", "names to home"], TestHelper.works())
+    TestHelper.refuse(None)
+    _ = TestHelper.happens(65, TimeToLook)
+    _ = TestHelper.happens(70, TimeToLook)
+    Test.assertEqual(["names to home"], TestHelper.works())
+  })
+}
+
+// ---------------------------------------------------------------------------
+// An app that is gone
+
+aSilentAppLosesItsNeighbours[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [11, 12])
+    _ = TestHelper.happens(300, TimeToLook)
+    Test.assertEqual(["start 4"], TestHelper.works())
+    _ = TestHelper.happens(301, TimeToLook)
+    _ = TestHelper.happens(900, TimeToLook)
+    Test.assertEqual(["start 2"], TestHelper.works())
+    // So the app applies the whole again when it is back.
+    Test.assertEqual(Reply.Digest(digest = None), TestHelper.asks(901, TestHelper.alice, Running))
+  })
+}
+
+anAppThatWatchesIsNotSilent[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [11])
+    _ = TestHelper.watches(1, TestHelper.alice, 2)
+    _ = TestHelper.happens(5000, TimeToLook)
+    _ = TestHelper.happens(5000, Left(Ticket(2)))
+    _ = TestHelper.happens(5300, TimeToLook)
+    Test.assertEqual(["start 3"], TestHelper.works())
+    _ = TestHelper.happens(5301, TimeToLook)
+    Test.assertEqual(["start 2"], TestHelper.works())
+  })
+}
+
+aClockThatIsPutBackDoesNotKeepNeighbours[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(100_000, [11])
+    _ = TestHelper.happens(0, TimeToLook)
+    _ = TestHelper.happens(301, TimeToLook)
+    Test.assertEqual(["start 3", "start 2"], TestHelper.works())
+  })
+}
+
+// ---------------------------------------------------------------------------
+// News
+
+aWatcherBeginsWithHowThingsAre[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [])
+    TestHelper.handshook(1)
+    _ = TestHelper.happens(5, TimeToLook)
+    handshake = 1795700001
+    Test.assertEqual(
+      [
+        News.State(state = Connected),
+        News.Link(handshake, key = "${TestKeys.publicKey(1)}"),
+        News.Link(handshake, key = "${TestKeys.publicKey(3)}")
+      ],
+      TestHelper.watches(6, TestHelper.alice, 2)
+    )
+  })
+}
+
+linksAndLogAreTheirOwnersAlone[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.watches(1, TestHelper.alice, 2)
+    _ = TestHelper.watches(1, TestHelper.bob, 3)
+    _ = TestHelper.applies(2, [])
+    TestHelper.handshook(3)
+    told = TestHelper.happens(5, TimeToLook)
+    Test.assert(Foldable.any(TestHelper.news(told, 2), isPrivate))
+    Test.assertEqual([], TestHelper.news(told, 3))
+    _ = TestHelper.watches(6, TestHelper.bob, 4)
+    Test.assertEqual([News.State(state = Connected)], TestHelper.watches(6, TestHelper.bob, 5))
+    Test.assertEqual(Reply.Log(text = ""), TestHelper.asks(7, TestHelper.bob, ReadLog))
+  })
+}
+
+everybodyHearsThatTheMachineWokeOrMoved[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.watches(1, TestHelper.alice, 2)
+    _ = TestHelper.watches(1, TestHelper.bob, 3)
+    moved = TestHelper.happens(2, NetworkChanged(isElsewhere = True))
+    woken = TestHelper.happens(3, Awoke)
+    own = TestHelper.happens(4, NetworkChanged(isElsewhere = False))
+    Foldable.forEach([2, 3], (number) -> {
+      Test.assertEqual([News.Wake], TestHelper.news(moved, number))
+      Test.assertEqual([News.Wake], TestHelper.news(woken, number))
+      Test.assertEqual([], TestHelper.news(own, number))
+    })
+  })
+}
+
+aLinkThatGoesSilentIsNews[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [])
+    TestHelper.handshook(1)
+    _ = TestHelper.happens(5, TimeToLook)
+    _ = TestHelper.watches(6, TestHelper.alice, 2)
+    told = TestHelper.news(TestHelper.happens(181, TimeToLook), 2)
+    Test.assert(
+      Array.contains(told, News.Link(handshake = 1795700001, key = "${TestKeys.publicKey(1)}"))
+    )
+    Test.assert(
+      String.contains(logOf(), "tunnel tunnel: home AQEBAQEB is silent: last handshake 3 min ago")
+    )
+  })
+}
+
+// ---------------------------------------------------------------------------
+// The log
+
+anEntryIsOneLineWhateverTheAppPutsInIt[Test, Go]() {
+  TestHelper.on(() -> {
+    entry = Request.Log(category = "follow", message = "one\ntwo", error = Some(True))
+    Test.assertEqual(Reply.Done, TestHelper.asks(1, TestHelper.alice, entry))
+    Test.assertEqual("2026-11-26T13:33:21Z app follow error: one two\n", logOf())
+  })
+}
+
+theLogHasNoKeys[Test, Go]() {
+  TestHelper.on(() -> {
+    _ = TestHelper.applies(0, [11])
+    TestHelper.handshook(1)
+    _ = TestHelper.happens(100, TimeToLook)
+    Foldable.forEach(keysIn(TestHelper.config), (key) ->
+      Test.assert(!String.contains(logOf(), key))
+    )
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+
+anExchangeIsItsUsersAndForOnce[Test, Go]() {
+  TestHelper.on(() -> match TestHelper.asks(1, TestHelper.alice, KemKeyPair) {
+    Reply.KemKeyPair(handle, public) ->
+      match TestHelper.asks(2, TestHelper.bob, KemEncapsulate(public)) {
+        Reply.Sealed(ciphertext, secret) -> {
+          open = KemDecapsulate(handle, ciphertext)
+          Test.assert(isRefused(TestHelper.asks(3, TestHelper.bob, open)))
+          Test.assertEqual(Reply.Secret(secret), TestHelper.asks(4, TestHelper.alice, open))
+          Test.assert(isRefused(TestHelper.asks(5, TestHelper.alice, open)))
+        },
+        else -> Test.assert(False)
+      },
+    else -> Test.assert(False)
+  })
+}
+
+anExchangeWaitsTwoMinutes[Test, Go]() {
+  TestHelper.on(() -> match TestHelper.asks(1, TestHelper.alice, KemKeyPair) {
+    Reply.KemKeyPair(handle, public) ->
+      match TestHelper.asks(2, TestHelper.alice, KemEncapsulate(public)) {
+        Reply.Sealed(ciphertext, ...) -> Test.assert(
+          isRefused(TestHelper.asks(121, TestHelper.alice, KemDecapsulate(handle, ciphertext)))
+        ),
+        else -> Test.assert(False)
+      },
+    else -> Test.assert(False)
+  })
+}
+
+aLockKeyIsMadeOnceForEachUser[Test, Go]() {
+  TestHelper.on(() -> {
+    Test.assertEqual(Reply.Lock(lock = None), TestHelper.asks(1, TestHelper.alice, LockPublic))
+    made = TestHelper.asks(2, TestHelper.alice, LockCreate)
+    Test.assertEqual(made, TestHelper.asks(3, TestHelper.alice, LockCreate))
+    Test.assertEqual(made, TestHelper.asks(4, TestHelper.alice, LockPublic))
+    Test.assertNotEqual(made, TestHelper.asks(5, TestHelper.bob, LockCreate))
+    Test.assertEqual(Some(64), Functor.map(fileOf("lock-1000"), Bytes.length))
+  })
+}
+
+aLockKeySignsWhatItsOwnerConfirmed[Test, Go]() {
+  TestHelper.on(() -> {
+    made = TestHelper.asks(1, TestHelper.alice, LockCreate)
+    message = Bytes.fromString("a roster")
+    asking = LockSign(message = Binary(message), reason = "Admit laptop")
+    told =
+      TestHelper.happens(2, Asked(ticket = Ticket(1), user = TestHelper.alice, request = asking))
+    // Nothing is signed yet.
+    Test.assert(match told {
+      [(Ticket(1), Confirm(message = shown, reason = "Admit laptop"))] -> shown == message,
+      else -> False
+    })
+    confirmed = (Result<String, ()> answer) -> TestHelper.answers(
+      TestHelper.happens(
+        3,
+        Confirmed(ticket = Ticket(1), user = TestHelper.alice, message, answer)
+      ),
+      1
+    )
+    Test.assertEqual([Reply.Error(code = Problem.Cancelled, message = "no")], confirmed(Err("no")))
+    match (made, confirmed(Ok(()))) {
+      (Reply.Lock(lock = Some(public)), [Reply.Signature(ed25519, mlDsa)]) -> {
+        verified = (Bytes of) -> TestHelper.asks(
+          4,
+          TestHelper.bob,
+          LockVerify(
+            ed25519Public = public.ed25519,
+            mlDsaPublic = public.mlDsa,
+            message = Binary(of),
+            ed25519Signature = ed25519,
+            mlDsaSignature = mlDsa
+          )
+        )
+        Test.assertEqual(Reply.Valid(valid = True), verified(message))
+        Test.assertEqual(Reply.Valid(valid = False), verified(Bytes.fromString("another")))
+      },
+      else -> Test.assert(False)
+    }
+  })
+}
+
+nobodyIsAskedToConfirmWithoutAReasonOrAKey[Test, Go]() {
+  TestHelper.on(() -> {
+    asking = (String reason) -> LockSign(message = Binary(Empty.empty()), reason)
+    Test.assertEqual(
+      Reply.Error(code = Problem.Nolock, message = "this device has no lock key"),
+      TestHelper.asks(1, TestHelper.alice, asking("Admit laptop"))
+    )
+    _ = TestHelper.asks(2, TestHelper.alice, LockCreate)
+    Test.assert(isRefused(TestHelper.asks(3, TestHelper.alice, asking(" "))))
+  })
+}
+
+aRecoveryPhraseSignsByItself[Test, Go]() {
+  TestHelper.on(() -> {
+    seeds = (Int count) -> secret(Binary(Bytes.fromArray(Array.repeat(7, count))))
+    signed = TestHelper.asks(
+      1,
+      TestHelper.alice,
+      LockSignWithSeeds(seeds = seeds(64), message = Binary(Bytes.fromString("a roster")))
+    )
+    Test.assert(!isRefused(signed))
+    Foldable.forEach([0, 32, 63, 65, 128], (count) -> Test.assert(
+      isRefused(TestHelper.asks(2, TestHelper.alice, LockPublicFromSeeds(seeds = seeds(count))))
+    ))
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Secrets
+
+secretsStayWithTheirUser[Test, Go]() {
+  TestHelper.on(() -> {
+    key = "island.private-key"
+    write = SecretWrite(key, value = secret("kept"))
+    Test.assertEqual(Reply.Done, TestHelper.asks(1, TestHelper.alice, write))
+    Test.assertEqual(
+      Reply.Kept(value = Some("kept")),
+      TestHelper.asks(2, TestHelper.alice, SecretRead(key))
+    )
+    Test.assertEqual(Reply.Kept(value = None), TestHelper.asks(2, TestHelper.bob, SecretRead(key)))
+    Test.assertEqual(Reply.Done, TestHelper.asks(3, TestHelper.alice, SecretDelete(key)))
+    Test.assertEqual(
+      Reply.Kept(value = None),
+      TestHelper.asks(4, TestHelper.alice, SecretRead(key))
+    )
+  })
+}
+
+noKeyLeadsOutOfItsUsersFolder[Test, Go]() {
+  TestHelper.on(() -> {
+    write = SecretWrite(key = "../lock-1001", value = secret("x"))
+    Test.assertEqual(Reply.Done, TestHelper.asks(1, TestHelper.alice, write))
+    Test.assertEqual(["secrets-1000/2e2e2f6c6f636b2d31303031"], Map.keys(State.get().files))
+    Foldable.forEach(["", String.repeat("k", 129)], (key) ->
+      Test.assert(isRefused(TestHelper.asks(2, TestHelper.alice, SecretRead(key))))
+    )
+  })
+}
+
+// ---------------------------------------------------------------------------
+
+Bool isRefused(Reply.Reply reply) {
+  match reply {
+    Reply.Error(...) -> True,
+    else -> False
+  }
+}
+
+Array<TunnelState> states(Array<News.News> news) {
+  Array.filterMap(news, (one) -> match one {
+    News.State(state) -> Some(state),
+    else -> None
+  })
+}
+
+// Whether the news is of one user's tunnel.
+Bool isPrivate(News.News news) {
+  match news {
+    News.Link(...) | News.Log(...) -> True,
+    News.State(...) | News.Wake -> False
+  }
+}
+
+Option<Bytes> fileOf[State<Scene>](String name) {
+  Map.get(State.get().files, name)
+}
+
+String logOf[State<Scene>]() {
+  getOr(Monad.flatMap(fileOf("log-1000"), String.fromBytes), "")
+}
+
+// The private key and the pre-shared ones.
+Array<String> keysIn(String config) {
+  Array.filterMap(String.lines(config), (line) -> match String.splitOnce(line, " = ") {
+    Some(("PrivateKey" | "PresharedKey", key)) -> Some(key),
+    else -> None
+  })
+}

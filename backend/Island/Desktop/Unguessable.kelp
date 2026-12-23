@@ -1,0 +1,19 @@
+/// What the helper draws at random, from the system's own source.
+
+import Island.Desktop.Helper (Secrets)
+import Island.LockKey
+import Lib.Key
+import Lib.MlKem
+import Lib.X25519
+
+/// Handles `Secrets` for real.
+a run[Go, r](a fn[Secrets, r]() action) {
+  match action() {
+    Secrets.tunnelKey() -> X25519.random(),
+    Secrets.exchangeKey() -> MlKem.oneTime(),
+    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.seeds() ->
+      secret(expose(Key.toBytes(Key.random())) ++ expose(Key.toBytes(Key.random()))),
+    Secrets.sign(key, message) -> LockKey.sign(key, message)
+  }
+}

@@ -1,0 +1,189 @@
+/// What `install` writes: a configuration that the program reads, and a hardened unit.
+
+import Island.Commands.EdgeCommands
+import Island.Commands.EdgeInstall
+import Island.Commands.HomeCommands
+import Island.Commands.HomeInstall
+import Island.Commands.Install
+import Island.Commands.LockFolderTest
+import Island.Commands.Operator (Operator)
+import Island.Commands.ServerOptions (PeerOption)
+import Island.Commands.SigningTest
+import Island.Coordinator.Config as EdgeConfig
+import Island.Destination
+import Island.Home.Config as HomeConfig
+import Island.LockKey
+import Island.OwnTunnel (OwnPeer)
+import Island.TestKeys
+import Island.Trouble (Trouble)
+import Lib.Flags (Stopped)
+import Lib.Ip
+import Lib.X25519
+import Std.Array
+import Std.File (FileError)
+import Std.Json
+import Std.String
+
+theCoordinatorReadsWhatWasInstalled[Test, Go]() {
+  within((folder) -> {
+    lock = LockFolderTest.made("${folder}/lock", "laptop", False)
+    keyFile = "${folder}/coordinator.key"
+    options =
+      edgeOptions ++
+      ["--pool-last", "10.20.0.20", "--no-tls", "--lock-key", "${folder}/lock"] ++
+      ["--tunnel-address", "10.20.0.3/24", "--private-key-file", keyFile] ++
+      ["--peer", "key=${key(1)},allowed=10.20.0.1/32,psk=/etc/island/link.psk"]
+    (written, said) = answered([], () -> match read(EdgeCommands.commandLine, options) {
+      EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing),
+      else -> unreachable("the command is install")
+    })
+    EdgeConfig.Written again = decoded(Json.encode(written))
+    Test.assert(again == written)
+    Test.assertEqual([lock], again.lockKeys)
+    Test.assertEqual((None, None), (again.enrolment.certificate, again.enrolment.key))
+    // The key was made, and only its public half is said.
+    privateKey = TestKeys.found(X25519.parsePrivate(secret(String.trim(File.read(keyFile)))))
+    Test.assertEqual(["public key ${X25519.publicOf(privateKey)}"], said)
+    tunnel = TestKeys.found(again.tunnel)
+    Test.assertEqual(
+      (TestKeys.ip(3), 24, 51820),
+      (tunnel.address, tunnel.prefix, tunnel.listenPort)
+    )
+  })
+}
+
+theAgentReadsWhatWasInstalled[Test, Go]() {
+  within((_) -> {
+    options =
+      ["install", "--coordinator", "10.20.0.3", "--hub-address", "10.20.0.1"] ++
+      ["--edge-address", "10.20.0.3", "--edge-key", key(3), "--pool-first", "10.20.0.10"] ++
+      ["--pool-last", "10.20.0.20", "--machine", "10.20.0.3=${key(3)}"]
+    (written, _) = answered([], () -> match read(HomeCommands.commandLine, options) {
+      HomeCommands.Install(installing) -> HomeInstall.configuration(installing),
+      else -> unreachable("the command is install")
+    })
+    HomeConfig.Written again = decoded(Json.encode(written))
+    Test.assert(again == written)
+    Test.assertEqual(HomeInstall.usualSources, again.publicAddressSources)
+    Test.assertEqual(
+      [(TestKeys.ip(3), TestKeys.publicKey(3))],
+      Functor.map(again.machines, (one) -> (one.address, one.publicKey))
+    )
+  })
+}
+
+whatIsMissingIsAskedOfAPerson[Test, Go]() {
+  within((_) -> {
+    configure = (Array<String> answers) -> SigningTest.conversing(answers, () -> try(() ->
+      match read(EdgeCommands.commandLine, edgeOptions) {
+        EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing).pool.last,
+        else -> unreachable("the command is install")
+      }
+    ))
+    // An answer that does not read is asked for again.
+    (last, _) = configure(["10.20.0", "10.20.0.20"])
+    Test.assertEqual(Ok(TestKeys.ip(20)), last)
+    (missing, _) = configure([])
+    Test.assertEqual(Err(Trouble(words = "--pool-last is needed")), missing)
+  })
+}
+
+aPeerIsOneText[Test]() {
+  peers = (String text) ->
+    try(() -> Flags.parse(EdgeCommands.commandLine, edgeOptions ++ ["--peer", text]))
+  allowed = "key=${key(1)},allowed=10.20.0.1/32"
+  whole = "${allowed},allowed=10.20.0.0/24,endpoint=203.0.113.10:51820,psk=/psk,keepalive=1"
+  match peers(whole) {
+    Ok(EdgeCommands.Install(installing)) -> Test.assertEqual(
+      [
+        PeerOption(OwnPeer(
+          publicKey = TestKeys.publicKey(1),
+          allowedIps = Array.filterMap(["10.20.0.1/32", "10.20.0.0/24"], Ip.parsePrefix),
+          endpoint = Destination.parse("203.0.113.10:51820"),
+          presharedKeyFile = Some("/psk"),
+          persistentKeepalive = Some(1)
+        ))
+      ],
+      installing.server.peers
+    ),
+    else -> Test.assert(False)
+  }
+  refused = [
+    "",
+    "allowed=10.20.0.1/32",
+    "key=x",
+    "${allowed},key=${key(1)}",
+    "${allowed},mtu=1",
+    "${allowed},keepalive=often",
+    "${allowed},psk"
+  ]
+  Foldable.forEach(refused, (text) -> match peers(text) {
+    Err(Misused(_)) -> (),
+    else -> Test.assertEqual("", text)
+  })
+}
+
+aUnitIsHardened[Test]() {
+  text = Install.unitText(HomeInstall.unit, Some("/bin/chmod"))
+  lines = String.lines(text)
+  Foldable.forEach(
+    Install.hardening ++
+      [
+        "ExecStart=/usr/local/bin/island-agent run /etc/island/agent.json",
+        "StateDirectory=island-agent island-names",
+        "RuntimeDirectoryPreserve=yes",
+        "MemoryMax=512M",
+        "CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE",
+        "ExecStartPost=/bin/chmod 0755 /var/lib/island-names",
+        "WantedBy=multi-user.target"
+      ],
+    (line) -> Test.assert(Array.contains(lines, line))
+  )
+  edge = Install.unitText(EdgeInstall.unit, Some("/bin/chmod"))
+  Test.assert(!String.contains(edge, "MemoryMax") && !String.contains(edge, "ExecStartPost"))
+}
+
+// ---------------------------------------------------------------------------
+
+// All that has to be there but the end of the pool.
+Array<String> edgeOptions =
+  ["install", "--hub-address", "10.20.0.1", "--hub-key", key(1), "--edge-address", "10.20.0.3"] ++
+  ["--edge-key", key(3), "--edge-host", "203.0.113.10", "--pool-first", "10.20.0.10"] ++
+  ["--dns", "10.20.0.1"]
+
+String key(Int number) {
+  X25519.format(TestKeys.publicKey(number))
+}
+
+a read(Flags.Command<a> program, Array<String> arguments) {
+  match try(() -> Flags.parse(program, arguments)) {
+    Ok(request) -> request,
+    Err(Misused(text)) | Err(HelpAsked(text)) -> unreachable(text)
+  }
+}
+
+a decoded[Json.FromJson<a>](String text) {
+  match try(() -> Json.decode(text)) {
+    Ok(value) -> value,
+    Err(error) -> unreachable(Json.errorMessage(error))
+  }
+}
+
+(a, Array<String>) answered[Fail<Trouble>, r](
+  Array<String> answers,
+  a fn[Operator, Fail<Trouble>, r]() action
+) {
+  (result, conversation) = SigningTest.conversing(answers, () -> try(action))
+  match result {
+    Ok(value) -> (value, conversation.said),
+    Err(trouble) -> fail(trouble)
+  }
+}
+
+within[Test, Go](fn[Test, Go, Fail<FileError>, Fail<Trouble>](String) action) {
+  match try(() -> try(() -> File.temporary(action))) {
+    Ok(Ok(())) -> (),
+    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Err(Trouble(words)) -> unreachable(words)
+  }
+}

@@ -1,0 +1,136 @@
+/// A member's link to the edge: rejoining after a sleep or on another network, and a new key every
+/// two minutes.
+
+import Island.EdgeKeys (EdgeKeys, Request)
+import Island.EdgeLink
+import Island.Member.Beside (Deciding, Jobs, Outside)
+import Island.Member.Node (Duty, EdgeSide, Node, Stream)
+import Island.Member.Restarts
+import Island.Member.Watches
+import Island.Wire
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Rpc (RpcError, Status)
+import Lib.X25519
+import Std.Log (Log)
+import Std.Time (Instant)
+
+/// Asks the edge to put the link back on its base key, and then opens the edge's stream, which comes
+/// over that link. A device that cannot ask opens it now.
+rejoin[State<Node>, Jobs](Instant now) {
+  node = State.get()
+  match node.edge {
+    Some(EdgeSide(pins, rejoined, ...)) if pins.canRejoin -> {
+      rejoin = EdgeLink.rejoin(pins.base, node.settings.publicKey, now, rejoined)
+      // The edge may take it though its answer gets lost, so it counts from now.
+      Node.changeEdge((edge) -> EdgeSide(...edge, rejoined = Some(rejoin.issued)))
+      Watches.close(FromEdge, now)
+      request = Wire.RejoinRequest(
+        publicKey = X25519.format(rejoin.publicKey),
+        issuedUnix = Time.toUnix(rejoin.issued),
+        proof = rejoin.proof
+      )
+      Beside.begin(
+        Rejoining,
+        () -> Outside.rejoin(request),
+        (answer, at) -> {
+          match answer {
+            Ok(_) -> _rejoined(at),
+            Err(error) -> Log.warning("the edge was not rejoined: ${Rpc.errorMessage(error)}", [])
+          }
+          Watches.open(FromEdge, at)
+        }
+      )
+    },
+    else -> Watches.open(FromEdge, now)
+  }
+}
+
+/// Starts the link afresh on the key it has, unless a rejoin is about to. The edge takes no two
+/// handshakes within a fiftieth of a second, and would drop the second.
+restart[State<Node>](Instant now) {
+  if !Beside.isBusy(State.get(), Rejoining) {
+    Node.changeEdge((edge) -> EdgeSide(...edge, restarts = Restarts.restarted(edge.restarts, now)))
+  }
+}
+
+/// What follows from a look at the link. `hasNews` says that it handshook or moved, `wentSilent` that
+/// it just fell silent.
+look[Deciding](Bool hasNews, Bool wentSilent, Instant now) {
+  node = State.get()
+  Foldable.forEach(node.edge, (before) -> {
+    handshake = Node.handshakeWith(node, before.pins.publicKey)
+    next = EdgeKeys.look(before.keys, node.settings.every, handshake, hasNews, now)
+    (_, keys) = next
+    if keys.key != before.keys.key {
+      Log.warning("the link to the edge is silent; trying another key", [])
+    }
+    Node.changeEdge((edge) ->
+      EdgeSide(...edge, restarts = Restarts.look(before.restarts, handshake, now))
+    )
+    _rotate(next)
+    if wentSilent && before.pins.canRejoin && !Beside.isBusy(node, Rejoining) { rejoin(now) }
+  })
+}
+
+// The edge is on the base key, so the link starts afresh on it.
+_rejoined[Deciding](Instant now) {
+  Beside.stop(EdgeKey)
+  Node.changeEdge((edge) -> EdgeSide(
+    ...edge,
+    keys = EdgeKeys.onBase(edge.keys, now),
+    restarts = Restarts.restarted(edge.restarts, now)
+  ))
+  Log.info("rejoined the edge on the base key", [])
+}
+
+// Keeps the keys, and asks the edge for what they need next.
+_rotate[State<Node>, Jobs]((Option<Request>, EdgeKeys) next) {
+  (request, keys) = next
+  Node.changeEdge((edge) -> EdgeSide(...edge, keys))
+  match request {
+    Some(NewKey) -> Beside.begin(EdgeKey, _newKey, (answer, now) -> _goOn((current) ->
+      match answer {
+        Ok((number, secret)) -> EdgeKeys.agreed(current, number, secret, now),
+        Err(error) -> _stay(current, error)
+      }
+    )),
+    Some(Confirmation(number)) -> {
+      confirmation = Wire.ConfirmRequest(rotation = number)
+      Beside.begin(
+        EdgeKey,
+        () -> Outside.confirm(confirmation),
+        (answer, now) -> _goOn((current) -> match answer {
+          Ok(_) -> (None, EdgeKeys.confirmed(current, now)),
+          // The edge may have taken it all the same.
+          Err(RpcError(status = Unavailable | DeadlineExceeded | Unknown | Cancelled, ...)) ->
+            (None, EdgeKeys.unanswered(current, now)),
+          Err(error) -> _stay(current, error)
+        })
+      )
+    },
+    None -> ()
+  }
+}
+
+_goOn[Deciding]((Option<Request>, EdgeKeys) fn[Log](EdgeKeys) follow) {
+  Foldable.forEach(State.get().edge, (edge) -> _rotate(follow(edge.keys)))
+}
+
+(Option<Request>, EdgeKeys) _stay[Log](EdgeKeys keys, RpcError error) {
+  Log.warning("the link to the edge was not rotated: ${Rpc.errorMessage(error)}", [])
+  (None, EdgeKeys.refused(keys))
+}
+
+// The number and the secret of a new key.
+Result<RpcError, (UInt64, Key)> _newKey[Go, Outside]() {
+  (own, kem) = MlKem.oneTime()
+  noKey = RpcError(status = DataLoss, message = "the edge's answer is no ciphertext")
+  match Outside.rotate(Wire.RotateRequest(kemPublicKey = kem)) {
+    Ok(answer) -> match MlKem.open(own, answer.kemCiphertext) {
+      Some(secret) -> Ok((answer.rotation, secret)),
+      None -> Err(noKey)
+    },
+    Err(error) -> Err(error)
+  }
+}

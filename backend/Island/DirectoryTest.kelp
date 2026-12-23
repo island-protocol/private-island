@@ -1,0 +1,115 @@
+/// Who is shown what, and when home sends its directory again, as docs/reactive.md states it under
+/// "Home's directory".
+
+import Island.Directory (Directory, Heard, LogDrain, Reader, Seen)
+import Island.Listing (Listing)
+import Island.TestKeys
+import Lib.Ip (Endpoint)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Set
+import Std.Time (Instant)
+
+aLimitedDeviceIsShownHomeAlone[Test]() {
+  Test.assertEqual([hub, phone, guest], shownTo(hub))
+  Test.assertEqual([hub, phone], shownTo(phone))
+  Test.assertEqual([hub, guest], shownTo(guest))
+}
+
+aMoveIsNewsToThoseWhoMayPair[Test]() {
+  moved = (PublicKey who) -> {
+    seen = Functor.map(directory.seen, (one) ->
+      if one.publicKey == who {
+        Seen(...one, listing = Listing(...one.listing, seen = endpoint(99)))
+      } else {
+        one
+      }
+    )
+    Directory(...directory, seen)
+  }
+  Test.assert(isNewsTo(laptop, moved(phone)))
+  Test.assert(isNewsTo(phone, moved(phone)))
+  Test.assert(!isNewsTo(guest, moved(phone)))
+  Test.assert(!isNewsTo(laptop, moved(guest)))
+}
+
+anotherHandshakeOnALiveLinkIsNoNews[Test]() {
+  later = Directory(
+    ...directory,
+    issued = at(120),
+    heard = [Heard(publicKey = phone, handshake = Some(at(119)))]
+  )
+  Test.assert(!isNewsTo(laptop, later))
+}
+
+aLinkThatFallsSilentIsNews[Test]() {
+  Test.assert(!isNewsTo(laptop, Directory(...directory, issued = at(179))))
+  Test.assert(isNewsTo(laptop, Directory(...directory, issued = at(180))))
+  Test.assert(!isNewsTo(guest, Directory(...directory, issued = at(180))))
+}
+
+whatConcernsTheIslandIsNewsToAll[Test]() {
+  drain = LogDrain(url = "https://logs.example", x25519 = Empty.empty(), kem = Empty.empty())
+  Foldable.forEach(
+    [
+      Directory(...directory, rosterVersion = 8),
+      Directory(...directory, home = Some(endpoint(50))),
+      Directory(...directory, homeCandidates = []),
+      Directory(...directory, logDrain = Some(drain))
+    ],
+    (changed) ->
+      Test.assert(Foldable.all([laptop, phone, guest], (reader) -> isNewsTo(reader, changed)))
+  )
+}
+
+aDirectoryIsGoodForFiveMinutes[Test]() {
+  current =
+    Array.filter([-300, -299, 0, 299, 300], (second) -> Directory.isCurrent(directory, at(second)))
+  Test.assertEqual([-299, 0, 299], current)
+}
+
+PublicKey hub = TestKeys.publicKey(1)
+
+PublicKey laptop = TestKeys.publicKey(20)
+
+PublicKey phone = TestKeys.publicKey(21)
+
+PublicKey guest = TestKeys.publicKey(22)
+
+Directory directory = Directory(
+  issued = at(0),
+  seen = [seen(hub, 1), seen(phone, 21), seen(guest, 22)],
+  heard = [Heard(publicKey = phone, handshake = Some(at(0)))],
+  rosterVersion = 7,
+  roster = None,
+  home = None,
+  homeCandidates = [endpoint(1)],
+  homeName = "home",
+  services = [],
+  logDrain = None
+)
+
+Seen seen(PublicKey publicKey, Int number) {
+  Seen(publicKey, listing = Listing(seen = endpoint(number), candidates = [], start = None))
+}
+
+Endpoint endpoint(Int number) {
+  Endpoint(ip = TestKeys.ip(number), port = 51820)
+}
+
+Reader reader(PublicKey publicKey) {
+  Reader(publicKey, hub, limited = Set.fromArray([guest]))
+}
+
+Array<PublicKey> shownTo(PublicKey who) {
+  Functor.map(Directory.shownTo(reader(who), directory).seen, (one) -> one.publicKey)
+}
+
+Bool isNewsTo(PublicKey who, Directory current) {
+  Directory.isNews(reader(who), directory, current)
+}
+
+Instant at(Int second) {
+  Time.fromUnix(1795700000 + second)
+}

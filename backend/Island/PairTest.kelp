@@ -1,0 +1,70 @@
+/// How two members agree a key that whoever carries their messages cannot learn.
+
+import Island.Pair (Answer, Offer)
+import Island.Statement
+import Island.TestKeys
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.X25519 (PrivateKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Test
+import Std.Time (Instant)
+
+aProofCoversTheKeysTheKemAndTheTimeInThatOrder[Test, Go]() {
+  offer = aliceOffers()
+  Offer(from, to, kem, ...) = offer
+  parts = [Statement.key(from), Statement.key(to), MlKem.toBytes(kem), Statement.time(now)]
+  Test.assertEqual(Key.authenticate(proofKey(), Statement.about("pair offer", parts)), offer.proof)
+}
+
+bothEndsArriveAtOneKey[Test, Go]() {
+  (own, kem) = MlKem.oneTime()
+  offer = Pair.offer(proofKey(), X25519.publicOf(alice), X25519.publicOf(bob), kem, now)
+  made = MlKem.encapsulate(offer.kem)
+  answer = Pair.answer(offer, proofKey(), made.ciphertext)
+  Test.assert(Pair.isAnswer(answer, offer, proofKey()))
+  Test.assertEqual(Some(made.secret), MlKem.open(own, answer.ciphertext))
+}
+
+anOfferIsNothingWithoutItsSendersKey[Test, Go]() {
+  offer = aliceOffers()
+  Test.assert(Pair.isAcceptable(offer, proofKey(), now))
+  Test.assert(!Pair.isAcceptable(offer, TestKeys.sharedKey(9), now))
+  Test.assert(!Pair.isAcceptable(Offer(...offer, from = TestKeys.publicKey(3)), proofKey(), now))
+  (_, another) = MlKem.oneTime()
+  Test.assert(!Pair.isAcceptable(Offer(...offer, kem = another), proofKey(), now))
+}
+
+anOfferIsGoodForHalfAMinute[Test, Go]() {
+  offer = aliceOffers()
+  accepted = Array.filter([-31, -30, 30, 31], (seconds) ->
+    Pair.isAcceptable(offer, proofKey(), Time.add(now, Time.seconds(seconds)))
+  )
+  Test.assertEqual([-30, 30], accepted)
+}
+
+anAnswerBelongsToItsOffer[Test, Go]() {
+  answer = Pair.answer(aliceOffers(), proofKey(), Bytes.fromString("ciphertext"))
+  Test.assert(!Pair.isAnswer(answer, aliceOffers(), proofKey()))
+  altered = Answer(...answer, ciphertext = Bytes.fromString("another"))
+  offer = aliceOffers()
+  Test.assert(!Pair.isAnswer(altered, offer, proofKey()))
+}
+
+// Two members, and what proves messages between them.
+
+PrivateKey alice = TestKeys.privateKey(1)
+
+PrivateKey bob = TestKeys.privateKey(2)
+
+Key proofKey() {
+  TestKeys.found(Pair.proofKey(alice, X25519.publicOf(bob)))
+}
+
+Instant now = Time.fromUnix(1795700000)
+
+Offer aliceOffers[Go]() {
+  (_, kem) = MlKem.oneTime()
+  Pair.offer(proofKey(), X25519.publicOf(alice), X25519.publicOf(bob), kem, now)
+}

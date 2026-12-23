@@ -1,0 +1,223 @@
+/// Whose signatures make a roster count, as the protocol's SPEC.md states it under "Lockdown" and
+/// "New versions of the descriptor". Every signature here is a real one.
+
+import Island.Approval (Approved, CarriedNetwork, Refusal, SignedRoster, Trust)
+import Island.Digest (NetworkDigest, RosterDigest)
+import Island.LockKey (Role, Signature)
+import Island.Pool (Pool)
+import Island.Roster (Policy, Roster, RosterError)
+import Island.TestKeys (Signer)
+import Lib.Hash
+import Std.Bytes (Bytes)
+
+oneTrustedKeyChangesTheMembers[Test, Go]() {
+  joined = Roster(...second, members = [TestKeys.member(20, "tablet")])
+  Test.assertEqual(None, refusal(signed(joined, [laptop])))
+}
+
+aStrangersSignatureIsRefused[Test, Go]() {
+  Test.assertEqual(
+    Some(UnknownSigner(signer = LockKey.fingerprintOf(stranger.key))),
+    refusal(signed(second, [stranger]))
+  )
+}
+
+bothHalvesMustSignTheseVeryBytes[Test, Go]() {
+  good = signed(second, [laptop])
+  other = signed(second, [phone]).signature
+  bad = Some(BadSignature(signer = LockKey.fingerprintOf(laptop.key)))
+  altered = SignedRoster(...good, bytes = good.bytes ++ Bytes.fromString("!"))
+  withoutEd25519 = Signature(...good.signature, ed25519 = other.ed25519)
+  withoutMlDsa = Signature(...good.signature, mlDsa = other.mlDsa)
+  Test.assertEqual(bad, refusal(altered))
+  Test.assertEqual(bad, refusal(SignedRoster(...good, signature = withoutEd25519)))
+  Test.assertEqual(bad, refusal(SignedRoster(...good, signature = withoutMlDsa)))
+}
+
+changingTheLockKeysTakesTwo[Test, Go]() {
+  grown = Roster(...second, lockKeys = second.lockKeys ++ [stranger.key])
+  Test.assertEqual(Some(NeedsSecondSignature), refusal(signed(grown, [laptop])))
+  Test.assertEqual(Some(NeedsSecondSignature), refusal(signed(grown, [laptop, laptop])))
+  Test.assertEqual(Some(NeedsSecondSignature), refusal(signed(grown, [laptop, stranger])))
+  Test.assertEqual(None, refusal(signed(grown, [laptop, phone])))
+  Test.assertEqual(None, refusal(signed(grown, [recovery])))
+}
+
+makingAKeyARecoveryKeyIsAChange[Test, Go]() {
+  promoted = TestKeys.signer(2, "phone", Recovery).key
+  roster = Roster(...second, lockKeys = [laptop.key, promoted, recovery.key])
+  Test.assertEqual(Some(NeedsSecondSignature), refusal(signed(roster, [laptop])))
+}
+
+renamingALockKeyIsNoChangeOfKeys[Test, Go]() {
+  renamed = TestKeys.signer(2, "new phone", Device).key
+  roster = Roster(...second, lockKeys = [renamed, laptop.key, recovery.key])
+  Test.assertEqual(None, refusal(signed(roster, [laptop])))
+}
+
+aRosterCarriesFewerCountersignaturesThanThereAreKeys[Test, Go]() {
+  crowded = signed(second, [laptop, phone, recovery, laptop])
+  Test.assertEqual(Some(TooManySignatures), refusal(crowded))
+}
+
+aRosterReplacesTheOneHeld[Test, Go]() {
+  elsewhere = Roster(...second, previous = Some(RosterDigest(Bytes.fromString("another"))))
+  Test.assertEqual(Some(NotChained), refusal(signed(elsewhere, [laptop, phone])))
+  Test.assertEqual(None, refusal(signed(elsewhere, [recovery])))
+}
+
+theRecoveryKeyCannotSkipAVersion[Test, Go]() {
+  skipping = Roster(...second, version = 3)
+  Test.assertEqual(
+    Some(BreaksRule(WrongVersion(version = 3))),
+    refusal(signed(skipping, [recovery]))
+  )
+}
+
+aPinnedFirstRosterIsTheOnlyOne[Test, Go]() {
+  first = signed(genesis, [laptop])
+  pinnedTo = (RosterDigest digest) -> {
+    trust = Trust(...trust, pinned = Some(digest))
+    outcome(trust, None, first)
+  }
+  Test.assertEqual(None, pinnedTo(Approval.digestOf(first)))
+  Test.assertEqual(Some(NotPinned), pinnedTo(RosterDigest(Bytes.fromString("another"))))
+}
+
+aNewDescriptorTakesTwo[Test, Go]() {
+  moved = naming("b", Some("a"))
+  Test.assertEqual(Some(NeedsSecondSignature), refusal(moved([laptop])))
+  Test.assertEqual(None, refusal(moved([laptop, phone])))
+  Test.assertEqual(None, refusal(moved([recovery])))
+}
+
+aNewDescriptorComesWithTheRosterThatNamesIt[Test, Go]() {
+  moved = naming("b", Some("a"))([laptop, phone])
+  other = network("c", Some("a"))
+  Test.assertEqual(Some(NetworkMissing), refusal(SignedRoster(...moved, carried = None)))
+  Test.assertEqual(Some(NetworkMissing), refusal(SignedRoster(...moved, carried = Some(other))))
+}
+
+descriptorsFormAChain[Test, Go]() {
+  held = approved(first(), naming("b", Some("a"))([laptop, phone]))
+  next = (Option<String> previous, Array<Signer> signers) -> {
+    roster = Roster(
+      ...second,
+      version = 3,
+      previous = Some(Approval.digestOf(held.signed)),
+      network = Some(NetworkDigest(Bytes.fromString("c")))
+    )
+    carrying = SignedRoster(...signed(roster, signers), carried = Some(network("c", previous)))
+    outcome(trust, Some(held), carrying)
+  }
+  Test.assertEqual(None, next(Some("b"), [laptop, phone]))
+  Test.assertEqual(Some(NetworkNotChained), next(Some("a"), [laptop, phone]))
+  Test.assertEqual(None, next(Some("a"), [recovery]))
+  Test.assertEqual(Some(NetworkNotChained), next(None, [recovery]))
+}
+
+theDescriptorNeverGoesBackToTheFirst[Test, Go]() {
+  held = approved(first(), naming("b", Some("a"))([laptop, phone]))
+  back =
+    Roster(...second, version = 3, previous = Some(Approval.digestOf(held.signed)), network = None)
+  Test.assertEqual(Some(NetworkNotChained), outcome(trust, Some(held), signed(back, [recovery])))
+}
+
+anUnchangedDescriptorStaysInForce[Test, Go]() {
+  held = approved(first(), naming("b", Some("a"))([laptop, phone]))
+  roster = Roster(
+    ...second,
+    version = 3,
+    previous = Some(Approval.digestOf(held.signed)),
+    network = held.signed.roster.network
+  )
+  smuggled = SignedRoster(...signed(roster, [laptop]), carried = Some(network("x", None)))
+  next = approved(held, smuggled)
+  Test.assertEqual(held.network, next.network)
+  Test.assertEqual(None, next.signed.carried)
+}
+
+// Three trusted keys and a stranger.
+
+Signer laptop = TestKeys.signer(1, "laptop", Device)
+
+Signer phone = TestKeys.signer(2, "phone", Device)
+
+Signer recovery = TestKeys.signer(3, "recovery", Recovery)
+
+Signer stranger = TestKeys.signer(4, "stranger", Device)
+
+Trust trust = Trust(
+  policy = Policy(
+    pool = Pool(first = TestKeys.ip(20), last = TestKeys.ip(250)),
+    reservedKeys = Empty.empty(),
+    reservedAddresses = Empty.empty(),
+    floor = 0
+  ),
+  genesis = genesis.lockKeys,
+  pinned = None
+)
+
+Roster genesis = Roster(
+  version = 1,
+  members = [],
+  lockKeys = [laptop.key, phone.key, recovery.key],
+  previous = None,
+  network = None
+)
+
+// A chain of one roster.
+Approved first[Go]() {
+  Approved(signed = signed(genesis, [laptop]), network = None)
+}
+
+Roster second =
+  Roster(...genesis, version = 2, previous = Some(RosterDigest(Hash.sha256(bytesOf(genesis)))))
+
+// Stands for the encoding of a roster, which is another module's.
+Bytes bytesOf(Roster roster) {
+  Bytes.fromString("${roster.version} ${roster.previous} ${roster.network}")
+}
+
+SignedRoster signed[Go](Roster roster, Array<Signer> signers) {
+  bytes = bytesOf(roster)
+  message = Approval.signedBytes(bytes)
+  match Functor.map(signers, (signer) -> LockKey.sign(signer.signing, message)) {
+    [signature, ...countersignatures] ->
+      SignedRoster(bytes, roster, signature, countersignatures, carried = None),
+    [] -> unreachable("a roster has a signature")
+  }
+}
+
+CarriedNetwork network(String digest, Option<String> previous) {
+  CarriedNetwork(
+    bytes = Bytes.fromString("descriptor ${digest}"),
+    digest = NetworkDigest(Bytes.fromString(digest)),
+    previous = Functor.map(previous, (text) -> NetworkDigest(Bytes.fromString(text)))
+  )
+}
+
+// The second roster naming and carrying a descriptor, still to be signed.
+SignedRoster fn[Go](Array<Signer>) naming(String digest, Option<String> previous) {
+  carried = network(digest, previous)
+  roster = Roster(...second, network = Some(carried.digest))
+  (signers) -> SignedRoster(...signed(roster, signers), carried = Some(carried))
+}
+
+Option<Refusal> refusal[Go](SignedRoster next) {
+  outcome(trust, Some(first()), next)
+}
+
+Option<Refusal> outcome(Trust trust, Option<Approved> held, SignedRoster next) {
+  match try(() -> Approval.approve(trust, held, next)) {
+    Ok(_) -> None,
+    Err(refused) -> Some(refused)
+  }
+}
+
+Approved approved(Approved held, SignedRoster next) {
+  match try(() -> Approval.approve(trust, Some(held), next)) {
+    Ok(chain) -> chain,
+    Err(_) -> unreachable("the test's own chain is good")
+  }
+}

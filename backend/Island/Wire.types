@@ -1,0 +1,47 @@
+# The Kelp types of the messages' fields, for protoc-gen-kelp.
+#
+# Two kinds of fields keep the types of Protocol Buffers. Where one entry that does
+# not read is left out and the others count, in the directory, its candidates and
+# what the edge shows home, a type here would refuse the whole message. And what a
+# stranger sends to enrol is refused in the same words whatever is wrong with it.
+
+island.v1.Network.port = UInt16
+island.v1.Network.hub_key = Lib.X25519.PublicKey
+island.v1.Network.hub_address = Lib.Ip.Ip
+island.v1.Network.edge_key = Lib.X25519.PublicKey
+island.v1.Network.edge_address = Lib.Ip.Ip
+island.v1.Network.edge_port = UInt16
+island.v1.Network.coordinator_port = UInt16
+island.v1.Network.hub_ed25519 = Lib.Ed25519.PublicKey
+island.v1.Network.hub_ml_dsa = Lib.MlDsa.PublicKey
+island.v1.Network.pool_first = Lib.Ip.Ip
+island.v1.Network.pool_last = Lib.Ip.Ip
+island.v1.Network.deliver_port = UInt16
+island.v1.Network.roster_digest = Option<Island.Digest.RosterDigest>
+island.v1.Network.previous = Option<Island.Digest.NetworkDigest>
+island.v1.NetworkMachine.address = Lib.Ip.Ip
+island.v1.NetworkMachine.public_key = Lib.X25519.PublicKey
+island.v1.LockKey.ed25519 = Lib.Ed25519.PublicKey
+island.v1.LockKey.ml_dsa = Lib.MlDsa.PublicKey
+island.v1.Admitted.name = Island.Name.Name
+island.v1.Admitted.public_key = Lib.X25519.PublicKey
+island.v1.Admitted.address = Lib.Ip.Ip
+island.v1.Roster.previous = Option<Island.Digest.RosterDigest>
+island.v1.Roster.network = Option<Island.Digest.NetworkDigest>
+island.v1.PairRequest.peer_key = Lib.X25519.PublicKey
+island.v1.PairRequest.kem_public_key = Lib.MlKem.PublicKey
+island.v1.PairRequest.issued_unix = Std.Time.Instant
+island.v1.RotateRequest.kem_public_key = Lib.MlKem.PublicKey
+island.v1.Member.name = Island.Name.Name
+island.v1.Member.public_key = Lib.X25519.PublicKey
+island.v1.Member.address = Lib.Ip.Ip
+island.v1.Member.joined_unix = Std.Time.Instant
+island.v1.LimitedSlot.address = Lib.Ip.Ip
+island.v1.RevokeRequest.public_key = Lib.X25519.PublicKey
+island.v1.DismissRequest.public_key = Lib.X25519.PublicKey
+island.v1.Membership.address = Lib.Ip.Ip
+island.v1.Endpoint.public_key = Lib.X25519.PublicKey
+island.v1.Endpoint.port = Option<UInt16>
+island.v1.Endpoint.allowed_ips = Lib.Ip.Prefix
+island.v1.EnrolSecrets.public_key = Lib.X25519.PublicKey
+island.v1.EnrolSecrets.kem_public_key = Lib.MlKem.PublicKey

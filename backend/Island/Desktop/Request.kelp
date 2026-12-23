@@ -1,0 +1,54 @@
+/// What the desktop app asks its helper.
+
+import Island.Desktop.Message (Binary)
+import Std.Bytes (Bytes)
+import Std.Json (JsonError)
+import Std.String
+
+type Request =
+  // The tunnel
+  | Apply(String config, Option<String> edge)
+  | Down
+  /// Which configuration runs, by its SHA-256.
+  | Running
+  | Handshakes
+  | State
+  | LastError
+  /// Whether the user has island turned on.
+  | Wanted
+  | SetWanted(Bool on)
+  | Log(String category, String message, Option<Bool> error)
+  | ReadLog
+  /// Turns the connection into a stream of what happens.
+  | Watch
+  // Keys of tunnels
+  | KeyPair
+  | PublicKey(Secret<String> private)
+  | X25519(Secret<String> private, String peer)
+  | KemKeyPair
+  | KemEncapsulate(Binary public)
+  | KemDecapsulate(UInt64 handle, Binary ciphertext)
+  // This device's lock key, and the one that a recovery phrase stands for
+  | LockPublic
+  | LockCreate
+  | LockSign(Binary message, String reason)
+  | LockVerify(
+    Binary ed25519Public,
+    Binary mlDsaPublic,
+    Binary message,
+    Binary ed25519Signature,
+    Binary mlDsaSignature
+  )
+  | LockPublicFromSeeds(Secret<Binary> seeds)
+  | LockSignWithSeeds(Secret<Binary> seeds, Binary message)
+  // What the app keeps with the helper
+  | SecretRead(String key)
+  | SecretWrite(String key, Secret<String> value)
+  | SecretDelete(String key)
+
+Request parse[Fail<JsonError>](Bytes body) {
+  match String.fromBytes(body) {
+    Some(text) -> Json.decodeWith(text, Message.options("call")),
+    None -> fail(JsonMismatch(path = "", message = "expected UTF-8 text"))
+  }
+}

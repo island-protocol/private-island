@@ -1,0 +1,170 @@
+/// The network descriptor: every pin and setting that a device needs to join the island and follow
+/// it. It is where the chain of rosters starts.
+///
+/// One network has one encoding, so that its digest stands for it. A device takes a descriptor only
+/// when the digest is one it trusts, from an invitation or from a roster.
+
+import Island.Destination (Destination)
+import Island.Digest (NetworkDigest, RosterDigest)
+import Island.LockKey (LockKey, Role)
+import Island.Pool (Pool)
+import Island.Statement
+import Island.Wire
+import Lib.Ed25519
+import Lib.Hash
+import Lib.Ip (Ip, Prefix)
+import Lib.MlDsa
+import Lib.Protobuf (ProtobufError)
+import Lib.X25519 (PublicKey)
+import Std.Bytes (Bytes)
+import Std.Int
+
+type Network(
+  Hub hub,
+  Edge edge,
+  Array<Machine> machines,
+  /// The network that every island address is in.
+  Prefix subnet,
+  /// The addresses that joining devices are given.
+  Pool pool,
+  /// The lock keys trusted before the first roster.
+  Array<LockKey> lockKeys,
+  /// The lowest version of a roster to accept, and that roster when it is pinned.
+  UInt64 floor,
+  Option<RosterDigest> firstRoster,
+  /// The descriptor this one replaces, `None` for the island's first.
+  Option<NetworkDigest> previous
+)
+
+type Hub(
+  PublicKey publicKey,
+  Ip address,
+  /// Where it takes rosters and gives its directory.
+  UInt16 port,
+  /// What it signs its directory with.
+  DirectoryKey directoryKey
+)
+
+type DirectoryKey(Ed25519.PublicKey ed25519, MlDsa.PublicKey mlDsa)
+
+type Edge(
+  PublicKey publicKey,
+  Ip address,
+  String name,
+  UInt16 wireGuardPort,
+  /// Where it serves members, on its island address.
+  UInt16 port,
+  /// Where it enrols devices, in public.
+  Destination enrolment,
+  /// The DER of its enrolment certificate, empty when it enrols without TLS.
+  Bytes certificate,
+  /// What enrolment is sealed to: 1,184 bytes, checked as a key only when used.
+  Bytes kem
+)
+
+type Machine(String name, Ip address, PublicKey publicKey)
+
+type NetworkError =
+  | Unreadable(ProtobufError)
+  | UnknownVersion(UInt32 version)
+  /// The field does not hold what it should.
+  | Malformed(String field)
+  /// It says the same as another encoding, which is the one that counts.
+  | NotCanonical
+
+String errorMessage(NetworkError error) {
+  match error {
+    Unreadable(reason) -> "not a network descriptor: ${Protobuf.errorMessage(reason)}",
+    UnknownVersion(version) ->
+      "the network descriptor has version ${version}, which is not known here",
+    Malformed(field) -> "the network descriptor's ${field} does not read",
+    NotCanonical -> "the network descriptor is not in its one encoding"
+  }
+}
+
+/// Reads a descriptor in its one encoding.
+Network decode[Fail<NetworkError>](Bytes bytes) {
+  Wire.Network wire = mapError(Unreadable, () -> Protobuf.decode(bytes))
+  network = fromWire(wire)
+  if encode(network) != bytes { fail(NotCanonical) }
+  network
+}
+
+Bytes encode(Network network) {
+  Protobuf.encode(_toWire(network))
+}
+
+NetworkDigest digestOf(Bytes encoded) {
+  NetworkDigest(Hash.sha256(Statement.about("network", [encoded])))
+}
+
+/// The version of the format.
+UInt32 version = 1
+
+Wire.Network _toWire(Network network) {
+  Network(hub, edge, machines, subnet, pool, lockKeys, floor, firstRoster, previous) = network
+  Wire.Network(
+    version,
+    host = edge.enrolment.host,
+    port = edge.enrolment.port,
+    certificate = edge.certificate,
+    hubKey = hub.publicKey,
+    hubAddress = hub.address,
+    edgeKey = edge.publicKey,
+    edgeAddress = edge.address,
+    edgeName = edge.name,
+    edgePort = edge.wireGuardPort,
+    prefix = Num.fromInt(Ip.bits(subnet)),
+    coordinatorPort = edge.port,
+    edgeKem = edge.kem,
+    hubEd25519 = hub.directoryKey.ed25519,
+    hubMlDsa = hub.directoryKey.mlDsa,
+    poolFirst = pool.first,
+    poolLast = pool.last,
+    machines = Functor.map(machines, (machine) -> Wire.NetworkMachine(
+      name = machine.name,
+      address = machine.address,
+      publicKey = machine.publicKey
+    )),
+    lockKeys = Functor.map(lockKeys, LockKey.toWire),
+    minRosterVersion = floor,
+    deliverPort = hub.port,
+    rosterDigest = firstRoster,
+    previous
+  )
+}
+
+/// The descriptor in a message, however the message came about.
+Network fromWire[Fail<NetworkError>](Wire.Network wire) {
+  if wire.version != version { fail(UnknownVersion(version = wire.version)) }
+  subnet =
+    orFail(Ip.prefix(wire.hubAddress, Int.fromUInt32(wire.prefix)), Malformed(field = "prefix"))
+  if Bytes.length(wire.edgeKem) != 1184 { fail(Malformed(field = "edgeKem")) }
+  Network(
+    hub = Hub(
+      publicKey = wire.hubKey,
+      address = wire.hubAddress,
+      port = wire.deliverPort,
+      directoryKey = DirectoryKey(ed25519 = wire.hubEd25519, mlDsa = wire.hubMlDsa)
+    ),
+    edge = Edge(
+      publicKey = wire.edgeKey,
+      address = wire.edgeAddress,
+      name = wire.edgeName,
+      wireGuardPort = wire.edgePort,
+      port = wire.coordinatorPort,
+      enrolment = Destination(host = wire.host, port = wire.port),
+      certificate = wire.certificate,
+      kem = wire.edgeKem
+    ),
+    machines = Functor.map(wire.machines, (machine) ->
+      Machine(name = machine.name, address = machine.address, publicKey = machine.publicKey)
+    ),
+    subnet = Ip.network(subnet),
+    pool = Pool(first = wire.poolFirst, last = wire.poolLast),
+    lockKeys = Functor.map(wire.lockKeys, LockKey.fromWire),
+    floor = wire.minRosterVersion,
+    firstRoster = wire.rosterDigest,
+    previous = wire.previous
+  )
+}

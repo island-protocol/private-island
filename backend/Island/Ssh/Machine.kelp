@@ -1,0 +1,199 @@
+/// `island ssh run`: keeps this machine's SSH certificates, and what sshd and ssh need to believe the
+/// others'.
+///
+/// Every few seconds it asks home for the revocation list, so that whoever leaves the island loses its
+/// logins, and renews each certificate that is due. Without home, everything stays as it was.
+
+import Island.Ssh.ClientFiles (LocalUser)
+import Island.Ssh.Keygen (KeygenError)
+import Island.SshIdentity
+import Island.Trouble (Trouble)
+import Island.Wire (CertificateKind)
+import Lib.Command (Commands)
+import Lib.Ip (Endpoint)
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Ssh (Certificate, Kind, PublicKey)
+import Lib.Unix
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Log (Log)
+import Std.String
+import Std.Task
+import Std.Time (Clock, Duration)
+
+type Keeping(
+  /// Home, on the island.
+  Endpoint home,
+  /// The folder for everything that is kept.
+  String state,
+  /// The host's private key. Its public half is certified.
+  Option<String> hostKey,
+  /// Users who get a key and are certified as this machine.
+  Array<LocalUser> users,
+  Duration every
+)
+
+/// Home as the authority.
+effect Authority {
+  Result<RpcError, Wire.RevokedResponse> revoked(),
+  Result<RpcError, Wire.CertifyResponse> certify(Wire.CertifyRequest request)
+}
+
+/// What the work takes besides home.
+type Working = [Commands, Clock, Log, Go]
+
+/// Keeps the certificates until the program is told to stop.
+keep[Working, Async, Fail<Trouble>](Keeping keeping) {
+  Trouble.withFiles(() -> {
+    File.createFolder("${keeping.state}/users")
+    // Users read their certificates here, whatever the program's umask is.
+    Unix.setMode(keeping.state, 0o755)
+    Unix.setMode("${keeping.state}/users", 0o755)
+  })
+  _keepOn(keeping)
+}
+
+a _keepOn[Working, Async](Keeping keeping) {
+  reached = try(() -> _asking(keeping.home, () -> refresh(keeping)))
+  match reached {
+    Ok(()) -> (),
+    Err(error) -> Log.warning("the hub did not answer for SSH: ${Rpc.errorMessage(error)}", [])
+  }
+  Task.sleep(keeping.every)
+  _keepOn(keeping)
+}
+
+/// One round. What fails for one certificate does not keep the others from being renewed.
+refresh[Authority, Working, Fail<RpcError>](Keeping keeping) {
+  Wire.RevokedResponse(krl, authority = authorityText, hosts) = match Authority.revoked() {
+    Ok(answer) -> answer,
+    Err(error) -> fail(error)
+  }
+  Keeping(state, hostKey, users, ...) = keeping
+  _attempt("what home says of SSH was not kept", () -> {
+    authority = orFail(
+      Ssh.parse(authorityText),
+      Trouble(words = "home's certificate authority does not read")
+    )
+    text = (String file, String content) -> _place("${state}/${file}", Bytes.fromString(content))
+    _place("${state}/revoked.krl", krl)
+    text("authority.pub", "${authority}\n")
+    text("known_hosts", ClientFiles.knownHosts(hosts, authority))
+    text("ssh_config", ClientFiles.clientConfig(state, hosts, users))
+    Foldable.forEach(hostKey, (path) -> _attempt("the host certificate was not renewed", () ->
+      _certify(state, authority, Ssh.Host, "${path}.pub", "${state}/host-cert.pub")
+    ))
+    Foldable.forEach(users, (user) ->
+      _attempt("the SSH certificate of ${Textual.format(user)} was not renewed", () -> {
+        key = ClientFiles.keyOf(state, user)
+        _makeKey(user, key)
+        _certify(state, authority, User, "${key}.pub", "${key}-cert.pub")
+      })
+    )
+  })
+}
+
+/// Handles `Authority` with calls to home, from a port that only root may take: home certifies a
+/// machine for nobody else.
+a _asking[Go, Async, Fail<RpcError>, r](
+  Endpoint home,
+  a fn[Authority, Fail<RpcError>, r]() action
+) {
+  target = Target(
+    address = Rpc.Host(host = Ip.format(home.ip), port = home.port),
+    security = Plaintext,
+    source = PrivilegedPort
+  )
+  Client.connect(target, (connection) -> match action() {
+    Authority.revoked() ->
+      try(() -> Client.call(connection, Wire.hubRevoked, Wire.RevokedRequest, Client.usual)),
+    Authority.certify(request) ->
+      try(() -> Client.call(connection, Wire.hubCertify, request, Client.usual))
+  })
+}
+
+// Gives the user a key, once. Whom it belongs to is set every time, in case that the program ended
+// before it was.
+_makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
+  name = Textual.format(user)
+  owner = orFail(Unix.userNamed(name), Trouble(words = "this machine has no such user"))
+  isNew = Trouble.withFiles(() -> {
+    folder = getOr(String.stripSuffix(key, "/id_ed25519"), key)
+    File.createFolder(folder)
+    Unix.setMode(folder, 0o755)
+    File.info(key) == None
+  })
+  _keygen(() -> Keygen.make(key, "${name}@island"))
+  Trouble.withFiles(() -> {
+    Unix.setMode("${key}.pub", 0o644)
+    Unix.setOwner(key, owner)
+  })
+  if isNew { Log.info("made an SSH key for ${name}", []) }
+}
+
+// Asks for a new certificate unless the one that is there is good and has half its time left.
+_certify[Authority, Commands, Clock, Log, Go, Fail<Trouble>](
+  String state,
+  PublicKey authority,
+  Kind kind,
+  String publicPath,
+  String path
+) {
+  key = _keygen(() -> Keygen.readPublic(publicPath))
+  isFor = (Certificate certificate) ->
+    certificate.key == key && certificate.kind == kind && certificate.authority == authority
+  held = match try(() -> File.read(path)) {
+    Ok(text) -> Ssh.parseCertificate(text),
+    Err(_) -> None
+  }
+  now = Clock.now()
+  isGood = match held {
+    Some(certificate) if isFor(certificate) && !SshIdentity.isDue(certificate, now) ->
+      !_keygen(() -> Keygen.isRevoked("${state}/revoked.krl", path)),
+    else -> False
+  }
+  if !isGood {
+    wireKind = match kind {
+      Ssh.Host -> CertificateKindHost,
+      User -> CertificateKindUser
+    }
+    request = Wire.CertifyRequest(publicKey = Ssh.format(key), kind = wireKind)
+    text = Trouble.orTrouble(Authority.certify(request), Rpc.errorMessage).certificate
+    match Ssh.parseCertificate(text) {
+      Some(certificate) if isFor(certificate) -> {
+        Trouble.withFiles(() -> Unix.replace(path, Bytes.fromString("${text}\n"), 0o644))
+        principals = String.join(certificate.principals, ",")
+        name = match kind {
+          Ssh.Host -> "host",
+          User -> "user"
+        }
+        Log.info(
+          "SSH ${name} certificate ${certificate.id} for ${principals} until ${certificate.validUntil}",
+          []
+        )
+      },
+      else -> Trouble.trouble("the hub's certificate is not for this key")
+    }
+  }
+}
+
+// Writes the file when it says something else.
+_place[Log, Go, Fail<Trouble>](String path, Bytes bytes) {
+  held = try(() -> File.readBytes(path))
+  if held != Ok(bytes) {
+    Trouble.withFiles(() -> Unix.replace(path, bytes, 0o644))
+    Log.info("${path} changed", [])
+  }
+}
+
+_attempt[Log, r](String complaint, fn[Log, Fail<Trouble>, r]() action) {
+  match try(action) {
+    Ok(()) -> (),
+    Err(Trouble(words)) -> Log.warning("${complaint}: ${words}", [])
+  }
+}
+
+a _keygen[Fail<Trouble>, r](a fn[Fail<KeygenError>, r]() action) {
+  Trouble.saying(Keygen.errorMessage, action)
+}

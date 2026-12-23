@@ -1,0 +1,111 @@
+/// The keys of the links between the edge and everybody else: a new one every two minutes, always
+/// worked out from the link's base, and back to the base when a device lost its place.
+
+import Island.Calls (Call)
+import Island.Coordinator.Edge (Edge, Enrolled, Rotation, Secrets)
+import Island.Coordinator.Identity (Identity)
+import Island.EdgeLink (Rejoin)
+import Island.Wire
+import Lib.Key (Key)
+import Lib.MlKem (Encapsulated)
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Peer)
+import Lib.X25519 (PublicKey)
+import Std.Log (Log)
+import Std.Map
+import Std.Random (Random)
+import Std.Time (Duration, Instant)
+
+/// How long an agreed key waits to be confirmed.
+Duration patience = Time.minutes(1)
+
+/// How long a link may be silent, with no rejoin, before the edge puts it back on its base key.
+Duration silence = Time.minutes(10)
+
+/// Agrees the next key of the caller's link. Nothing changes until it is confirmed.
+Wire.RotateResponse rotate[State<Edge>, Secrets, Random, Fail<RpcError>](
+  Call<Identity> call,
+  Wire.RotateRequest request
+) {
+  (peer, base) = _linkOf(State.get(), call)
+  Encapsulated(secret, ciphertext) = Secrets.secretFor(request.kemPublicKey)
+  number = Num.fromInt(Random.between(1, Bounded.maximum()))
+  key = EdgeLink.rotated(base, secret)
+  _setRotation(peer, Agreed(number, key, expires = Time.add(call.now, patience)))
+  Wire.RotateResponse(kemCiphertext = ciphertext, rotation = number)
+}
+
+/// Puts the agreed key in use. Confirming the same again changes nothing.
+Wire.ConfirmResponse confirm[State<Edge>, Fail<RpcError>](
+  Call<Identity> call,
+  Wire.ConfirmRequest request
+) {
+  edge = State.get()
+  (peer, _) = _linkOf(edge, call)
+  match Map.get(edge.rotations, peer) {
+    Some(Confirmed(number)) if number == request.rotation -> (),
+    Some(Agreed(number, key, expires)) if number == request.rotation && call.now <= expires -> {
+      _setRotation(peer, Confirmed(number))
+      match call.caller {
+        Joined(device) -> Edge.put(Enrolled(...device, key)),
+        else -> State.update((before) -> Edge(...before, homeKey = Some(key)))
+      }
+    },
+    else -> Calls.refuse(FailedPrecondition, "no rotation of this link is waiting")
+  }
+  Wire.ConfirmResponse
+}
+
+/// Puts a device's link back on its base key, when the device proves that it asks.
+Wire.RejoinResponse rejoin[State<Edge>, Log, Fail<RpcError>](
+  Call<Identity> call,
+  Wire.RejoinRequest request
+) {
+  Wire.RejoinRequest(publicKey, issuedUnix, proof) = request
+  issued = Time.fromUnix(issuedUnix)
+  known = Monad.flatMap(X25519.parse(publicKey), (key) -> Map.get(State.get().enrolled, key))
+  match known {
+    Some(device)
+        if EdgeLink.isAcceptable(
+          Rejoin(publicKey = device.publicKey, issued, proof),
+          device.base,
+          call.now,
+          device.rejoined
+        ) -> {
+      Edge.put(Enrolled(...device, key = device.base, rejoined = Some(issued)))
+      Log.info("the link to ${device.address} rejoined on its base key", [])
+    },
+    else -> Calls.refuse(PermissionDenied, "enrolment refused")
+  }
+  Wire.RejoinResponse
+}
+
+/// Puts a link that fell silent back on its base key, for the devices whose rejoin got lost.
+heal[State<Edge>, Log](Array<Peer> peers, Instant now) {
+  Foldable.forEach(State.get().enrolled, (device) -> {
+    peer = Foldable.find(peers, (one) -> one.publicKey == device.publicKey)
+    signs = [Monad.flatMap(peer, (one) -> one.handshake), device.rejoined]
+    heard =
+      Foldable.fold(signs, device.joined, (latest, sign) -> Ord.max(latest, getOr(sign, latest)))
+    if device.key != device.base && Time.add(heard, silence) < now {
+      Edge.put(Enrolled(...device, key = device.base))
+      Log.info(
+        "the link to ${device.address} was silent for 10 minutes with no rejoin: it is back on its base key",
+        []
+      )
+    }
+  })
+}
+
+// The caller's WireGuard key and the base of its link.
+(PublicKey, Key) _linkOf[Fail<RpcError>](Edge edge, Call<Identity> call) {
+  match (call.caller, edge.settings.hubBase) {
+    (Joined(device), _) -> (device.publicKey, device.base),
+    (Home, Some(base)) -> (edge.settings.hubKey, base),
+    else -> Calls.refuse(PermissionDenied, "only enrolled devices and home have a link to the edge")
+  }
+}
+
+_setRotation[State<Edge>](PublicKey peer, Rotation rotation) {
+  State.update((edge) -> Edge(...edge, rotations = Map.insert(edge.rotations, peer, rotation)))
+}

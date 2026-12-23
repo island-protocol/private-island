@@ -1,0 +1,150 @@
+/// The edge operator's commands, against a coordinator behind its real socket.
+
+import Island.Commands.EdgeCommands (Folder, Inviting, Listing, Offering, Request, Revoking)
+import Island.Commands.Join (Joining)
+import Island.Commands.JoinTest (Running)
+import Island.Commands.LockFolderTest
+import Island.Commands.Operator (Operator)
+import Island.Commands.SigningTest
+import Island.Coordinator.Store
+import Island.Coordinator.TestEdge
+import Island.Destination (Destination)
+import Island.LockKey (Role)
+import Island.Network
+import Island.TestKeys
+import Island.Trouble (Trouble)
+import Lib.Base64
+import Lib.Flags (Argument)
+import Lib.Ip (Endpoint)
+import Lib.MlKem
+import Lib.Rpc.Server (Listen)
+import Lib.Sqlite
+import Lib.X25519
+import Std.Array
+import Std.File (FileError)
+import Std.String
+import Std.Task
+import Std.Time
+
+anInvitationIsShownWithItsCode[Test, Go, Async]() {
+  JoinTest.withEdge(True, (edge) -> {
+    said = asking(edge, (socket) ->
+      EdgeCommands.invite(Inviting(socket, hasPin = True, address = Some(TestKeys.ip(15))))
+    )
+    match Functor.map(said, (lines) -> Functor.map(lines, (line) -> String.splitOnce(line, " "))) {
+      Ok([Some(("code", code)), Some(("pin", pin)), Some(("invite", text)), _]) -> {
+        Test.assertEqual((48, 4), (String.length(code), String.length(pin)))
+        joined = JoinTest.joined(Joining(...JoinTest.device(11), invite = Some(text)))
+        Test.assertEqual(Ok(TestKeys.ip(15)), Functor.map(joined, (member) -> member.address))
+      },
+      else -> Test.assert(False)
+    }
+  })
+}
+
+aCoordinatorThatIsJustStartingIsWaitedFor[Test, Go, Async]() {
+  answered = try(() -> File.temporary((folder) -> {
+    edge = Running(folder, settings = TestEdge.settings())
+    local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
+    network = JoinTest.networkOf(
+      edge.settings,
+      Destination(host = "edge.example", port = 7443),
+      Empty.empty()
+    )
+    // A disk takes its time to make the database, and the wait is not about that.
+    _ = try(() -> Sqlite.open("${folder}/members.db", () -> try(Store.prepare)))
+    Task.race(
+      () -> {
+        Task.sleep(Time.milliseconds(200))
+        JoinTest.serve(folder, edge.settings, local, network)
+        unreachable("the coordinator stopped by itself")
+      },
+      () -> asking(edge, showLocks)
+    )
+  }))
+  Test.assertEqual(Ok(Ok([])), answered)
+}
+
+aRecoveryKeyIsOfferedAndListed[Test, Go, Async]() {
+  JoinTest.withEdge(True, (edge) -> {
+    folder = "${edge.folder}/paper"
+    key = match try(() -> LockFolderTest.made(folder, "paper", True)) {
+      Ok(made) -> made,
+      Err(Trouble(words)) -> unreachable(words)
+    }
+    fingerprint = Textual.format(LockKey.fingerprintOf(key))
+    Test.assertEqual(Ok([]), asking(edge, showLocks))
+    Test.assertEqual(
+      Ok([fingerprint]),
+      asking(edge, (socket) -> EdgeCommands.offerRecovery(Offering(socket, folder)))
+    )
+    listed = Functor.map(asking(edge, showLocks), (lines) ->
+      Functor.map(lines, (line) -> Array.slice(String.split(line, "\t"), 0, 2))
+    )
+    Test.assertEqual(Ok([["paper", fingerprint]]), listed)
+  })
+}
+
+onlyADeviceThatJoinedIsRevoked[Test, Go, Async]() {
+  JoinTest.withEdge(False, (edge) -> {
+    unknown = Err(Trouble(words = "not found: no enrolled device has this key"))
+    device = (String socket) ->
+      EdgeCommands.revoke(Revoking(socket, publicKey = TestKeys.publicKey(11)))
+    Test.assertEqual(unknown, asking(edge, device))
+    text = Some(JoinTest.invite(edge).text)
+    _ = JoinTest.joined(Joining(...JoinTest.device(11), invite = text))
+    Test.assertEqual(Ok([]), asking(edge, device))
+    Test.assertEqual(unknown, asking(edge, device))
+  })
+}
+
+theKeyOfEnrolmentIsMadeOnce[Test, Go]() {
+  folder = (String parent) -> "${parent}/kem"
+  said = try(() -> File.temporary((parent) -> {
+    keygen = () -> {
+      (made, conversation) = SigningTest.conversing([], () ->
+        try(() -> EdgeCommands.kemKeygen(Folder(folder = folder(parent))))
+      )
+      Test.assertEqual(Ok(()), made)
+      conversation.said
+    }
+    first = keygen()
+    Test.assertEqual(first, keygen())
+    Test.assertEqual(first, [Base64.encode(File.readBytes("${folder(parent)}/kem.pub"))])
+    Functor.map(first, (line) -> Monad.flatMap(Base64.decode(line), MlKem.parse) != None)
+  }))
+  Test.assertEqual(Ok([True]), said)
+}
+
+optionsComeInAnyOrder[Test]() {
+  asked = (String line) -> try(() -> Flags.parse(EdgeCommands.commandLine, String.words(line)))
+  invited = (String socket) ->
+    Ok(Invite(Inviting(socket, hasPin = True, address = Some(TestKeys.ip(15)))))
+  Test.assertEqual(
+    [invited("/run/island/admin.sock"), invited("/s")],
+    Functor.map(
+      ["invite --address 10.20.0.15 --pin", "invite --pin --socket /s --address=10.20.0.15"],
+      asked
+    )
+  )
+  key = X25519.format(TestKeys.publicKey(11))
+  Test.assertEqual(
+    Ok(Revoke(Revoking(socket = "/s", publicKey = TestKeys.publicKey(11)))),
+    asked("revoke --public-key ${key} --socket /s")
+  )
+  Test.assertEqual(Ok(EdgeCommands.Run(Argument("/c"))), asked("run /c"))
+}
+
+showLocks[Operator, Go, Async, Fail<Trouble>](String socket) {
+  EdgeCommands.showLocks(Listing(socket))
+}
+
+// What a command says to the operator, given the edge's socket.
+Result<Trouble, Array<String>> asking[Go, Async](
+  Running edge,
+  fn[Operator, Go, Async, Fail<Trouble>](String) command
+) {
+  (outcome, conversation) =
+    SigningTest.conversing([], () -> try(() -> command("${edge.folder}/admin.sock")))
+  Functor.map(outcome, (_) -> conversation.said)
+}

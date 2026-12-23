@@ -1,0 +1,256 @@
+/// Joining, against a coordinator behind real sockets.
+
+import Island.Code
+import Island.Commands.Join (ByHand, Enrolment, Joining, Membership, Peer)
+import Island.Coordinator.Config (Config)
+import Island.Coordinator.Edge (Deployment, Secrets, Settings)
+import Island.Coordinator.Server
+import Island.Coordinator.ServerTest
+import Island.Coordinator.Store
+import Island.Coordinator.TestEdge
+import Island.Destination (Destination)
+import Island.InviteLink
+import Island.Network (DirectoryKey, Edge, Hub, Network)
+import Island.TestKeys
+import Island.TestServer
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Base64
+import Lib.Certificate (Certificate, Identity)
+import Lib.Ip (Endpoint)
+import Lib.MlKem
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
+import Lib.Rpc.Server as RpcServer (Listen)
+import Lib.Sealing
+import Lib.Sqlite (Sqlite)
+import Lib.WireGuard (Device, WireGuard)
+import Std.Array
+import Std.Bytes
+import Std.File
+import Std.Log (Log)
+import Std.Random (Random)
+import Std.String
+import Std.Task
+import Std.Time (Clock)
+import Std.UInt16
+
+anInvitationIsEnough[Test, Go, Async]() {
+  withEdge(True, (edge) -> {
+    network = Some("${edge.folder}/network")
+    text = Some(invite(edge).text)
+    first = joined(Joining(...device(11), invite = text, network))
+    Test.assertEqual(
+      Ok((TestKeys.ip(10), 24, "10.20.0.3:7400")),
+      Functor.map(first, (member) -> (member.address, member.prefix, member.coordinator))
+    )
+    // The file is enough for the next one.
+    code = Some(secret(invite(edge).code))
+    second = joined(Joining(...device(12), code, network))
+    Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(second, (member) -> member.address))
+  })
+}
+
+anEdgeWithoutTlsIsFoundToo[Test, Go, Async]() {
+  withEdge(False, (edge) -> {
+    invitation = invite(edge)
+    member = joined(Joining(...device(11), invite = Some(invitation.text)))
+    Test.assertEqual(
+      Ok("203.0.113.10:51820"),
+      Functor.map(member, (one) -> "${TestKeys.found(one.edge.endpoint)}")
+    )
+    Destination(host, port) = TestKeys.found(InviteLink.parse(invitation.text)).edge
+    edgeKem = Base64.encode(MlKem.toBytes(MlKem.publicOf(edge.settings.kem)))
+    byHand = Some(ByHand(host, port, edgeKem))
+    told = joined(Joining(...device(12), edge = byHand, pin = Some(secret(invite(edge).pin))))
+    Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(told, (one) -> one.address))
+  })
+}
+
+whoeverIsRefusedIsTold[Test, Go, Async]() {
+  withEdge(True, (edge) -> {
+    link = TestKeys.found(InviteLink.parse(invite(edge).text))
+    other = InviteLink.InviteLink(...link, code = TestKeys.found(Code.parse("other")))
+    Test.assertEqual(
+      Some("permission denied: enrolment refused"),
+      troubleOf(joined(Joining(...device(11), invite = Some(InviteLink.format(other)))))
+    )
+  })
+}
+
+aNetworkThatWasNotNamedIsRefused[Test, Go]() {
+  link = InviteLink.InviteLink(
+    code = TestKeys.found(Code.parse("c")),
+    edge = Destination(host = "edge.example", port = 7443),
+    network = Network.digestOf(Bytes.fromString("the real one"))
+  )
+  joining = Joining(...device(11), invite = Some(InviteLink.format(link)))
+  refused = match try(() -> Join.join(joining)) {
+    Enrolment.network(_, _, _) -> Ok(Wire.NetworkResponse(network = Bytes.fromString("another"))),
+    Enrolment.enrol(_, _, _) -> unreachable("it does not get so far"),
+    else result -> result
+  }
+  Test.assertEqual(
+    Some("the network the edge serves is not the one the invitation names"),
+    troubleOf(refused)
+  )
+}
+
+scriptsReadTheMembership[Test]() {
+  peer = (Int number) -> Join.Peer(
+    publicKey = TestKeys.publicKey(number),
+    presharedKey = TestKeys.sharedKey(number),
+    endpoint = None,
+    allowedIps = [TestKeys.found(Ip.parsePrefix("10.20.0.0/24"))]
+  )
+  text = expose(Join.format(Membership(
+    address = TestKeys.ip(10),
+    prefix = 24,
+    dns = "10.20.0.1",
+    hub = peer(1),
+    edge = peer(3),
+    coordinator = "10.20.0.3:7400"
+  )))
+  Test.assert(
+    String.startsWith(text, "{\"address\":\"10.20.0.10\",\"prefix\":24,\"dns\":\"10.20.0.1\",")
+  )
+  Test.assert(String.contains(text, "\"endpoint\":\":0\",\"allowedIps\":[\"10.20.0.0/24\"]}"))
+}
+
+// ---------------------------------------------------------------------------
+// An edge that runs
+
+type Running(String folder, Settings settings)
+
+withEdge[Test, Go, Async](Bool hasTls, fn[Test, Go, Async](Running) action) {
+  done = try(() -> File.temporary((folder) -> {
+    settings = TestEdge.settings()
+    port = Random.run(() -> TestKeys.found(UInt16.fromInt(Random.between(20000, 60000))))
+    Identity(certificate, privateKey) =
+      Certificate.selfSigned("island", Time.runClock(() -> Clock.now()), Time.hours(1))
+    File.write("${folder}/edge.crt", Certificate.format(certificate))
+    File.writePrivate("${folder}/edge.key", Bytes.fromString(expose(privateKey)))
+    endpoint = Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port)
+    enrolment = if hasTls {
+      Tls(endpoint, certificateFile = "${folder}/edge.crt", keyFile = "${folder}/edge.key")
+    } else {
+      Plain(endpoint)
+    }
+    der = if hasTls { Certificate.toDer(certificate) } else { Empty.empty() }
+    network = networkOf(settings, Destination(host = "127.0.0.1", port), der)
+    Task.race(
+      () -> {
+        serve(folder, settings, enrolment, network)
+        unreachable("the coordinator stopped by itself")
+      },
+      () -> {
+        ServerTest.waitFor("${folder}/admin.sock")
+        TestServer.waitFor(Target(
+          address = Host(host = "127.0.0.1", port),
+          security = if hasTls { Pinned(der) } else { Plaintext },
+          source = AnyPort
+        ))
+        action(Running(folder, settings))
+      }
+    )
+  }))
+  match done {
+    Ok(()) -> (),
+    Err(error) -> unreachable(File.errorMessage(error))
+  }
+}
+
+serve[Go, Async](String folder, Settings settings, Listen enrolment, Network network) {
+  local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
+  config = Config(
+    settings,
+    interface = "island",
+    tunnel = None,
+    devices = local,
+    home = local,
+    ownSocket = UnixSocket(path = "${folder}/admin.sock", mode = 0o600),
+    enrolment,
+    database = "${folder}/members.db",
+    network = None
+  )
+  _ = try(() -> Sqlite.open(config.database, () -> try(() -> {
+    Store.prepare()
+    edge = Store.load(settings)
+    _ = try(() -> Time.runClock(() -> Random.run(() -> match Server.run(config, edge) {
+      WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 0, peers = [])),
+      WireGuard.change(_, _) -> Ok(()),
+      Deployment.configured() -> Some(network),
+      Secrets.code() -> Code.random(),
+      Secrets.nonce() -> Sealing.random(),
+      Secrets.secretFor(key) -> MlKem.encapsulate(key),
+      Log.write(_, _, _) -> ()
+    })))
+  })))
+}
+
+Network networkOf(Settings settings, Destination enrolment, Bytes.Bytes certificate) {
+  laptop = TestEdge.laptop.key
+  Network(
+    hub = Hub(
+      publicKey = settings.hubKey,
+      address = settings.hubAddress,
+      port = 740,
+      directoryKey = DirectoryKey(ed25519 = laptop.ed25519, mlDsa = laptop.mlDsa)
+    ),
+    edge = Edge(
+      publicKey = settings.edgeKey,
+      address = settings.edgeAddress,
+      name = "edge",
+      wireGuardPort = settings.wireGuardPort,
+      port = settings.port,
+      enrolment,
+      certificate,
+      kem = MlKem.toBytes(MlKem.publicOf(settings.kem))
+    ),
+    machines = [],
+    subnet = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
+    pool = settings.trust.policy.pool,
+    lockKeys = settings.trust.genesis,
+    floor = 0,
+    firstRoster = None,
+    previous = None
+  )
+}
+
+Wire.InviteResponse invite[Go, Async](Running edge) {
+  target =
+    Target(address = Socket("${edge.folder}/admin.sock"), security = Plaintext, source = AnyPort)
+  request = Wire.InviteRequest(pin = True, address = "", slot = "")
+  answer = try(() -> Client.connect(target, (connection) ->
+    Client.call(connection, Wire.islandInvite, request, ServerTest.options)
+  ))
+  match answer {
+    Ok(invitation) -> invitation,
+    Err(error) -> unreachable(Rpc.errorMessage(error))
+  }
+}
+
+// A device that says nothing yet of how it knows the edge.
+Joining device(Int number) {
+  Joining(
+    invitation = None,
+    invite = None,
+    edge = None,
+    code = None,
+    pin = None,
+    name = TestKeys.name("device ${number}"),
+    publicKey = TestKeys.publicKey(number),
+    network = None
+  )
+}
+
+Result<Trouble, Membership<Peer>> joined[Go, Async](Joining joining) {
+  Join.run(() -> try(() -> Join.join(joining)))
+}
+
+Option<String> troubleOf(Result<Trouble, a> result) {
+  match result {
+    Err(Trouble(words)) -> Some(words),
+    Ok(_) -> None
+  }
+}

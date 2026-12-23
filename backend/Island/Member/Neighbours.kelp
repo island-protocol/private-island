@@ -1,0 +1,338 @@
+/// The other members, and the machines that take part: agreeing a key with each, finding where it
+/// answers, and going through home while it does not.
+///
+/// A neighbour's address is reached straight only after a handshake with it, and through home again
+/// when that is three minutes old, or as soon as home says that the neighbour moved or started again.
+
+import Island.Directory (Directory)
+import Island.Ladder (Trial)
+import Island.Links
+import Island.Listing (Listing)
+import Island.Member.Agreeing
+import Island.Member.Beside (Deciding, Jobs, Outside, Route, Secrets)
+import Island.Member.Node (Duty, Neighbour, Node)
+import Island.Member.PairKey (PairKey)
+import Island.Member.Rosters
+import Island.Pair (Answer, Offer)
+import Island.PairMessage
+import Island.Wire
+import Lib.Ip (Ip)
+import Lib.Key (Key)
+import Lib.MlKem (Encapsulated)
+import Lib.Rpc
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Log (Log)
+import Std.Map (Map)
+import Std.Set
+import Std.Time (Duration, Instant)
+
+/// How long a pairing that failed waits when nothing happens that could make it succeed.
+Duration retryAfter = Time.minutes(1)
+
+/// The most offers taken from one message of the edge.
+Int mostOffers = 16
+
+/// Whether the neighbour's address is reached straight, and not through home.
+Bool isDirect(Node node, Neighbour one) {
+  handshake = Node.handshakeWith(node, one.publicKey)
+  one.keys != None &&
+    Links.isFresh(handshake, node.looked) &&
+    (one.left == None || handshake > one.left)
+}
+
+/// Brings the neighbours in line with all that is known now: who they are, where to look for those
+/// that are not reached straight, and which need a key.
+settle[State<Node>, Jobs](Instant now) {
+  node = State.get()
+  neighbours = Functor.map(_addresses(node), ((publicKey, address)) -> {
+    one = match Map.get(node.neighbours, publicKey) {
+      Some(known) -> Neighbour(...known, address),
+      None -> _new(publicKey, address)
+    }
+    isFound = one.keys == None || isDirect(node, one)
+    trial = if isFound { None } else { _trial(node, one, now) }
+    target = Functor.map(trial, Ladder.target)
+    // At another address the link starts afresh, so that a handshake goes there at once.
+    isElsewhere = target != None && target != Functor.map(one.trial, Ladder.target)
+    starts = if isElsewhere { one.starts + 1 } else { one.starts }
+    (publicKey, Neighbour(...one, trial, starts))
+  })
+  State.update((current) -> Node(...current, neighbours = Map.fromArray(neighbours)))
+  Foldable.forEach(neighbours, ((_, one)) ->
+    if _needsKey(State.get(), one, now) { _pair(one, now) }
+  )
+}
+
+/// Tells the log which way each neighbour is reached now, and where the others are looked for.
+tell[Log](Node before, Node after) {
+  Foldable.forEach(after.neighbours, (one) -> {
+    old = Map.get(before.neighbours, one.publicKey)
+    wasDirect = Foldable.any(old, (known) -> isDirect(before, known))
+    if isDirect(after, one) != wasDirect {
+      way = if wasDirect { "through the hub" } else { "direct" }
+      Log.info("${way} to ${one.address}", [])
+    }
+    last = Functor.map(old, (known) -> (known.starts, Functor.map(known.trial, Ladder.target)))
+    Foldable.forEach(one.trial, (trial) ->
+      if last != Some((one.starts, Some(Ladder.target(trial)))) {
+        Log.info("trying ${one.publicKey} at ${Ladder.target(trial)}", [])
+      }
+    )
+  })
+}
+
+/// What a look at WireGuard says of the neighbours' keys.
+look[Deciding](Instant now) {
+  node = State.get()
+  Foldable.forEach(node.neighbours, (one) -> Foldable.forEach(one.keys, (before) -> {
+    keys = PairKey.look(before, Node.handshakeWith(node, one.publicKey), now)
+    isBack = keys.key != before.key
+    if isBack {
+      Log.warning(
+        "no handshake followed the new key with ${one.publicKey}; back to the previous one",
+        []
+      )
+    }
+    isThere = Foldable.any(node.peers, (peer) -> peer.publicKey == one.publicKey)
+    Node.changeNeighbour(one.publicKey, (same) -> Neighbour(
+      ...same,
+      keys = Some(keys),
+      starts = if isBack || !isThere { same.starts + 1 } else { same.starts }
+    ))
+  }))
+}
+
+/// Something happened that could make a failed pairing succeed.
+tryAgain[State<Node>]() {
+  _changeAll((one) -> Neighbour(...one, retry = None))
+}
+
+/// Takes what home's directory says of the devices. A neighbour that moved or started again is not
+/// where its old link leads, and when this device moved, none is.
+hear[Deciding](Directory directory, Instant now) {
+  node = State.get()
+  own = node.settings.publicKey
+  Foldable.forEach(directory.seen, (seen) -> {
+    before = Map.get(node.listings, seen.publicKey)
+    match before {
+      Some(old) -> _compare(seen.publicKey, old, seen.listing, seen.publicKey == own, now),
+      None -> ()
+    }
+    listing = match before {
+      Some(old) -> Listing.remembered(old, seen.listing),
+      None -> seen.listing
+    }
+    State.update((current) ->
+      Node(...current, listings = Map.insert(current.listings, seen.publicKey, listing))
+    )
+  })
+  if State.get().listings != node.listings { tryAgain() }
+}
+
+/// Answers the offers that the edge relays. The neighbour has the new key only when the answer
+/// reached the edge.
+takeOffers[Deciding](Array<Wire.PairOffer> offers, Instant now) {
+  own = State.get().settings.publicKey
+  Foldable.forEach(Array.slice(offers, 0, mostOffers), (message) -> {
+    taken = Monad.flatMap(PairMessage.relayedTo(own, message), (offer) ->
+      Functor.map(accept(offer, now), (answer) -> (offer.from, answer))
+    )
+    Foldable.forEach(taken, ((from, answer)) -> {
+      request = PairMessage.toAnswerRequest(message.offer, answer, None)
+      Beside.begin(
+        Answering(from),
+        () -> Outside.answer(request),
+        (sent, at) -> match sent {
+          Ok(_) -> (),
+          Err(error) -> _undo(from, error.message, at)
+        }
+      )
+    })
+  })
+}
+
+/// Takes a neighbour's offer and uses the key it leads to. `None` when it is no neighbour's, is
+/// old, or was answered before.
+Option<Answer> accept[Deciding](Offer offer, Instant now) {
+  node = State.get()
+  kem = MlKem.toBytes(offer.kem)
+  isOpen = Map.contains(node.neighbours, offer.from) && !Map.contains(node.answered, kem)
+  match Pair.proofKey(node.settings.privateKey, offer.from) {
+    Some(proofKey) if isOpen && Pair.isAcceptable(offer, proofKey, now) -> {
+      Encapsulated(secret, ciphertext) = Secrets.secretFor(offer.kem)
+      expired = Time.add(offer.issued, Pair.offerWindow)
+      current = Map.filter(node.answered, (_, until) -> until >= now)
+      State.update((before) -> Node(...before, answered = Map.insert(current, kem, expired)))
+      _adopt(offer.from, Pair.presharedKey(offer.from, offer.to, secret), now)
+      Some(Pair.answer(offer, proofKey, ciphertext))
+    },
+    else -> None
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+// Who the neighbours are, and their addresses: the members of the roster, without this device and
+// those that pair only with home, and the machines that take part.
+Array<(PublicKey, Ip)> _addresses(Node node) {
+  settings = node.settings
+  members = if node.edge == None || Rosters.isMember(node) { Rosters.members(node) } else { [] }
+  others = Array.filterMap(members, (member) -> {
+    isOther =
+      member.publicKey != settings.publicKey &&
+      !Set.contains(settings.fixed, member.publicKey) &&
+      !Set.contains(settings.limited, member.address)
+    if isOther { Some((member.publicKey, member.address)) } else { None }
+  })
+  machines = Map.filter(settings.machines, (publicKey, _) -> Set.contains(node.taking, publicKey))
+  others ++ Map.toArray(machines)
+}
+
+Neighbour _new(PublicKey publicKey, Ip address) {
+  Neighbour(
+    publicKey,
+    address,
+    keys = None,
+    trial = None,
+    left = None,
+    starts = 0,
+    isStale = False,
+    retry = None
+  )
+}
+
+Option<Trial> _trial(Node node, Neighbour one, Instant now) {
+  listing = Map.get(node.listings, one.publicKey)
+  seen = Functor.map(listing, (known) -> known.seen)
+  reported = getOr(Functor.map(listing, (known) -> known.candidates), [])
+  Functor.map(Ladder.to(getOr(node.addresses, []), seen, reported), (ladder) -> match one.trial {
+    Some(trial) -> Ladder.climb(trial, ladder, now),
+    None -> Ladder.start(ladder, now)
+  })
+}
+
+// One end of a pair makes the offers: the one whose key comes first as text, and always the member
+// towards a machine.
+Bool _makesOffers(Node node, PublicKey peer) {
+  isFirst = X25519.format(node.settings.publicKey) < X25519.format(peer)
+  node.edge != None && (Map.contains(node.settings.machines, peer) || isFirst)
+}
+
+// A key is wanted where there is none, where the neighbour started again, and on a direct link every
+// two minutes. A key that no handshake followed is not replaced.
+Bool _needsKey(Node node, Neighbour one, Instant now) {
+  isDue = match one.keys {
+    Some(keys) ->
+      isDirect(node, one) &&
+      PairKey.isProven(keys) &&
+      Time.add(keys.since, node.settings.every) <= now,
+    None -> True
+  }
+  isWaiting = match one.retry {
+    Some(at) -> now < at,
+    None -> False
+  }
+  node.addresses != None &&
+    _makesOffers(node, one.publicKey) &&
+    (isDue || one.isStale) &&
+    !isWaiting &&
+    !Beside.isBusy(node, NeighbourKey(one.publicKey))
+}
+
+// A machine takes offers over the very link they are for, so after a failure the next one goes
+// through home.
+_pair[State<Node>, Jobs](Neighbour one, Instant now) {
+  Neighbour(publicKey, ...) = one
+  settings = State.get().settings
+  route = match Map.get(settings.machines, publicKey) {
+    Some(address) -> ToMachine(address),
+    None -> ThroughEdge
+  }
+  work = () -> Agreeing.with(settings, publicKey, route, now)
+  Beside.begin(NeighbourKey(publicKey), work, (outcome, at) -> match outcome {
+    Ok(key) -> _adopt(publicKey, key, at),
+    Err(reason) -> {
+      Log.warning(
+        "pairing with a neighbour failed: ${reason}; trying again on the next event, or in ${retryAfter}",
+        []
+      )
+      node = State.get()
+      Node.changeNeighbour(publicKey, (same) -> {
+        waiting = Neighbour(...same, retry = Some(Time.add(at, retryAfter)))
+        if route != ThroughEdge && isDirect(node, same) { _left(waiting, at) } else { waiting }
+      })
+    }
+  })
+}
+
+// Goes back to the key of before an answer that was not sent.
+_undo[State<Node>, Log](PublicKey publicKey, String reason, Instant now) {
+  Log.warning("a neighbour's pair offer was not answered: ${reason}", [])
+  handshake = Node.handshakeWith(State.get(), publicKey)
+  Node.changeNeighbour(publicKey, (one) -> match one.keys {
+    Some(PairKey(since, fallback, ...)) if fallback != None || handshake < Some(since) ->
+      Neighbour(...one, keys = Functor.map(fallback, (key) -> PairKey.first(key, now))),
+    else -> one
+  })
+}
+
+_adopt[State<Node>, Log](PublicKey publicKey, Key key, Instant now) {
+  // The key is set on the live link, where a handshake of this moment may still be on the old one.
+  since = Time.add(now, Time.seconds(1))
+  Node.changeNeighbour(publicKey, (one) -> Neighbour(
+    ...one,
+    keys = Some(match one.keys {
+      Some(old) -> PairKey.replaced(old, key, since),
+      None -> PairKey.first(key, since)
+    }),
+    isStale = False,
+    retry = None
+  ))
+  Log.info("paired with a neighbour ${publicKey}", [])
+}
+
+_compare[State<Node>, Log](
+  PublicKey publicKey,
+  Listing before,
+  Listing after,
+  Bool isOwn,
+  Instant now
+) {
+  hasMoved = Listing.hasMoved(before, after)
+  hasRestarted = Listing.hasRestarted(before, after)
+  // Home did not know its start before, so it may have been another.
+  isIntroduced = before.start == None && after.start != None
+  if isOwn && hasMoved {
+    Log.info(
+      "the hub lists this device on another network: every neighbour through the hub until it answers here",
+      []
+    )
+    _changeAll((one) -> _left(one, now))
+  }
+  if !isOwn {
+    node = State.get()
+    isLinked = Foldable.any(Map.get(node.neighbours, publicKey), (one) -> isDirect(node, one))
+    if isLinked && hasMoved {
+      Log.info(
+        "the hub lists ${publicKey} on another network: through the hub until it answers there",
+        []
+      )
+    } else if isLinked && hasRestarted {
+      Log.info("the hub lists ${publicKey} as started again: through the hub until it answers", [])
+    }
+    Node.changeNeighbour(publicKey, (one) -> {
+      stale = Neighbour(...one, isStale = one.isStale || hasRestarted || isIntroduced)
+      if hasMoved || hasRestarted { _left(stale, now) } else { stale }
+    })
+  }
+}
+
+// Through home until a later handshake, and looked for from the start.
+Neighbour _left(Neighbour one, Instant now) {
+  Neighbour(...one, left = Some(now), trial = None)
+}
+
+_changeAll[State<Node>](Neighbour fn(Neighbour) change) {
+  State.update((node) -> Node(...node, neighbours = Functor.map(node.neighbours, change)))
+}

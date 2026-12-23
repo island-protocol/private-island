@@ -1,0 +1,44 @@
+/// One's own end of a long stream: when it counts as lost, and when to open it again.
+///
+/// Whoever serves a stream speaks at least every so often, news or not, so silence means that it is
+/// gone. A stream that served for a while is opened again at once. One that did not waits until
+/// something happens that could make it succeed, and half a minute at the most.
+
+import Std.Time (Duration, Instant)
+
+type Watching =
+  /// Being opened, or open. `heard` is when it last spoke.
+  | Open(Instant since, Option<Instant> heard)
+  | Lost(Instant since)
+
+/// How long a stream has to last to be opened again at once, and how long one that did not waits.
+Duration patience = Time.seconds(30)
+
+Watching opened(Instant now) {
+  Open(since = now, heard = None)
+}
+
+/// The stream spoke.
+Watching spoke(Watching watching, Instant now) {
+  match watching {
+    Open(since, ...) -> Open(since, heard = Some(now)),
+    Lost(...) -> watching
+  }
+}
+
+/// The stream ended. One that is opened again at once comes back open.
+Watching ended(Watching watching, Instant now) {
+  match watching {
+    Open(since, heard = Some(_)) if Time.add(since, patience) <= now -> opened(now),
+    Open(...) -> Lost(since = now),
+    Lost(...) -> watching
+  }
+}
+
+/// Whether a lost stream has waited long enough.
+Bool isOverdue(Watching watching, Instant now) {
+  match watching {
+    Lost(since) -> Time.add(since, patience) <= now,
+    Open(...) -> False
+  }
+}

@@ -1,0 +1,83 @@
+import Island.Approval (Approved, Refusal, SignedRoster, Trust)
+import Island.Chain (NotTaken, Pinned)
+import Island.LockKey (Role)
+import Island.Pool (Pool)
+import Island.Roster (Policy, Roster)
+import Island.RosterMessage
+import Island.TestKeys (Signer)
+import Island.Wire
+import Lib.Base64
+import Lib.Ed25519
+import Lib.MlDsa
+import Std.Set
+
+theChainGrowsByRostersThatFollow[Test, Go]() {
+  first = signed(roster(1, None), phone)
+  held = taken(None, first)
+  Test.assertEqual(1, Chain.versionOf(held))
+  Test.assert(taken(held, first) == held)
+  second = signed(roster(2, held), phone)
+  Test.assertEqual(2, Chain.versionOf(taken(held, second)))
+}
+
+aStrangersRosterIsRefused[Test, Go]() {
+  other = TestKeys.signer(2, "other", Device)
+  match try(() -> Chain.take(trust, None, signed(roster(1, None), other))) {
+    Err(Refused(UnknownSigner(...))) -> (),
+    else -> Test.assert(False)
+  }
+}
+
+aTrustFileSaysWhereTheChainStarts[Test, Go]() {
+  text = """
+    {"lockKeys": [{"name": "phone", "ed25519": "${ed25519}", "mlDsa": "${mlDsa}"}],
+     "recoveryKey": null, "minRosterVersion": 0, "rosterDigest": null,
+     "pool": {"first": "10.20.0.10", "last": "10.20.0.20"},
+     "reservedKeys": [], "reservedAddresses": ["10.20.0.1"],
+     "hubAddress": "10.20.0.1", "deliverPort": 740}
+    """
+  expected = Pinned(trust, hubAddress = TestKeys.ip(1), hubPort = 740)
+  Test.assert(try(() -> Chain.parse(text)) == Ok(expected))
+}
+
+Signer phone = TestKeys.signer(1, "phone", Device)
+
+String ed25519 = Base64.encode(Ed25519.toBytes(phone.key.ed25519))
+
+String mlDsa = Base64.encode(MlDsa.toBytes(phone.key.mlDsa))
+
+Trust trust = Trust(
+  policy = Policy(
+    pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(20)),
+    reservedKeys = Empty.empty(),
+    reservedAddresses = Set.fromArray([TestKeys.ip(1)]),
+    floor = 0
+  ),
+  genesis = [phone.key],
+  pinned = None
+)
+
+Roster roster(UInt64 version, Option<Approved> after) {
+  Roster(
+    version,
+    members = [TestKeys.member(10, "ada")],
+    lockKeys = [phone.key],
+    previous = Functor.map(after, (approved) -> Approval.digestOf(approved.signed)),
+    network = None
+  )
+}
+
+Wire.SignedRoster signed[Go](Roster roster, Signer signer) {
+  bytes = RosterMessage.encode(roster)
+  signature = LockKey.sign(signer.signing, Approval.signedBytes(bytes))
+  RosterMessage.toWire(
+    SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
+  )
+}
+
+Option<Approved> taken(Option<Approved> held, Wire.SignedRoster message) {
+  match try(() -> Chain.take(trust, held, message)) {
+    Ok(approved) -> Some(approved),
+    Err(_) -> None
+  }
+}

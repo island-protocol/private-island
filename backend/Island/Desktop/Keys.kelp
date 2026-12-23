@@ -1,0 +1,222 @@
+/// The work with keys that the app leaves to its helper, since Dart has neither these algorithms nor
+/// a place to keep a key.
+///
+/// A lock key decides who is on the island. It never leaves the helper, and signs only when its owner
+/// confirms: `sign` asks for that, and `signConfirmed` is what follows it. A recovery phrase is an
+/// authority of its own, so what it stands for signs at once.
+
+import Island.Desktop.Helper (Callers, Delivery, Files, Helper, Secrets, Ticket, User)
+import Island.Desktop.Message (Binary)
+import Island.Desktop.Problem (Problem)
+import Island.Desktop.Reply (Halves, Reply)
+import Island.LockKey (LockKey, SigningKey)
+import Lib.Base64
+import Lib.Ed25519
+import Lib.Key (Key)
+import Lib.MlDsa
+import Lib.MlKem
+import Lib.X25519 (PrivateKey)
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Map
+import Std.String
+import Std.Time (Duration, Instant)
+
+/// How long a key for one exchange waits for its answer.
+Duration exchangeWaits = Time.minutes(2)
+
+// ---------------------------------------------------------------------------
+// Tunnels
+
+Reply newPair[Secrets]() {
+  key = Secrets.tunnelKey()
+  Reply.KeyPair(
+    private = expose(X25519.formatPrivate(key)),
+    public = X25519.format(X25519.publicOf(key))
+  )
+}
+
+Reply publicOf(Secret<String> private) {
+  match X25519.parsePrivate(private) {
+    Some(key) -> Reply.PublicKey(public = X25519.format(X25519.publicOf(key))),
+    None -> _refusal(Problem.Tunnel, "not a WireGuard key")
+  }
+}
+
+Reply agree(Secret<String> private, String peer) {
+  shared = match (X25519.parsePrivate(private), X25519.parse(peer)) {
+    (Some(own), Some(other)) -> X25519.agree(own, other),
+    else -> None
+  }
+  match shared {
+    Some(key) -> Reply.Shared(shared = _shown(key)),
+    None -> _refusal(Problem.Tunnel, "not a pair of WireGuard keys")
+  }
+}
+
+/// A key for one exchange. The user gets its number, and nobody else can use that.
+Reply newExchange[State<Helper>, Secrets](User user, Instant now) {
+  (key, public) = Secrets.exchangeKey()
+  handle = State.modify((helper) -> {
+    waiting = Map.filter(helper.exchanges, (_, (_, made)) -> now < Time.add(made, exchangeWaits))
+    exchanges = Map.insert(waiting, (user, helper.nextExchange), (key, now))
+    next = Helper(...helper, exchanges, nextExchange = helper.nextExchange + 1)
+    (helper.nextExchange, next)
+  })
+  Reply.KemKeyPair(handle, public = Binary(MlKem.toBytes(public)))
+}
+
+Reply answerExchange[Secrets](Binary public) {
+  Binary(bytes) = public
+  match MlKem.parse(bytes) {
+    Some(key) -> {
+      made = Secrets.secretFor(key)
+      Reply.Sealed(ciphertext = Binary(made.ciphertext), secret = _shown(made.secret))
+    },
+    None -> _refusal(Problem.Kem, "not a 1184-byte ML-KEM-768 encapsulation key")
+  }
+}
+
+/// The secret in the answer. The key is gone afterwards, whatever comes of it.
+Reply openExchange[State<Helper>](User user, UInt64 handle, Binary ciphertext, Instant now) {
+  Binary(bytes) = ciphertext
+  found = State.modify((helper) -> (
+    Map.get(helper.exchanges, (user, handle)),
+    Helper(...helper, exchanges = Map.remove(helper.exchanges, (user, handle)))
+  ))
+  opened = match found {
+    Some((key, made)) if now < Time.add(made, exchangeWaits) -> MlKem.open(key, bytes),
+    else -> None
+  }
+  match opened {
+    Some(key) -> Reply.Secret(secret = _shown(key)),
+    None -> _refusal(Problem.Kem, "no such key, or a malformed ciphertext")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lock keys
+
+/// The user's lock key on this device, if there is one.
+Reply lockKey[Files](User user) {
+  match _stored(user) {
+    Ok(found) -> Reply.Lock(lock = Functor.map(found, ((_, key)) -> _halves(key))),
+    Err(refusal) -> refusal
+  }
+}
+
+/// The user's lock key, made now when there is none.
+Reply makeLockKey[Files, Secrets](User user) {
+  match _stored(user) {
+    Ok(None) -> match Files.write(_lockFile(user), Secrets.seeds()) {
+      Ok(()) -> lockKey(user),
+      Err(error) ->
+        _refusal(Problem.Lock, "the lock key could not be kept: ${File.errorMessage(error)}")
+    },
+    else -> lockKey(user)
+  }
+}
+
+/// Asks the user to confirm, `None` meaning that the answer comes later.
+Option<Reply> sign[Files, Callers](User user, Ticket ticket, Binary message, String reason) {
+  Binary(bytes) = message
+  if String.isEmpty(String.trim(reason)) {
+    Some(_refusal(Problem.Lock, "lockSign needs a message and a reason"))
+  } else {
+    match _stored(user) {
+      Err(refusal) -> Some(refusal),
+      Ok(None) -> Some(_noLockKey),
+      Ok(Some(_)) -> {
+        Callers.tell(ticket, Confirm(message = bytes, reason))
+        None
+      }
+    }
+  }
+}
+
+/// Signs what the user was asked about, if they said yes.
+Reply signConfirmed[Files, Secrets](User user, Bytes message, Result<String, ()> confirmed) {
+  match (confirmed, _stored(user)) {
+    (Err(why), _) -> _refusal(Problem.Cancelled, why),
+    (Ok(()), Err(refusal)) -> refusal,
+    (Ok(()), Ok(None)) -> _noLockKey,
+    (Ok(()), Ok(Some((signing, _)))) -> _signed(signing, message)
+  }
+}
+
+Reply lockKeyOf(Secret<Binary> seeds) {
+  match _fromSeeds(_bytes(seeds)) {
+    Some((_, key)) -> Reply.Lock(lock = Some(_halves(key))),
+    None -> _refusal(Problem.Lock, "the seeds do not make a lock key")
+  }
+}
+
+Reply signWith[Secrets](Secret<Binary> seeds, Binary message) {
+  Binary(bytes) = message
+  match _fromSeeds(_bytes(seeds)) {
+    Some((signing, _)) -> _signed(signing, bytes),
+    None -> _refusal(Problem.Lock, "the seeds do not make a lock key")
+  }
+}
+
+/// Whether both halves signed the message.
+Reply verify(Halves public, Binary message, Halves signature) {
+  (Binary(edKey), Binary(dsaKey)) = (public.ed25519, public.mlDsa)
+  (Binary(edSignature), Binary(dsaSignature)) = (signature.ed25519, signature.mlDsa)
+  Binary(bytes) = message
+  Reply.Valid(valid = match (Ed25519.parse(edKey), MlDsa.parse(dsaKey)) {
+    (Some(ed25519), Some(mlDsa)) ->
+      Ed25519.isSigned(ed25519, bytes, edSignature) && MlDsa.isSigned(mlDsa, bytes, dsaSignature),
+    else -> False
+  })
+}
+
+Reply _signed[Secrets](SigningKey key, Bytes message) {
+  signature = Secrets.sign(key, message)
+  Reply.Signature(ed25519 = Binary(signature.ed25519), mlDsa = Binary(signature.mlDsa))
+}
+
+Result<Reply, Option<(SigningKey, LockKey)>> _stored[Files](User user) {
+  match Files.read(_lockFile(user)) {
+    Ok(None) -> Ok(None),
+    Ok(Some(seeds)) -> match _fromSeeds(seeds) {
+      Some(key) -> Ok(Some(key)),
+      None -> Err(_refusal(Problem.Lock, "the lock key is damaged"))
+    },
+    Err(_) -> Err(_refusal(Problem.Lock, "the lock key cannot be read"))
+  }
+}
+
+// A lock key has a name only in a roster.
+Option<(SigningKey, LockKey)> _fromSeeds(Secret<Bytes> seeds) {
+  bytes = expose(seeds)
+  half = (Int from) -> Key.fromBytes(secret(Bytes.slice(bytes, from, from + 32)))
+  match (half(0), half(32)) {
+    (Some(first), Some(second)) if Bytes.length(bytes) == 64 ->
+      Some(LockKey.fromSeeds((first, second), "", LockKey.Device)),
+    else -> None
+  }
+}
+
+Halves _halves(LockKey key) {
+  Halves(ed25519 = Binary(Ed25519.toBytes(key.ed25519)), mlDsa = Binary(MlDsa.toBytes(key.mlDsa)))
+}
+
+Secret<Bytes> _bytes(Secret<Binary> seeds) {
+  Binary(bytes) = expose(seeds)
+  secret(bytes)
+}
+
+Binary _shown(Key key) {
+  Binary(expose(Key.toBytes(key)))
+}
+
+Reply _noLockKey = _refusal(Problem.Nolock, "this device has no lock key")
+
+Reply _refusal(Problem code, String message) {
+  Reply.Error(code, message)
+}
+
+String _lockFile(User user) {
+  "lock-${user}"
+}

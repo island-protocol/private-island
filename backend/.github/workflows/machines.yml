@@ -1,0 +1,50 @@
+name: machines
+
+# Private island's machine tests with each program that is written here.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      programs:
+        description: The programs as they are built every day, or as they are released
+        type: choice
+        options: [machineTests, releaseTests]
+
+permissions:
+  contents: read
+
+# One run at a time goes on to its end, and of the pushes meanwhile only the last gets
+# one: nobody needs the result of a commit that is no longer the newest.
+concurrency:
+  group: machines-${{ github.ref }}-${{ inputs.programs || 'machineTests' }}
+  cancel-in-progress: false
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      tests: ${{ steps.list.outputs.tests }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - id: list
+        run: nix run .#list-machine-tests >> "$GITHUB_OUTPUT"
+
+  test:
+    name: ${{ matrix.test }}
+    needs: list
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.list.outputs.tests) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      # What private island builds, to read from and never to write to.
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
+        with:
+          name: island-vpn
+          skipPush: true
+      - run: nix build --print-build-logs --no-link .#${{ inputs.programs || 'machineTests' }}.${{ matrix.test }}

@@ -1,0 +1,26 @@
+/// Members that reach only home: a guest's laptop, for one. They hold a pair key with nobody else,
+/// and nobody else is told where they are.
+
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Set (Set)
+
+/// Whether two of the island's devices may agree a key.
+Bool mayPair(Set<PublicKey> limited, PublicKey hub, PublicKey one, PublicKey other) {
+  isWithHub = one == hub || other == hub
+  isWithHub || !Set.contains(limited, one) && !Set.contains(limited, other)
+}
+
+/// The entries that a device may see: its own, and those of the devices it may pair with.
+Array<a> visibleTo[r](
+  PublicKey reader,
+  Set<PublicKey> limited,
+  PublicKey hub,
+  Array<a> entries,
+  PublicKey fn[r](a) keyOf
+) {
+  Array.filter(entries, (entry) -> {
+    key = keyOf(entry)
+    key == reader || mayPair(limited, hub, reader, key)
+  })
+}

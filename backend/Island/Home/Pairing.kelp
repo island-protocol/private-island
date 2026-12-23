@@ -1,0 +1,138 @@
+/// The keys that home agrees with its members: a new one whenever a member offers, and back to the
+/// last that worked when no handshake follows a new one.
+
+import Island.Home.Beside (Deciding, Outside, Secrets)
+import Island.Home.Home (Duty, Home, PairKeys, Trial)
+import Island.HomeSignature (HomeSignature)
+import Island.Links
+import Island.Pair (Answer, Offer)
+import Island.PairMessage
+import Island.Wire
+import Lib.Hash
+import Lib.MlKem (Encapsulated)
+import Lib.Rpc
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Log (Log)
+import Std.Map
+import Std.Time (Duration, Instant)
+
+/// How an offer came, which decides how the new key is put in place.
+type Way =
+  /// Over the edge. A member asks there while its link to home is down, so the peer is added
+  /// afresh: every session on an old key ends, and the next handshake can only be on the new one.
+  | ThroughTheEdge
+  /// Over the link itself, which goes on: a new key does not end a session.
+  | OverTheLink
+
+/// How long a new key may wait for its first handshake.
+Duration patience = Time.minutes(3)
+
+/// Answers an offer and puts its key in use, `None` when it is not a member's own, not of now, or
+/// was answered before. Home signs the answer, so that a member can trust the first.
+Option<(Answer, HomeSignature)> answer[State<Home>, Secrets, Log](
+  Offer offer,
+  Way way,
+  Instant now
+) {
+  home = State.get()
+  Offer(from, kem, issued, ...) = offer
+  digest = Hash.sha256(MlKem.toBytes(kem))
+  match (Map.get(home.pairs, from), Pair.proofKey(home.settings.privateKey, from)) {
+    (Some(_), _) if Map.contains(home.answered, digest) -> None,
+    (Some(keys), Some(proofKey)) if Pair.isAcceptable(offer, proofKey, now) -> {
+      Encapsulated(secret, ciphertext) = Secrets.secretFor(kem)
+      fallback = match keys.trial {
+        Some(trial) -> trial.fallback,
+        None -> getOr(keys.proven, keys.current)
+      }
+      _put(
+        from,
+        PairKeys(
+          ...keys,
+          current = Pair.presharedKey(home.settings.publicKey, from, secret),
+          trial = Some(Trial(fallback, since = now, isRestarted = way == ThroughTheEdge))
+        )
+      )
+      State.update((before) -> Home(...before, answered = Map.insert(home.answered, digest, now)))
+      Log.info("paired with ${from}", [])
+      signature = Secrets.sign(Pair.answerBytes(offer, ciphertext))
+      Some((Pair.answer(offer, proofKey, ciphertext), signature))
+    },
+    (Some(_), _) -> {
+      age = Time.toMilliseconds(Time.elapsed(issued, now)) / 1000
+      Log.warning("a pair offer from ${from} was refused: made ${age} s ago", [])
+      None
+    },
+    (None, _) -> None
+  }
+}
+
+/// Answers an offer that the edge brings. When the answer does not get there, the member is where it
+/// was, and home goes back to there too.
+answerRelayed[Deciding](Wire.PairOffer relayed, Instant now) {
+  home = State.get()
+  offer = PairMessage.relayedTo(home.settings.publicKey, relayed)
+  answered = Monad.flatMap(offer, (one) ->
+    Functor.map(answer(one, ThroughTheEdge, now), (given) -> (one.from, given))
+  )
+  Foldable.forEach(answered, ((member, (given, signature))) -> {
+    request = PairMessage.toAnswerRequest(relayed.offer, given, Some(signature))
+    before = Map.get(home.pairs, member)
+    after = Map.get(State.get().pairs, member)
+    Beside.begin(
+      Answering(relayed.offer),
+      () -> Outside.answer(request),
+      (outcome, _) -> match (outcome, before) {
+        (Err(error), Some(keys)) -> {
+          Log.info("a pair offer was not answered: ${Rpc.errorMessage(error)}", [])
+          if Map.get(State.get().pairs, member) == after { _put(member, keys) }
+        },
+        else -> ()
+      }
+    )
+  })
+}
+
+/// Notes when the kernel had the keys that are new since `before`. No member hears of its key before
+/// that, and a handshake that was still made on the old one is earlier.
+Home placed(Home before, Home after, Instant now) {
+  pairs = Functor.map(Map.toArray(after.pairs), ((member, keys)) -> {
+    old = Functor.map(Map.get(before.pairs, member), (pair) -> pair.current)
+    trial = Functor.map(keys.trial, (one) ->
+      if old == Some(keys.current) { one } else { Trial(...one, since = now) }
+    )
+    (member, PairKeys(...keys, trial))
+  })
+  Home(...after, pairs = Map.fromArray(pairs))
+}
+
+/// Settles the keys on trial: with a handshake made on it a key is proven, and after three minutes
+/// without one the last that worked comes back. A home that has just started waits three minutes
+/// from then.
+settle[State<Home>, Log](Instant now) {
+  home = State.get()
+  Foldable.forEach(Map.toArray(home.pairs), ((member, keys)) ->
+    Foldable.forEach(keys.trial, (trial) -> {
+      handshake =
+        Monad.flatMap(Links.readingWith(home.links, member), (reading) -> reading.handshake)
+      if handshake > Some(trial.since) {
+        _put(member, PairKeys(...keys, proven = Some(keys.current), trial = None))
+      } else if Time.add(Ord.max(trial.since, home.started), patience) < now {
+        _put(member, PairKeys(...keys, current = trial.fallback, trial = None))
+        Log.warning(
+          "no handshake followed the new key with ${member}; back to the last one that worked",
+          []
+        )
+      }
+    })
+  )
+  // An offer this old is refused for its age.
+  State.update((before) ->
+    Home(...before, answered = Map.filter(before.answered, (_, at) -> Time.add(at, patience) > now))
+  )
+}
+
+_put[State<Home>](PublicKey member, PairKeys keys) {
+  State.update((home) -> Home(...home, pairs = Map.insert(home.pairs, member, keys)))
+}

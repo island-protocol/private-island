@@ -1,0 +1,79 @@
+/// The whole of home as one function: from what it knows and what just happened to what it knows
+/// next, what the callers are told, and what work begins beside.
+
+import Island.Calls (Call, Callers, Origin, Told)
+import Island.Directory (LogDrain)
+import Island.Home.Beside (Deciding, Jobs, Secrets, Turn, Work)
+import Island.Home.Dialling
+import Island.Home.Directories
+import Island.Home.Home (Home)
+import Island.Home.Identity
+import Island.Home.Pairing
+import Island.Home.PublicAddress
+import Island.Home.Rosters
+import Island.Home.Served (HomeMethod)
+import Island.Home.TheEdge
+import Island.Links
+import Island.Methods
+import Island.Serving (Event)
+import Island.Streams
+import Lib.Rpc
+import Lib.WireGuard (Device)
+import Std.Log (Log)
+import Std.Time (Instant)
+
+/// What follows from an event.
+type Outcome(Home home, Array<Told> told, Array<Work> begun)
+
+Outcome step[Secrets, Log](Home home, Instant now, Event<Turn, HomeMethod> event) {
+  ((((), told), begun), after) = runState(home, () -> runState([], () ->
+    match Calls.collected(() -> _follow(event, now)) {
+      Jobs.start(work) -> State.update((all) -> all ++ [work])
+    }
+  ))
+  Outcome(home = after, told, begun)
+}
+
+/// The first turn.
+Turn start = Turn((now) -> {
+  Rosters.settle()
+  TheEdge.follow(now)
+})
+
+/// The turn that a look at home's WireGuard gives, once a second, with the keys that the log drain
+/// has by now. This is also how time passes here:
+/// everything that waits for a moment is looked at then.
+Turn looked(Device device, Option<LogDrain> drain) {
+  Turn((now) -> {
+    readings = Functor.map(device.peers, Links.readingOf)
+    (transitions, links) = Links.read(State.get().links, now, readings)
+    State.update((home) -> Home(...home, links, port = device.listenPort, drain))
+    Pairing.settle(now)
+    Dialling.goOn(now)
+    TheEdge.look(transitions, now)
+  })
+}
+
+_follow[Deciding, Callers](Event<Turn, HomeMethod> event, Instant now) {
+  match event {
+    Called(ticket, origin = Network(from, ...) as origin, method, request) -> {
+      caller = Identity.identify(State.get(), from)
+      call = Call(ticket, caller, now)
+      refusal = Methods.answer(method, call, Identity.standingOf(caller), request)
+      Foldable.forEach(refusal, (error) -> Log.info(
+        "${Methods.nameOf(method)} from ${Calls.nameOf(origin)}, refused: " ++
+          Rpc.errorMessage(error),
+        []
+      ))
+    },
+    Called(...) -> unreachable("home serves no socket of its own"),
+    Taken(ticket) ->
+      State.update((home) -> Home(...home, watchers = Streams.taken(home.watchers, ticket))),
+    Left(ticket) ->
+      State.update((home) -> Home(...home, watchers = Streams.left(home.watchers, ticket))),
+    Happened(Turn(take)) -> take(now)
+  }
+  PublicAddress.look(now)
+  TheEdge.publish(now)
+  Directories.show(now)
+}

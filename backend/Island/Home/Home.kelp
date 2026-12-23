@@ -1,0 +1,196 @@
+/// What home knows.
+///
+/// Home is the machine that the members reach all others through. It holds the rosters, agrees a key
+/// with each member, sees where everybody is and tells it signed. The edge brings home messages and
+/// is believed in none of them: each proves itself, or can do no more than be missing.
+
+import Island.Approval (Approved, SignedRoster, Trust)
+import Island.Calls (Ticket)
+import Island.Directory (Directory, LogDrain, Reader)
+import Island.EdgeKeys (EdgeKeys)
+import Island.HomeDialling (Round)
+import Island.Links (Links)
+import Island.Listing (Start)
+import Island.Roster (Member)
+import Island.Ssh.Ledger (Ledger)
+import Island.Streams (Streams)
+import Island.Watching (Watching)
+import Island.Wire
+import Lib.Ip (Endpoint, Ip, Prefix)
+import Lib.Key (Key)
+import Lib.X25519 (PrivateKey, PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Map (Map)
+import Std.Set (Set)
+import Std.SortedMap (SortedMap)
+import Std.Time (Duration, Instant)
+
+/// This is the truth, and the disk and home's WireGuard follow it (`Island.Home.Store` and
+/// `Island.Home.Peers`).
+type Home(
+  Settings settings,
+  Instant started,
+  /// The roster in force, and all that led to it.
+  Option<Approved> approved,
+  SortedMap<UInt64, SignedRoster> rosters,
+  /// Without lock keys nobody signs a roster, and these are the members that the edge names.
+  Array<Member> named,
+  /// The key of the link to each member.
+  Map<PublicKey, PairKeys> pairs,
+  /// The offers answered lately, by their one-time keys. None is answered twice.
+  Map<Bytes, Instant> answered,
+  /// What the interface showed last, and the port it listens on.
+  Links links,
+  UInt16 port,
+  /// Home's addresses on its own networks.
+  Array<Ip> addresses,
+  /// Home's address on the internet, and when to ask for it again.
+  Option<Endpoint> publicAddress,
+  Instant askAt,
+  Map<PublicKey, Report> reports,
+  /// The members that home is looking for on its own network.
+  Map<PublicKey, Round> rounds,
+  /// The keys that the log drain made, `None` until it has.
+  Option<LogDrain> drain,
+  /// The keys of home's own link to the edge.
+  EdgeKeys edgeKeys,
+  /// The stream on which the edge tells home of rosters and offers.
+  Watching edgeStream,
+  /// Where the edge last saw home.
+  Option<Wire.WatchHubResponse> sighted,
+  /// The directory that the edge was sent last, and when to send the same again.
+  Option<Directory> published,
+  Instant publishAt,
+  Streams<Watcher, Directory> watchers,
+  /// The SSH certificates that home issued, and the last list of those that count no more.
+  Ledger ledger,
+  Option<(Revocation, Wire.RevokedResponse)> revoked,
+  /// The work that is under way beside the owner.
+  Set<Duty> busy
+)
+
+/// What the operator configures, and the key of home's WireGuard.
+type Settings(
+  PrivateKey privateKey,
+  PublicKey publicKey,
+  Ip address,
+  /// What the apps call home, `None` for just that.
+  Option<String> name,
+  /// The island's own network.
+  Prefix island,
+  /// What members' names end in, `island`.
+  String domain,
+  Trust trust,
+  Machine edge,
+  /// The machines whose peers the host itself configures, the edge among them or not.
+  Array<Machine> machines,
+  /// Members that reach only home, by their names.
+  Map<String, Ip> limited,
+  Array<Offered> services,
+  /// The port that the home router forwards to WireGuard.
+  UInt16 publicPort,
+  /// How long the link to the edge stays on one key.
+  Duration rotation
+)
+
+type Machine(PublicKey publicKey, Ip address, Option<String> name)
+
+/// A service for everybody, and for the limited members that it names.
+type Offered(Ip address, String name, String url, Option<Array<String>> limited)
+
+/// The key that home shares with a member. A new member gets a random one, which nobody else has,
+/// so no handshake succeeds before the two have paired.
+type PairKeys(
+  Key current,
+  /// The last key that a handshake was made with.
+  Option<Key> proven,
+  /// There while no handshake has followed the current key.
+  Option<Trial> trial
+)
+
+type Trial(
+  /// The key to go back to.
+  Key fallback,
+  /// When the kernel had the new one. A later handshake is on it.
+  Instant since,
+  /// Whether the peer was added afresh with the key, so that every session on another one ended.
+  Bool isRestarted
+)
+
+/// What a device last said of itself.
+type Report(Array<Endpoint> candidates, Option<Start> start, Instant at)
+
+/// A stream of the directory. A device may have several, a command beside the member itself.
+type Watcher(PublicKey reader, Ticket ticket)
+
+/// What a list of revoked certificates says: their serials, and the hosts of the island.
+type Revocation(Array<UInt64> serials, Array<String> hosts)
+
+/// What home has others do. Each is under way once at a time.
+type Duty =
+  | FollowingEdge
+  | Rotating
+  | Publishing
+  | HandingOver
+  | AskingAddress
+  /// Answering the offer that the edge relayed under this number.
+  | Answering(UInt64)
+  | Certifying(Ticket)
+  | ListingRevoked(Ticket)
+
+/// Home where nobody is a member yet, and nothing is known of the world. It is about to open the
+/// stream from the edge.
+Home empty(Settings settings, EdgeKeys edgeKeys, Instant now) {
+  Home(
+    settings,
+    started = now,
+    approved = None,
+    rosters = Empty.empty(),
+    named = [],
+    pairs = Empty.empty(),
+    answered = Empty.empty(),
+    links = Empty.empty(),
+    port = 0,
+    addresses = [],
+    publicAddress = None,
+    askAt = now,
+    reports = Empty.empty(),
+    rounds = Empty.empty(),
+    drain = None,
+    edgeKeys,
+    edgeStream = Watching.opened(now),
+    sighted = None,
+    published = None,
+    publishAt = now,
+    watchers = Streams.every(Time.seconds(20)),
+    ledger = Empty.empty(),
+    revoked = None,
+    busy = Empty.empty()
+  )
+}
+
+/// Whether only a signed roster makes members.
+Bool isLockdown(Home home) {
+  !Array.isEmpty(home.settings.trust.genesis)
+}
+
+Array<Member> members(Home home) {
+  match home.approved {
+    Some(approved) if isLockdown(home) -> approved.signed.roster.members,
+    else -> if isLockdown(home) { [] } else { home.named }
+  }
+}
+
+/// The machines other than the edge, which may take part in direct links.
+Array<Machine> takingPart(Home home) {
+  Array.filter(home.settings.machines, (one) -> one.address != home.settings.edge.address)
+}
+
+/// How the directory looks to this device.
+Reader readerFor(Home home, PublicKey publicKey) {
+  addresses = Map.values(home.settings.limited)
+  limited = Array.filter(members(home), (member) -> Array.contains(addresses, member.address))
+  keys = Functor.map(limited, (member) -> member.publicKey)
+  Reader(publicKey, hub = home.settings.publicKey, limited = Set.fromArray(keys))
+}

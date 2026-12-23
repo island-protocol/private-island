@@ -1,0 +1,52 @@
+/// The methods of the protocol that home serves on its island address: who may call each, and what
+/// answers it.
+
+import Island.Calls (Call)
+import Island.Home.Beside (Deciding, Secrets)
+import Island.Home.Certificates
+import Island.Home.Directories
+import Island.Home.Home (Home)
+import Island.Home.Identity (Identity, Standing)
+import Island.Home.Pairing (Way)
+import Island.Home.Rosters
+import Island.Methods (Method)
+import Island.PairMessage
+import Island.Wire
+import Lib.Rpc (RpcError, Status)
+import Std.Log (Log)
+
+type HomeMethod = Method<Identity, Standing, Deciding>
+
+Array<HomeMethod> hub = [
+  // A roster proves itself, and home shows it to whoever can reach home.
+  Methods.unary(Wire.hubDeliver, _everybody, (_, request) -> Rosters.deliver(request)),
+  Methods.unary(Wire.hubCurrent, _everybody, (_, _) -> Rosters.current()),
+  Methods.unary(Wire.hubHistory, _everybody, (_, request) -> Rosters.history(request)),
+  Methods.unary(Wire.hubPair, [AsDevice], _pair),
+  Methods.unary(Wire.hubDirectory, [AsDevice], Directories.directory),
+  Methods.stream(Wire.hubWatchDirectory, [AsDevice], Directories.watch),
+  // Home and the edge are certified too, so these two look at the caller themselves.
+  Methods.later(Wire.hubCertify, _everybody, Certificates.certify),
+  Methods.later(Wire.hubRevoked, _everybody, (call, _) -> Certificates.revoked(call))
+]
+
+Array<Standing> _everybody = [AsDevice, AsAnother]
+
+Wire.HubPairResponse _pair[State<Home>, Secrets, Log, Fail<RpcError>](
+  Call<Identity> call,
+  Wire.HubPairRequest request
+) {
+  own = State.get().settings.publicKey
+  offer = Functor.map(request.offer, (message) ->
+    PairMessage.fromRequest(Identity.keyOf(call.caller), message)
+  )
+  answered = match offer {
+    Some(made) if made.to == own -> Pairing.answer(made, OverTheLink, call.now),
+    else -> None
+  }
+  match answered {
+    Some((answer, signature)) ->
+      Wire.HubPairResponse(answer = Some(PairMessage.toResponse(answer, Some(signature)))),
+    None -> Calls.refuse(FailedPrecondition, "the offer was refused")
+  }
+}

@@ -1,0 +1,60 @@
+/// Every certificate that home issued and that has not expired. From it follow the serial of the
+/// next one, since none is used twice, and which ones to revoke.
+
+import Island.SshIdentity (Holder, Issued)
+import Lib.Ssh (Kind)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Int
+import Std.Json (JsonError)
+import Std.Time (Instant)
+import Std.UInt64
+
+/// The newest certificate stays when it has expired, because its serial is used.
+opaque type Ledger(Array<Issued> issued)
+
+instance Empty<Ledger> {
+  empty() { Ledger(issued = []) }
+}
+
+instance Eq<Ledger>
+
+UInt64 nextSerial(Ledger ledger) {
+  1 + Foldable.fold(ledger.issued, 0, (highest, issued) -> Ord.max(highest, issued.serial))
+}
+
+/// Enters a certificate, and leaves out those that have expired.
+Ledger enter(Ledger ledger, Issued issued, Instant now) {
+  Ledger(issued = Array.filter(ledger.issued, (one) -> one.validUntil > now) ++ [issued])
+}
+
+/// The serials to revoke now.
+Array<UInt64> revoked(Ledger ledger, Array<Holder> holders, String domain, Instant now) {
+  SshIdentity.revoked(ledger.issued, holders, domain, now)
+}
+
+// As the Haskell agent writes `issued.json`, with times in seconds.
+type _Written(UInt64 serial, PublicKey holder, Kind kind, Array<String> principals, Int validBefore)
+
+/// Reads `issued.json`. Without it no certificate could be revoked, so one that does not read is no
+/// empty one.
+Ledger parse[Fail<JsonError>](String text) {
+  Array<_Written> written = Json.decode(text)
+  Ledger(issued = Functor.map(written, (one) -> Issued(
+    serial = one.serial,
+    holder = one.holder,
+    kind = one.kind,
+    principals = one.principals,
+    validUntil = Time.fromUnix(one.validBefore)
+  )))
+}
+
+String format(Ledger ledger) {
+  Json.encode(Functor.map(ledger.issued, (one) -> _Written(
+    serial = one.serial,
+    holder = one.holder,
+    kind = one.kind,
+    principals = one.principals,
+    validBefore = Time.toUnix(one.validUntil)
+  )))
+}

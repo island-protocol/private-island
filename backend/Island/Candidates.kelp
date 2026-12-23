@@ -1,0 +1,62 @@
+/// The local addresses at which devices on one network can reach each other.
+///
+/// Every device tells home which addresses it holds, and home passes them on, signed. What a device
+/// says is checked again wherever it arrives.
+
+import Lib.Ip (Endpoint, Ip, Prefix)
+import Std.Array
+import Std.Set
+
+/// The most that one device may report.
+Int most = 8
+
+/// The candidates that may be believed, each once: addresses of local networks, outside the
+/// island's own, with a port.
+Array<Endpoint> accepted(Prefix island, Array<Endpoint> offered) {
+  believable = Array.filter(offered, (candidate) ->
+    candidate.port > 0 && isLocal(candidate.ip) && !Ip.contains(island, candidate.ip)
+  )
+  Array.slice(Set.toArray(Set.fromArray(believable)), 0, most)
+}
+
+/// The candidates of a device that holds these addresses and listens on this port.
+Array<Endpoint> held(Prefix island, UInt16 port, Array<Ip> addresses) {
+  accepted(island, Functor.map(addresses, (ip) -> Endpoint(ip, port)))
+}
+
+/// Whether a device may be reached here by others on its network: a private or link-local IPv4
+/// address, or a unique local or global IPv6 one.
+Bool isLocal(Ip ip) {
+  isPrivate(ip) || Ip.contains(_globalV6, ip)
+}
+
+/// Whether the address means nothing outside the network it is on.
+Bool isPrivate(Ip ip) {
+  Foldable.any(_privateNetworks, (network) -> Ip.contains(network, ip))
+}
+
+/// Whether two addresses are likely on one network: they share a /24, or a /64 in IPv6.
+Bool isNear(Ip one, Ip other) {
+  shared = Ip.prefix(one, if Ip.isV4(one) { 24 } else { 64 })
+  Foldable.any(shared, (network) -> Ip.contains(network, other))
+}
+
+/// The endpoint at which home saw a device, when it is one to try. A private one is no use unless
+/// the device reported it itself: it is the router's, seen from inside.
+Option<Endpoint> usableSighting(Endpoint seen, Array<Endpoint> reported) {
+  if isPrivate(seen.ip) && !Array.contains(reported, seen) { None } else { Some(seen) }
+}
+
+Array<Prefix> _privateNetworks = Functor.map(
+  ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7"],
+  _network
+)
+
+Prefix _globalV6 = _network("2000::/3")
+
+Prefix _network(String text) {
+  match Ip.parsePrefix(text) {
+    Some(network) -> network,
+    None -> unreachable("${text} is a network")
+  }
+}

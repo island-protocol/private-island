@@ -1,0 +1,53 @@
+/// What home's directory says of one device, and what a change in it means to the others.
+///
+/// A device that moved to another network, or started again without its peers, is not where its old
+/// link leads. Whoever reads that sends its traffic through home at once, instead of waiting for
+/// the link to fall silent.
+
+import Island.Candidates
+import Lib.Ip (Endpoint)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Set
+
+type Listing(
+  /// Where home sees the device.
+  Endpoint seen,
+  /// The local addresses it reported.
+  Array<Endpoint> candidates,
+  /// Which of its starts this is, `None` when it does not say.
+  Option<Start> start
+)
+
+/// Drawn at random by a device each time it starts without the peers it had.
+type Start(Bytes)
+
+/// Whether the device is on another network than before: its candidates differ, or its public
+/// address does. A report that is missing or comes for the first time says nothing, nor does a
+/// private address that home sees.
+Bool hasMoved(Listing before, Listing after) {
+  _haveChanged(before.candidates, after.candidates) || _isElsewhere(before.seen, after.seen)
+}
+
+/// Whether the device has started again since, and holds no session any more.
+Bool hasRestarted(Listing before, Listing after) {
+  before.start != None && after.start != None && before.start != after.start
+}
+
+/// The listing to compare the next one with: what the device left out this time is as it was.
+Listing remembered(Listing before, Listing after) {
+  Listing(
+    ...after,
+    candidates = if Array.isEmpty(after.candidates) { before.candidates } else { after.candidates },
+    start = if after.start == None { before.start } else { after.start }
+  )
+}
+
+Bool _haveChanged(Array<Endpoint> before, Array<Endpoint> after) {
+  !Array.isEmpty(before) && !Array.isEmpty(after) && Set.fromArray(before) != Set.fromArray(after)
+}
+
+Bool _isElsewhere(Endpoint before, Endpoint after) {
+  arePublic = !Candidates.isPrivate(before.ip) && !Candidates.isPrivate(after.ip)
+  arePublic && before.ip != after.ip
+}

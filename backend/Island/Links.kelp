@@ -1,0 +1,155 @@
+/// Which links are alive, worked out from readings of a WireGuard interface.
+///
+/// WireGuard announces nothing about handshakes, so one task reads the interface and this turns two
+/// readings into what changed between them. Nothing else looks at handshakes.
+
+import Lib.Ip (Endpoint)
+import Lib.WireGuard (Peer)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Map (Map)
+import Std.Time (Duration, Instant)
+
+/// A peer as one reading shows it.
+type Reading(PublicKey peer, Option<Endpoint> endpoint, Option<Instant> handshake)
+
+/// What a reading brought to light about a peer.
+type Transition(PublicKey peer, Change change)
+
+type Change =
+  | MovedTo(Endpoint)
+  | Handshook(Instant)
+  | CameAlive
+  /// No handshake for `silence`.
+  | WentSilent
+  /// The peer is gone, or its endpoint: nothing known of where it is holds any longer.
+  | Forgotten
+
+/// Every link as last read.
+opaque type Links(Map<PublicKey, _Link> byPeer)
+
+type _Link(Reading reading, Standing standing)
+
+/// How a link is doing, and since when: the last handshake, or the moment from which it has been
+/// waiting for a first one.
+type Standing(Life life, Instant since)
+
+type Life =
+  | Alive
+  /// No handshake yet, and still time for one.
+  | Waiting
+  | Silent
+
+/// WireGuard rejects a session that has gone this long without a handshake.
+Duration silence = Time.seconds(180)
+
+/// What WireGuard says of a peer that matters here.
+Reading readingOf(Peer peer) {
+  Reading(peer = peer.publicKey, endpoint = peer.endpoint, handshake = peer.handshake)
+}
+
+/// The transitions that a new reading of the whole interface shows, each reported once.
+(Array<Transition>, Links) read(Links links, Instant now, Array<Reading> readings) {
+  after = Map.fromArray(Functor.map(readings, (reading) ->
+    (reading.peer, _linkOf(Map.get(links.byPeer, reading.peer), now, reading))
+  ))
+  seen = Monad.flatMap(Map.toArray(after), ((peer, link)) -> {
+    changes = _changesBetween(Map.get(links.byPeer, peer), link)
+    Functor.map(changes, (change) -> Transition(peer, change))
+  })
+  gone = Array.filter(Map.keys(links.byPeer), (peer) -> !Map.contains(after, peer))
+  forgotten = Functor.map(gone, (peer) -> Transition(peer, change = Forgotten))
+  (seen ++ forgotten, Links(byPeer = after))
+}
+
+/// What the last reading showed of every peer.
+Array<Reading> readings(Links links) {
+  Functor.map(Map.values(links.byPeer), (link) -> link.reading)
+}
+
+/// The same of one, `None` when the interface does not have it.
+Option<Reading> readingWith(Links links, PublicKey peer) {
+  Functor.map(Map.get(links.byPeer, peer), (link) -> link.reading)
+}
+
+/// How the link to a peer is doing, `None` when the interface does not have the peer.
+Option<Standing> standingOf(Links links, PublicKey peer) {
+  Functor.map(Map.get(links.byPeer, peer), (link) -> link.standing)
+}
+
+/// Whether a handshake is recent enough to carry traffic.
+Bool isFresh(Option<Instant> handshake, Instant now) {
+  Foldable.any(handshake, (at) -> now < Time.add(at, silence))
+}
+
+/// Whether the peer was heard. Every handshake counts, not only one that ends a silence: a link that
+/// starts over between two readings seems never to have been silent.
+Bool isSignOfLife(Change change) {
+  match change {
+    MovedTo(_) | Handshook(_) | CameAlive -> True,
+    WentSilent | Forgotten -> False
+  }
+}
+
+/// Whether a call over the link that failed before could succeed now.
+Bool isEncouraging(Change change) {
+  match change {
+    CameAlive | MovedTo(_) -> True,
+    Handshook(_) | WentSilent | Forgotten -> False
+  }
+}
+
+_Link _linkOf(Option<_Link> before, Instant now, Reading reading) {
+  since = _silentSince(before, now, reading)
+  life = if isFresh(reading.handshake, now) {
+    Alive
+  } else if now < Time.add(since, silence) {
+    Waiting
+  } else {
+    Silent
+  }
+  _Link(reading, standing = Standing(life, since))
+}
+
+// A peer that is new, or was removed and added again, gets the whole time for its first handshake.
+Instant _silentSince(Option<_Link> before, Instant now, Reading reading) {
+  match (reading.handshake, before) {
+    (Some(at), _) if isFresh(reading.handshake, now) -> at,
+    (_, Some(link)) if !_isStartedOver(link.reading, reading) -> link.standing.since,
+    else -> now
+  }
+}
+
+// Whether the peer lost a handshake it had, as one that is removed and added again does.
+Bool _isStartedOver(Reading before, Reading after) {
+  match (before.handshake, after.handshake) {
+    (Some(old), Some(new)) -> new < old,
+    (Some(_), None) -> True,
+    (None, _) -> False
+  }
+}
+
+Array<Change> _changesBetween(Option<_Link> before, _Link after) {
+  life = Functor.map(before, (link) -> link.standing.life)
+  endpoint = Monad.flatMap(before, (link) -> link.reading.endpoint)
+  handshake = Monad.flatMap(before, (link) -> link.reading.handshake)
+  moved = match after.reading.endpoint {
+    Some(to) if endpoint != Some(to) -> [MovedTo(to)],
+    None if endpoint != None -> [Forgotten],
+    else -> []
+  }
+  handshook = match after.reading.handshake {
+    Some(at) if handshake != Some(at) -> [Handshook(at)],
+    else -> []
+  }
+  turned = match after.standing.life {
+    Alive if life != Some(Alive) -> [CameAlive],
+    Silent if life != Some(Silent) -> [WentSilent],
+    else -> []
+  }
+  moved ++ handshook ++ turned
+}
+
+instance Empty<Links> {
+  empty() { Links(byPeer = Empty.empty()) }
+}

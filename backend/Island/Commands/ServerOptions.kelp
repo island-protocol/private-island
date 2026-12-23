@@ -1,0 +1,151 @@
+/// What the `install` of both servers is told alike, and what a server's configuration makes of it.
+
+import Island.Commands.Install
+import Island.Commands.LockFolder
+import Island.Commands.Operator (Operator)
+import Island.Destination
+import Island.Digest (RosterDigest)
+import Island.LockKey (LockKey, Role)
+import Island.OwnTunnel (OwnPeer, OwnTunnel)
+import Island.Pool (Pool)
+import Island.Trouble (Trouble)
+import Lib.Flags (Detail, FromFlag)
+import Lib.Ip (Ip, Prefix)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Int
+import Std.String
+
+/// What has no usual value is asked for when it is missing, and is an `Option` until then.
+type ServerOptions(
+  String interface,
+  Option<Ip> hubAddress,
+  Option<Ip> edgeAddress,
+  Option<PublicKey> edgeKey,
+  /// Which key of the first ones is the recovery key says the roster. Scripts give it here too.
+  Option<String> recoveryKey,
+  Array<MachineOption> machines as "machine",
+  Option<Ip> poolFirst,
+  Option<Ip> poolLast,
+  Array<String> lockKeys as "lock-key",
+  UInt64 minRosterVersion,
+  Option<RosterDigest> rosterDigest,
+  Option<Prefix> tunnelAddress,
+  UInt16 listenPort,
+  String privateKeyFile,
+  Array<PeerOption> peers as "peer",
+  Bool runtime
+)
+
+Array<Detail> details = [
+  Flags.withDefault("interface", "island", "The WireGuard interface"),
+  Flags.about("hub-address", "The hub's island address"),
+  Flags.about("edge-address", "The edge's island address"),
+  Flags.about("edge-key", "The edge's WireGuard public key"),
+  Flags.about("recovery-key", "Taken and not used: the roster says which key it is"),
+  Flags.about("machine", "A peer the host declares, which island never removes"),
+  Flags.about("pool-first", "The first address given to devices"),
+  Flags.about("pool-last", "The last address given to devices"),
+  Flags.about("lock-key", "A trusted lock key, from the `FOLDER` that lock-keygen made"),
+  Flags.withDefault("min-roster-version", "0", "The lowest version of a roster to accept"),
+  Flags.about("roster-digest", "The SHA-256 of the first roster to accept, in hexadecimal"),
+  Flags.about(
+    "tunnel-address",
+    "Bring up the WireGuard interface with this address; else the host does"
+  ),
+  Flags.withDefault("listen-port", "51820", "The interface's WireGuard port"),
+  Flags.about("peer", "A peer the host declares, set when the interface lacks it"),
+  Flags.about("runtime", "Install until the next boot only")
+]
+
+/// A machine that the host declares: `ADDRESS=PUBLICKEY`.
+type MachineOption(Ip address, PublicKey publicKey)
+
+/// A peer of the tunnel. Only `allowed` may come twice.
+type PeerOption(OwnPeer)
+
+instance FromFlag<MachineOption> {
+  form(name) {
+    Flags.one(name, "ADDRESS=PUBLICKEY", (text) -> match String.splitOnce(text, "=") {
+      Some((address, key)) -> match (Ip.parse(address), X25519.parse(key)) {
+        (Some(ip), Some(publicKey)) -> Some(MachineOption(address = ip, publicKey)),
+        else -> None
+      },
+      None -> None
+    })
+  }
+}
+
+instance FromFlag<PeerOption> {
+  form(name) { Flags.one(name, "key=K,allowed=A/P[,endpoint=H:P][,psk=FILE][,keepalive=S]", _peer) }
+}
+
+/// What the configurations of both servers have alike.
+type Settled(
+  String interface,
+  Pool pool,
+  Array<LockKey> lockKeys,
+  Option<UInt64> minRosterVersion,
+  Option<RosterDigest> rosterDigest,
+  Option<OwnTunnel> tunnel
+)
+
+/// Asks for what is missing, reads the lock keys, and makes the tunnel's key when there is none.
+Settled settle[Operator, Go, Fail<Trouble>](ServerOptions options) {
+  Settled(
+    interface = options.interface,
+    pool = Pool(
+      first = Install.needed("pool-first", options.poolFirst),
+      last = Install.needed("pool-last", options.poolLast)
+    ),
+    lockKeys = Functor.map(options.lockKeys, (folder) -> LockFolder.read(folder, Device)),
+    minRosterVersion = Some(options.minRosterVersion),
+    rosterDigest = options.rosterDigest,
+    tunnel = Functor.map(options.tunnelAddress, (address) -> {
+      Operator.say("public key ${Install.publicKeyOf(options.privateKeyFile)}")
+      OwnTunnel(
+        privateKeyFile = options.privateKeyFile,
+        listenPort = options.listenPort,
+        address = Ip.address(address),
+        prefix = Ip.bits(address),
+        peers = Functor.map(options.peers, (option) -> {
+          PeerOption(peer) = option
+          peer
+        })
+      )
+    })
+  )
+}
+
+Option<PeerOption> _peer(String text) {
+  parts = Traversable.traverse(String.split(text, ","), (part) -> String.splitOnce(part, "="))
+  known = ["key", "allowed", "endpoint", "psk", "keepalive"]
+  Monad.flatMap(parts, (given) -> {
+    all = (String name) ->
+      Array.filterMap(given, ((label, value)) -> if label == name { Some(value) } else { None })
+    isKnown = Foldable.all(given, ((label, _)) -> Array.contains(known, label))
+    allowed = Traversable.traverse(all("allowed"), Ip.parsePrefix)
+    match (all("key"), allowed, _atMostOne(all("endpoint"), Destination.parse)) {
+      ([key], Some(allowedIps), Some(endpoint)) if isKnown -> match (
+        X25519.parse(key),
+        _atMostOne(all("psk"), Some),
+        _atMostOne(all("keepalive"), Int.parse)
+      ) {
+        (Some(publicKey), Some(presharedKeyFile), Some(persistentKeepalive)) -> Some(PeerOption(
+          OwnPeer(publicKey, allowedIps, endpoint, presharedKeyFile, persistentKeepalive)
+        )),
+        else -> None
+      },
+      else -> None
+    }
+  })
+}
+
+// `None` when the value does not read, or there are two.
+Option<Option<a>> _atMostOne(Array<String> values, Option<a> fn(String) parse) {
+  match values {
+    [] -> Some(None),
+    [only] -> Functor.map(parse(only), Some),
+    else -> None
+  }
+}

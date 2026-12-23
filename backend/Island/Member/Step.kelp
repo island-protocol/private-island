@@ -1,0 +1,180 @@
+/// The whole of a member or machine as one function: from what it knows and what just happened to
+/// what it knows next, and what it has others do.
+
+import Island.Calls (Call, Callers, Origin, Ticket, Told)
+import Island.Links (Change, Transition)
+import Island.Member.Beside (Deciding, Jobs, Secrets, Turn)
+import Island.Member.Neighbours
+import Island.Member.Node (Node, Stream)
+import Island.Member.Rosters
+import Island.Member.ToEdge
+import Island.Member.ToHome
+import Island.Member.Watches
+import Island.Methods (Method)
+import Island.PairMessage
+import Island.Roster (Member)
+import Island.Serving (Event)
+import Island.Wire
+import Lib.Ip (Ip)
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Peer)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+import Std.Set
+import Std.Time (Duration, Instant)
+
+type NodeMethod = Method<Option<Member>, Standing, Deciding>
+
+/// What the caller of a machine is.
+type Standing = AsMember | AsStranger
+
+/// A look that comes this much later than the one before says that the device slept in between, and
+/// so does one that comes earlier, with the clock set back. The system may say it too, or not be
+/// there to ask.
+Duration nap = Time.seconds(10)
+
+/// Two signs of a wake this close together are one.
+Duration sameWake = Time.seconds(5)
+
+/// What a machine serves on its island address.
+Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
+
+/// What follows from an event.
+(Array<Told>, Node) step[Jobs, Secrets, Log](
+  Node node,
+  Instant now,
+  Event<Turn, NodeMethod> event
+) {
+  ((_, told), after) = runState(node, () -> Calls.collected(() -> {
+    match event {
+      Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
+      Taken(_) | Left(_) -> (),
+      Happened(Turn(turn)) -> turn(now)
+    }
+    Neighbours.settle(now)
+  }))
+  Neighbours.tell(node, after)
+  (told, after)
+}
+
+/// The addresses that the device holds outside the island: at the start, and after every change of
+/// its networks.
+Turn networkIs(Array<Ip> addresses) {
+  Turn((now) -> {
+    State.update((node) -> Node(...node, addresses = Some(addresses)))
+    _startOver(now)
+  })
+}
+
+/// The system says that the device is awake again after a sleep.
+///
+/// Linux ends every WireGuard session when it goes to sleep, and does not begin a handshake within
+/// five seconds of the last. So when a look saw the wake a moment ago, the links start afresh once
+/// more. The calls begun then go on.
+Turn awoke = Turn((now) -> {
+  node = State.get()
+  if node.addresses != None {
+    Log.info("the device is awake", [])
+    if now < Time.add(node.began, sameWake) {
+      ToHome.restart(now)
+      ToEdge.restart(now)
+    } else {
+      _startOver(now)
+    }
+  }
+})
+
+/// The peers of the device's WireGuard, read once a second. This is also how time passes here:
+/// everything that waits for a moment is looked at then.
+Turn looked(Array<Peer> peers) {
+  Turn((now) -> {
+    before = State.get()
+    (transitions, links) = Links.read(before.links, now, Functor.map(peers, Links.readingOf))
+    State.update((node) -> Node(...node, peers, looked = now, links))
+    Neighbours.look(now)
+    isLate = now > Time.add(before.looked, nap) || now < before.looked
+    hasSlept = isLate && (now < before.began || now >= Time.add(before.began, sameWake))
+    if before.addresses != None {
+      if hasSlept {
+        Log.info("the device woke: starting its links over", [])
+        _startOver(now)
+      } else {
+        _lookAtLinks(transitions, now)
+      }
+    }
+  })
+}
+
+// At the start, after a sleep, and on another network nothing of what was is worth waiting for. The
+// edge puts its link back on the base key, the link to home starts afresh, and the streams are opened
+// again.
+_startOver[Deciding](Instant now) {
+  State.update((node) -> Node(...node, began = now))
+  Neighbours.tryAgain()
+  ToHome.restart(now)
+  ToEdge.rejoin(now)
+  Watches.open(FromHome, now)
+}
+
+_lookAtLinks[Deciding](Array<Transition> transitions, Instant now) {
+  node = State.get()
+  home = node.settings.hub.publicKey
+  about = (Bool fn(Transition) holds) -> Foldable.any(transitions, holds)
+  homeHasNews = about((one) -> one.peer == home && Links.isSignOfLife(one.change))
+  edgeHasNews = about((one) -> Node.isEdge(node, one.peer) && Links.isSignOfLife(one.change))
+  homeWentSilent = about((one) -> one.peer == home && one.change == WentSilent)
+  edgeWentSilent = about((one) -> Node.isEdge(node, one.peer) && one.change == WentSilent)
+  if about((one) -> Links.isEncouraging(one.change)) { Neighbours.tryAgain() }
+  ToHome.look(homeHasNews || edgeHasNews, homeWentSilent, now)
+  ToEdge.look(edgeHasNews, edgeWentSilent, now)
+  Watches.look(homeHasNews || edgeHasNews, now)
+}
+
+// ---------------------------------------------------------------------------
+// What a machine is asked
+
+_answer[Deciding, Callers](
+  Ticket ticket,
+  Origin origin,
+  NodeMethod method,
+  Bytes request,
+  Instant now
+) {
+  caller = match origin {
+    Network(from, ...) ->
+      Foldable.find(Rosters.members(State.get()), (member) -> member.address == from.ip),
+    OwnSocket -> None
+  }
+  standing = if caller == None { AsStranger } else { AsMember }
+  match Methods.answer(method, Call(ticket, caller, now), standing, request) {
+    Some(refusal) ->
+      Log.warning("a pair offer from ${Calls.nameOf(origin)} was refused: ${refusal.message}", []),
+    None -> ()
+  }
+}
+
+// A member offers its key over its link through home, or over the direct one it renews.
+Wire.MachinePairResponse _pair[Deciding, Fail<RpcError>](
+  Call<Option<Member>> call,
+  Wire.MachinePairRequest request
+) {
+  settings = State.get().settings
+  isLimited = match call.caller {
+    Some(member) -> Set.contains(settings.limited, member.address),
+    None -> False
+  }
+  if isLimited { Calls.refuse(PermissionDenied, "a limited member pairs only with the hub") }
+  offer = match (call.caller, request.offer) {
+    (Some(member), Some(message)) -> Some(PairMessage.fromRequest(member.publicKey, message)),
+    else -> None
+  }
+  answer = match offer {
+    Some(one) if one.to == settings.publicKey -> Neighbours.accept(one, call.now),
+    else -> None
+  }
+  match answer {
+    Some(given) -> Wire.MachinePairResponse(answer = Some(PairMessage.toResponse(given, None))),
+    None -> Calls.refuse(FailedPrecondition, "the offer was refused")
+  }
+}

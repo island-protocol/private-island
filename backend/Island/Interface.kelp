@@ -1,0 +1,72 @@
+/// The island's WireGuard interface as a server's owner keeps it: in line with its state, and what
+/// the callers are told in line with the interface.
+
+import Island.Calls (Delivery, Told)
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Device, DeviceChange, PeerChange, WireGuard)
+import Lib.X25519 (PrivateKey)
+import Std.Array
+import Std.Log (Log)
+import Std.Task
+import Std.Time
+
+/// An interface that has its private key.
+type KeyedDevice(PrivateKey privateKey, Device device)
+
+/// The interface as it is now, `None` and a line in the log when it does not read.
+Option<Device> read[WireGuard, Log](String interface) {
+  match WireGuard.read(interface) {
+    Ok(device) -> Some(device),
+    Err(error) -> {
+      Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
+      None
+    }
+  }
+}
+
+/// The interface once it is there with its private key. The host may still be making it when a
+/// program starts, and nothing announces a key.
+KeyedDevice whenKeyed[Async, WireGuard, Log](String interface) {
+  _whenKeyed(interface, False)
+}
+
+/// Makes the changes. `False` when the kernel refused, which the next look puts right.
+Bool change[WireGuard, Log](String interface, Array<PeerChange> peers) {
+  if Array.isEmpty(peers) {
+    True
+  } else {
+    match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
+      Ok(()) -> True,
+      Err(error) -> {
+        Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
+        False
+      }
+    }
+  }
+}
+
+/// What the callers may be told: no call was a success when the interface is not in line.
+Array<Told> honest(Array<Told> told, Bool isInLine) {
+  Functor.map(told, ((ticket, delivery)) -> match delivery {
+    Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
+    else -> (ticket, delivery)
+  })
+}
+
+RpcError _notInLine = RpcError(status = Internal, message = "WireGuard did not take the change")
+
+KeyedDevice _whenKeyed[Async, WireGuard, Log](String interface, Bool isTold) {
+  read = WireGuard.read(interface)
+  match read {
+    Ok(Device(privateKey = Some(privateKey), ...) as device) -> KeyedDevice(privateKey, device),
+    else -> {
+      reason = match read {
+        Err(error) -> WireGuard.errorMessage(error),
+        Ok(_) -> "it has no key"
+      }
+      if !isTold { Log.warning("waiting for ${interface}: ${reason}", []) }
+      Task.sleep(Time.seconds(1))
+      _whenKeyed(interface, True)
+    }
+  }
+}

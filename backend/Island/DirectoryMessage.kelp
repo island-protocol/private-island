@@ -1,0 +1,168 @@
+/// Home's directory as it travels: its bytes, and home's signature of them.
+
+import Island.Candidates
+import Island.Digest (RosterDigest)
+import Island.Directory (Directory, Heard, LogDrain, Seen, Service)
+import Island.HomeSignature (HomeSignature)
+import Island.Listing (Listing, Start)
+import Island.Network (DirectoryKey)
+import Island.Statement
+import Island.Wire
+import Lib.Ip (Endpoint, Prefix)
+import Lib.Protobuf
+import Lib.X25519
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Int
+import Std.Time (Instant)
+import Std.UInt16
+
+/// The bytes of a directory, to be signed.
+Bytes encode(Directory directory) {
+  Protobuf.encode(Wire.Directory(
+    issuedUnix = Time.toUnix(directory.issued),
+    seen = Functor.map(directory.seen, _fromSeen),
+    rosterVersion = directory.rosterVersion,
+    rosterDigest = match directory.roster {
+      Some(RosterDigest(digest)) -> digest,
+      None -> Empty.empty()
+    },
+    hubHost = getOr(Functor.map(directory.home, (home) -> Ip.format(home.ip)), ""),
+    hubPort = getOr(Functor.map(directory.home, (home) -> _wide(home.port)), 0),
+    heard = Functor.map(directory.heard, (one) -> Wire.Heard(
+      publicKey = X25519.format(one.publicKey),
+      handshakeUnix = getOr(Functor.map(one.handshake, Time.toUnix), 0)
+    )),
+    hubCandidates = Functor.map(directory.homeCandidates, toCandidate),
+    services = Functor.map(directory.services, (one) ->
+      Wire.Service(address = Ip.format(one.address), name = one.name, url = one.url)
+    ),
+    hubName = directory.homeName,
+    logDrain = Functor.map(directory.logDrain, (drain) ->
+      Wire.LogDrain(url = drain.url, x25519PublicKey = drain.x25519, kemPublicKey = drain.kem)
+    )
+  ))
+}
+
+/// What home signs of a directory.
+Bytes signedBytes(Bytes directory) {
+  Statement.about("directory", [directory])
+}
+
+Wire.SignedDirectory toWire(Bytes directory, HomeSignature signature) {
+  Wire.SignedDirectory(
+    directory,
+    ed25519Signature = signature.ed25519,
+    mlDsaSignature = signature.mlDsa
+  )
+}
+
+/// The directory in a message, `None` unless home signed it and it is current. An entry that does
+/// not read is left out, and so is a candidate that no device may believe.
+Option<Directory> verified(
+  DirectoryKey home,
+  Prefix island,
+  Instant now,
+  Wire.SignedDirectory signed
+) {
+  signature = HomeSignature(ed25519 = signed.ed25519Signature, mlDsa = signed.mlDsaSignature)
+  if HomeSignature.isSigned(home, signedBytes(signed.directory), signature) {
+    match _decode(island, signed.directory) {
+      Some(directory) if Directory.isCurrent(directory, now) -> Some(directory),
+      else -> None
+    }
+  } else {
+    None
+  }
+}
+
+Wire.Candidate toCandidate(Endpoint endpoint) {
+  Wire.Candidate(host = Ip.format(endpoint.ip), port = _wide(endpoint.port))
+}
+
+/// The candidates of a message that may be believed.
+Array<Endpoint> fromCandidates(Prefix island, Array<Wire.Candidate> candidates) {
+  Candidates.accepted(
+    island,
+    Array.filterMap(candidates, (candidate) -> _endpoint(candidate.host, candidate.port))
+  )
+}
+
+/// Which start of a device a message names, `None` when it is empty.
+Option<Start> startOf(Bytes start) {
+  if Bytes.isEmpty(start) { None } else { Some(Start(start)) }
+}
+
+Option<Directory> _decode(Prefix island, Bytes bytes) {
+  match try(() -> Protobuf.decode(bytes)) {
+    Ok(wire) -> Some(_fromWire(island, wire)),
+    Err(_) -> None
+  }
+}
+
+Directory _fromWire(Prefix island, Wire.Directory wire) {
+  Directory(
+    issued = Time.fromUnix(wire.issuedUnix),
+    seen = Array.filterMap(wire.seen, (one) -> _toSeen(island, one)),
+    heard = Array.filterMap(wire.heard, (one) ->
+      Functor.map(X25519.parse(one.publicKey), (publicKey) -> Heard(
+        publicKey,
+        handshake =
+          if one.handshakeUnix > 0 { Some(Time.fromUnix(one.handshakeUnix)) } else { None }
+      ))
+    ),
+    rosterVersion = wire.rosterVersion,
+    roster =
+      if Bytes.isEmpty(wire.rosterDigest) { None } else { Some(RosterDigest(wire.rosterDigest)) },
+    home = _endpoint(wire.hubHost, wire.hubPort),
+    homeCandidates = fromCandidates(island, wire.hubCandidates),
+    homeName = wire.hubName,
+    services = Array.filterMap(wire.services, (one) ->
+      Functor.map(Ip.parse(one.address), (address) ->
+        Service(address, name = one.name, url = one.url)
+      )
+    ),
+    logDrain = Functor.map(wire.logDrain, (drain) ->
+      LogDrain(url = drain.url, x25519 = drain.x25519PublicKey, kem = drain.kemPublicKey)
+    )
+  )
+}
+
+Wire.Seen _fromSeen(Seen seen) {
+  Listing(seen = endpoint, candidates, start) = seen.listing
+  Wire.Seen(
+    publicKey = X25519.format(seen.publicKey),
+    host = Ip.format(endpoint.ip),
+    port = _wide(endpoint.port),
+    candidates = Functor.map(candidates, toCandidate),
+    start = match start {
+      Some(Start(bytes)) -> bytes,
+      None -> Empty.empty()
+    }
+  )
+}
+
+Option<Seen> _toSeen(Prefix island, Wire.Seen wire) {
+  match (X25519.parse(wire.publicKey), _endpoint(wire.host, wire.port)) {
+    (Some(publicKey), Some(endpoint)) -> Some(Seen(
+      publicKey,
+      listing = Listing(
+        seen = endpoint,
+        candidates = fromCandidates(island, wire.candidates),
+        start = startOf(wire.start)
+      )
+    )),
+    else -> None
+  }
+}
+
+Option<Endpoint> _endpoint(String host, UInt32 port) {
+  match (Ip.parse(host), UInt16.fromInt(Int.fromUInt32(port))) {
+    (Some(ip), Some(number)) if number > 0 -> Some(Endpoint(ip, port = number)),
+    else -> None
+  }
+}
+
+UInt32 _wide(UInt16 number) {
+  Num.fromInt(Int.fromUInt16(number))
+}

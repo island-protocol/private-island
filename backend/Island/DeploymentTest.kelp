@@ -1,0 +1,57 @@
+/// The file in which an operator describes the island. It is the one of the protocol's vectors.
+
+import Island.Deployment (DeploymentError)
+import Island.Destination (Destination)
+import Island.LockKey (Role)
+import Island.Network (Network, NetworkError)
+import Island.Pool (Pool)
+import Island.TestKeys
+import Island.Vectors
+import Std.Json (Json)
+import Std.Map
+import Std.String
+
+itSaysWhoAndWhere[Test, Go]() {
+  network = match read(deployment()) {
+    Ok(network) -> network,
+    Err(error) -> unreachable("the vector's deployment is good, not ${error}")
+  }
+  Test.assertEqual(Destination(host = "203.0.113.10", port = 7443), network.edge.enrolment)
+  Test.assertEqual("10.20.0.0/24", "${network.subnet}")
+  Test.assertEqual(Pool(first = TestKeys.ip(10), last = TestKeys.ip(200)), network.pool)
+  Test.assertEqual(
+    [("phone", Device), ("recovery", Recovery)],
+    Functor.map(network.lockKeys, (key) -> (key.name, key.role))
+  )
+  Test.assertEqual(["server"], Functor.map(network.machines, (machine) -> machine.name))
+  Test.assertEqual(740, network.hub.port)
+}
+
+aMistakeNamesItsField[Test, Go]() {
+  Foldable.forEach(["hubAddress", "edgeKem", "poolLast", "rosterDigest"], (field) -> {
+    mistaken = Map.insert(deployment(), field, JsonString("10.20.0.01"))
+    match read(mistaken) {
+      Ok(_) -> unreachable("${field} may hold anything"),
+      Err(error) -> Test.assert(String.contains(Deployment.errorMessage(error), field))
+    }
+  })
+}
+
+whatIsNotSaidHasItsUsualValue[Test, Go]() {
+  short = Map.remove(Map.remove(deployment(), "machines"), "edgeName")
+  match read(short) {
+    Ok(network) -> Test.assertEqual(([], ""), (network.machines, network.edge.name)),
+    Err(error) -> unreachable("${error}")
+  }
+}
+
+Map.Map<String, Json> deployment[Go]() {
+  match Vectors.load().networkDescriptor.deployment {
+    JsonObject(fields) -> fields,
+    else -> unreachable("a deployment is an object")
+  }
+}
+
+Result<DeploymentError, Network> read(Map.Map<String, Json> fields) {
+  try(() -> Deployment.parse(Json.encode(JsonObject(fields))))
+}

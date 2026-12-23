@@ -1,0 +1,223 @@
+/// A helper for tests, whose files and system only remember. Home is device 1, the edge device 3 and
+/// this device number 10. Its time starts at `start`.
+
+import Island.Desktop.Helper (Delivery, Files, Helper, Interface, Settings, Ticket, Tunnel, User, Work)
+import Island.Desktop.News (News)
+import Island.Desktop.Reply (Reply)
+import Island.Desktop.Request (Request)
+import Island.Desktop.Step (Event)
+import Island.Desktop.Unguessable
+import Island.TestKeys
+import Island.TunnelConfig (TunnelConfig)
+import Lib.Key
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Json
+import Std.Log (Log)
+import Std.Map (Map)
+import Std.String
+import Std.Time (Instant)
+
+User alice = User(number = 1000)
+
+User bob = User(number = 1001)
+
+Settings settings = Settings(forgetAfter = Time.minutes(5), zone = Time.utc)
+
+Instant start = Time.fromUnix(1795700000)
+
+Instant later(Int seconds) {
+  Time.add(start, Time.seconds(seconds))
+}
+
+/// A configuration as the app writes it, with home at this host and these further peers.
+String configTo(String home, Array<Int> neighbours) {
+  """
+    [Interface]
+    PrivateKey = ${expose(X25519.formatPrivate(TestKeys.privateKey(10)))}
+    Address = 10.20.0.10/24
+    DNS = 10.20.0.1
+
+    [Peer]
+    PublicKey = ${TestKeys.publicKey(1)}
+    PresharedKey = ${expose(Key.format(TestKeys.sharedKey(1)))}
+    AllowedIPs = 10.20.0.0/24
+    Endpoint = ${home}:51820
+    PersistentKeepalive = 25
+
+    [Peer]
+    PublicKey = ${TestKeys.publicKey(3)}
+    PresharedKey = ${expose(Key.format(TestKeys.sharedKey(3)))}
+    AllowedIPs = 10.20.0.3/32
+    Endpoint = 203.0.113.10:51820
+    PersistentKeepalive = 25
+    """ ++
+    String.join(Functor.map(neighbours, _neighbour), "")
+}
+
+String config = configTo("192.0.2.1", [])
+
+/// The app's request to apply it.
+String applyCall = applyCallTo("192.0.2.1")
+
+String applyCallTo(String home) {
+  Json.encode((call = "apply", config = configTo(home, []), edge = "10.20.0.3"))
+}
+
+/// The interface of a running tunnel, whose peers all had their last handshake then.
+Interface interfaceOf(Tunnel tunnel, Option<Instant> handshake) {
+  Interface(
+    index = 5,
+    handshakes =
+      Map.fromArray(Functor.map(tunnel.config.peers, (peer) -> (peer.publicKey, handshake)))
+  )
+}
+
+// ---------------------------------------------------------------------------
+
+/// The helper with the machine around it.
+type Scene(
+  Helper helper,
+  Map<String, Bytes> files,
+  Option<Interface> interface,
+  /// What the system answers to work it refuses.
+  Option<String> refusal,
+  /// The work that the system was given, in short.
+  Array<String> works
+)
+
+type Told = (Ticket, Delivery)
+
+/// Runs the action on a machine where the helper has just started.
+a on[r](a fn[State<Scene>, r]() action) {
+  scene = Scene(
+    helper = Helper.starting(settings, start),
+    files = Empty.empty(),
+    interface = None,
+    refusal = None,
+    works = []
+  )
+  (result, _) = runState(scene, action)
+  result
+}
+
+/// What the connections are told when this happens, so many seconds after the start, until nothing
+/// more follows from it.
+Array<Told> happens[State<Scene>, Go](Int second, Event event) {
+  scene = State.get()
+  ((told, helper), files) = runState(scene.files, () -> Unguessable.run(() ->
+    match Step.step(scene.helper, later(second), scene.interface, event) {
+      Files.read(name) -> Ok(Functor.map(Map.get(State.get(), name), secret)),
+      Files.write(name, bytes) -> {
+        State.update((all) -> Map.insert(all, name, expose(bytes)))
+        Ok(())
+      },
+      Files.remove(name) -> {
+        State.update((all) -> Map.remove(all, name))
+        Ok(())
+      },
+      Files.append(name, line) -> {
+        State.update((all) ->
+          Map.update(all, name, (old) -> Some(getOr(old, Empty.empty()) ++ Bytes.fromString(line)))
+        )
+        Ok(())
+      },
+      Log.write(_, _, _) -> ()
+    }
+  ))
+  State.update((before) -> Scene(...before, helper, files))
+  match helper.work {
+    Some(work) -> told ++ happens(second, Worked(_perform(work))),
+    None -> told
+  }
+}
+
+// An interface that starts has had no handshake.
+Result<String, ()> _perform[State<Scene>](Work work) {
+  (name, interface) = match work {
+    Start(tunnel, ...) ->
+      ("start ${Array.length(tunnel.config.peers)}", Some(interfaceOf(tunnel, None))),
+    Stop(_) -> ("stop", None),
+    NamesToHome(_) -> ("names to home", State.get().interface),
+    NamesToNetwork(...) -> ("names to the network", State.get().interface)
+  }
+  State.update((scene) -> Scene(...scene, works = scene.works ++ [name]))
+  match State.get().refusal {
+    Some(why) -> Err(why),
+    None -> {
+      State.update((scene) -> Scene(...scene, interface))
+      Ok(())
+    }
+  }
+}
+
+/// Asks as this user, and gives the answer. The connection has the number 1.
+Reply asks[State<Scene>, Go](Int second, User user, Request request) {
+  told = happens(second, Asked(ticket = Ticket(1), user, request))
+  match answers(told, 1) {
+    [answer] -> answer,
+    else other -> unreachable("there are ${Array.length(other)} answers")
+  }
+}
+
+/// Applies the configuration with these neighbours as alice.
+Reply applies[State<Scene>, Go](Int second, Array<Int> neighbours) {
+  config = configTo("192.0.2.1", neighbours)
+  asks(second, alice, Apply(config, edge = Some("10.20.0.3")))
+}
+
+/// Opens a stream of news, on the connection with this number.
+Array<News> watches[State<Scene>, Go](Int second, User user, Int number) {
+  news(happens(second, Asked(ticket = Ticket(number), user, request = Watch)), number)
+}
+
+/// From now on the peers had their last handshake at that second.
+handshook[State<Scene>](Int second) {
+  State.update((scene) -> Scene(
+    ...scene,
+    interface = Functor.map(scene.interface, (interface) -> Interface(
+      ...interface,
+      handshakes = Functor.map(interface.handshakes, (_) -> Some(later(second)))
+    ))
+  ))
+}
+
+/// Somebody else removes the interface.
+loseInterface[State<Scene>]() {
+  State.update((scene) -> Scene(...scene, interface = None))
+}
+
+/// The system refuses all work with these words, or none.
+refuse[State<Scene>](Option<String> refusal) {
+  State.update((scene) -> Scene(...scene, refusal))
+}
+
+/// The work that the system was given since the last time this was asked.
+Array<String> works[State<Scene>]() {
+  State.modify((scene) -> (scene.works, Scene(...scene, works = [])))
+}
+
+/// The helper is stopped and started again. Its files and the interface stay.
+restart[State<Scene>](Int second) {
+  State.update((scene) -> Scene(...scene, helper = Helper.starting(settings, later(second))))
+}
+
+Array<Reply> answers(Array<Told> told, Int number) {
+  Array.filterMap(told, (one) -> match one {
+    (Ticket(to), Answer(reply)) if to == number -> Some(reply),
+    else -> None
+  })
+}
+
+Array<News> news(Array<Told> told, Int number) {
+  Array.filterMap(told, (one) -> match one {
+    (Ticket(to), Tell(what)) if to == number -> Some(what),
+    else -> None
+  })
+}
+
+String _neighbour(Int number) {
+  "\n[Peer]\nPublicKey = ${TestKeys.publicKey(number)}\nAllowedIPs = 10.20.0.${number}/32\n"
+}

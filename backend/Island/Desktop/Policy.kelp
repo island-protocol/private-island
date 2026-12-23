@@ -1,0 +1,23 @@
+/// The question that polkit asks before a lock key signs.
+
+/// The action's name, by which the helper asks and an administrator's rules decide.
+String action = "dev.island.sign"
+
+/// What polkit is told of it. The app says what is signed, and the user answers with their own
+/// password, every time: no answer is remembered.
+String text = """
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+  <policyconfig>
+    <vendor>island</vendor>
+    <action id="${action}">
+      <description>Sign a change to the island with this device's lock key</description>
+      <message>$(reason)</message>
+      <defaults>
+        <allow_any>auth_self</allow_any>
+        <allow_inactive>auth_self</allow_inactive>
+        <allow_active>auth_self</allow_active>
+      </defaults>
+    </action>
+  </policyconfig>
+  """

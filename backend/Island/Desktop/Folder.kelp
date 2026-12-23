@@ -1,0 +1,57 @@
+/// The helper's files, in a folder that only root can enter.
+
+import Island.Desktop.Helper (Files)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.String
+
+/// How large a log gets before it is put aside. So a user has two megabytes of it at most.
+Int fullLog = 1_000_000
+
+/// Handles `Files` in the folder.
+a run[Go, r](String folder, a fn[Files, r]() action) {
+  match action() {
+    Files.read(name) -> try(() -> _read("${folder}/${name}")),
+    Files.write(name, bytes) -> try(() -> {
+      _makeFolderOf(folder, name)
+      File.writePrivate("${folder}/${name}", expose(bytes))
+    }),
+    Files.remove(name) -> try(() -> _remove("${folder}/${name}")),
+    Files.append(name, line) -> try(() -> _append("${folder}/${name}", line))
+  }
+}
+
+Option<Secret<Bytes>> _read[Go, Fail<FileError>](String path) {
+  match try(() -> File.readBytes(path)) {
+    Ok(bytes) -> Some(secret(bytes)),
+    Err(FileNotFound(...)) -> None,
+    Err(error) -> fail(error)
+  }
+}
+
+// A name may have one folder in it.
+_makeFolderOf[Go, Fail<FileError>](String folder, String name) {
+  match String.splitOnce(name, "/") {
+    Some((inner, _)) -> File.createPrivateFolder("${folder}/${inner}"),
+    None -> ()
+  }
+}
+
+_remove[Go, Fail<FileError>](String path) {
+  match try(() -> File.remove(path)) {
+    Ok(()) | Err(FileNotFound(...)) -> (),
+    Err(error) -> fail(error)
+  }
+}
+
+_append[Go, Fail<FileError>](String path, String line) {
+  match File.info(path) {
+    Some(info) if info.size < fullLog -> File.append(path, line),
+    Some(_) -> {
+      File.writePrivate("${path}.1", File.readBytes(path))
+      File.writePrivate(path, Bytes.fromString(line))
+    },
+    None -> File.writePrivate(path, Bytes.fromString(line))
+  }
+}

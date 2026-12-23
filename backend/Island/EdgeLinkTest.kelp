@@ -1,0 +1,71 @@
+/// What a device proves with the keys of its link to the edge, as the protocol's SPEC.md states it
+/// under "Keys against a quantum adversary".
+
+import Island.EdgeLink (Rejoin)
+import Island.TestKeys
+import Lib.Key (Key)
+import Std.Array
+import Std.Test
+import Std.Time (Instant)
+
+aCallIsProvenForItsMethodAndLinkAlone[Test]() {
+  header = EdgeLink.callHeader(base, members, now)
+  Test.assert(EdgeLink.provesCall(base, members, now, header))
+  Test.assert(!EdgeLink.provesCall(base, "/island.v1.Island/Invite", now, header))
+  Test.assert(!EdgeLink.provesCall(TestKeys.sharedKey(9), members, now, header))
+  Test.assert(
+    !Foldable.any(["", ".", "1795700000.", "x.ff", header ++ "00"], (malformed) ->
+      EdgeLink.provesCall(base, members, now, malformed)
+    )
+  )
+}
+
+aCallIsGoodForTwoMinutesEitherWay[Test]() {
+  header = EdgeLink.callHeader(base, members, now)
+  accepted = Array.filter([-121, -120, 0, 120, 121], (seconds) ->
+    EdgeLink.provesCall(base, members, later(seconds), header)
+  )
+  Test.assertEqual([-120, 0, 120], accepted)
+}
+
+aRejoinNeedsTheDevicesOwnBaseKey[Test]() {
+  rejoin = EdgeLink.rejoin(base, TestKeys.publicKey(1), now, None)
+  another = Rejoin(...rejoin, publicKey = TestKeys.publicKey(2))
+  Test.assert(EdgeLink.isAcceptable(rejoin, base, now, None))
+  Test.assert(!EdgeLink.isAcceptable(rejoin, TestKeys.sharedKey(9), now, None))
+  Test.assert(!EdgeLink.isAcceptable(another, base, now, None))
+}
+
+aRejoinIsGoodForAMinuteEitherWay[Test]() {
+  rejoin = EdgeLink.rejoin(base, TestKeys.publicKey(1), now, None)
+  accepted = Array.filter([-61, -60, 60, 61], (seconds) ->
+    EdgeLink.isAcceptable(rejoin, base, later(seconds), None)
+  )
+  Test.assertEqual([-60, 60], accepted)
+}
+
+aRejoinIsTakenOnce[Test]() {
+  Test.forAll((Int seconds) -> {
+    last = later(seconds % 60)
+    rejoin = EdgeLink.rejoin(base, TestKeys.publicKey(1), now, None)
+    Test.assertEqual(now > last, EdgeLink.isAcceptable(rejoin, base, now, Some(last)))
+  })
+}
+
+rejoinsInOneSecondAreAllTaken[Test]() {
+  _ = Foldable.fold(Array.range(0, 5), None, (last, _) -> {
+    rejoin = EdgeLink.rejoin(base, TestKeys.publicKey(1), now, last)
+    Test.assert(EdgeLink.isAcceptable(rejoin, base, now, last))
+    Some(rejoin.issued)
+  })
+}
+
+Key base = TestKeys.sharedKey(1)
+
+String members = "/island.v1.Island/Members"
+
+Instant now = later(0)
+
+Instant later(Int seconds) {
+  Time.fromUnix(1795700000 + seconds)
+}

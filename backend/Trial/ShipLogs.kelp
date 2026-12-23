@@ -1,0 +1,70 @@
+/// Sends lines to home's log drain as an app does, for the machine test of the drain: no program of
+/// the island's command line ships logs. It asks home for its directory over the tunnel, seals the
+/// lines to the keys that this names, and sends them where it says.
+///
+///     trial-ship-logs <home's address> <file of the WireGuard key> <line>...
+
+import Island.Destination
+import Island.Sealed (Purpose)
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.MlKem (Encapsulated)
+import Lib.Protobuf
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Options, Security, SourcePort, Target)
+import Lib.Sealing
+import Lib.X25519 (PrivateKey)
+import Std.File
+import Std.Process
+import Std.String
+import Std.Time
+
+main[Go, Async]() {
+  Trouble.runProgram(() -> match Process.arguments() {
+    [home, keyFile, ...lines] -> {
+      text = Trouble.withFiles(() -> File.read(keyFile))
+      key = _found(X25519.parsePrivate(secret(String.trim(text))), "${keyFile} holds no key")
+      Trouble.saying(Rpc.errorMessage, () -> _ship(home, key, lines))
+    },
+    else -> Trouble.trouble("usage: trial-ship-logs <address> <key file> <line>...")
+  })
+}
+
+_ship[Go, Async, Fail<RpcError>](String home, PrivateKey key, Array<String> lines) {
+  request = Wire.HubDirectoryRequest(candidates = [], start = Empty.empty())
+  answer = Client.connect(_at(Host(host = home, port = 740)), (connection) ->
+    Client.call(connection, Wire.hubDirectory, request, _briefly)
+  )
+  Wire.SignedDirectory(directory, ...) = _there(answer.directory)
+  Wire.Directory told = mapError(
+    (error) -> RpcError(status = Rpc.DataLoss, message = Protobuf.errorMessage(error)),
+    () -> Protobuf.decode(directory)
+  )
+  Wire.LogDrain(url, x25519PublicKey, kemPublicKey) = _there(told.logDrain)
+  Encapsulated(secret = agreed, ciphertext) = MlKem.encapsulate(_there(MlKem.parse(kemPublicKey)))
+  own =
+    _there(Monad.flatMap(X25519.fromBytes(x25519PublicKey), (drain) -> X25519.agree(key, drain)))
+  batch = Protobuf.encode(Wire.LogBatch(lines))
+  sealed = Sealed.seal([agreed, own], Logs(X25519.publicOf(key)), Sealing.random(), batch)
+  place = _there(Destination.parse(getOr(String.stripPrefix(url, "http://"), url)))
+  _ = Client.connect(_at(Host(host = place.host, port = place.port)), (connection) -> Client.call(
+    connection,
+    Wire.logsShip,
+    Wire.ShipRequest(kemCiphertext = ciphertext, sealed),
+    _briefly
+  ))
+}
+
+Target _at(Address address) {
+  Target(address, security = Plaintext, source = AnyPort)
+}
+
+a _found[Fail<Trouble>](Option<a> value, String words) {
+  orFail(value, Trouble(words))
+}
+
+a _there[Fail<RpcError>](Option<a> value) {
+  orFail(value, RpcError(status = Rpc.DataLoss, message = "home's directory names no log drain"))
+}
+
+Options _briefly = Options(...Client.usual, deadline = Some(Time.seconds(10)))

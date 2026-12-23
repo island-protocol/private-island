@@ -1,0 +1,114 @@
+/// The network descriptor, its one encoding, and what a change of it says.
+
+import Island.Destination (Destination)
+import Island.Digest (NetworkDigest, RosterDigest)
+import Island.LockKey (LockKey, Role)
+import Island.Network (DirectoryKey, Edge, Hub, Machine, Network, NetworkError)
+import Island.NetworkChange
+import Island.Pool (Pool)
+import Island.TestKeys
+import Lib.Ip
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Test
+
+aDescriptorReadsBack[Test]() {
+  Test.assertEqual(Ok(network), read(encoded))
+  later = Network(...network, previous = Some(Network.digestOf(encoded)))
+  Test.assertEqual(Ok(later), read(Network.encode(later)))
+}
+
+anotherEncodingOfTheSameIsRefused[Test]() {
+  // A field with an unknown number, and the version written a second time.
+  Foldable.forEach([[0xF8, 0x01, 0x01], [0x08, 0x01]], (extra) ->
+    Test.assertEqual(Err(NotCanonical), read(encoded ++ Bytes.fromArray(extra)))
+  )
+}
+
+anotherVersionIsRefused[Test]() {
+  other = Bytes.fromArray([0x08, 2]) ++ Bytes.slice(encoded, 2, Bytes.length(encoded))
+  Test.assertEqual(Err(UnknownVersion(version = 2)), read(other))
+}
+
+brokenBytesNeverRead[Test]() {
+  Test.forAll((Int place) -> {
+    cut = Num.abs(place % Bytes.length(encoded))
+    Test.assertNotEqual(Ok(network), read(Bytes.slice(encoded, 0, cut)))
+  })
+}
+
+everyFieldMovesTheDigest[Test]() {
+  changed = [
+    Network(...network, floor = 4),
+    Network(...network, firstRoster = None),
+    Network(...network, machines = []),
+    Network(...network, lockKeys = Array.reverse(network.lockKeys)),
+    Network(...network, pool = Pool(...network.pool, last = TestKeys.ip(201))),
+    Network(...network, previous = Some(NetworkDigest(Bytes.slice(encoded, 0, 32))))
+  ]
+  digests = Functor.map([network] ++ changed, (one) -> Network.digestOf(Network.encode(one)))
+  Foldable.forEach(Array.indexed(digests), ((index, digest)) ->
+    Test.assertEqual(Some(index), Array.findIndex(digests, (other) -> other == digest))
+  )
+}
+
+aChangeIsToldInPlainWords[Test]() {
+  told = (Network after) -> NetworkChange.between(network, after)
+  machines = [Machine(name = "nas", address = TestKeys.ip(5), publicKey = TestKeys.publicKey(5))]
+  edge = Edge(...network.edge, name = "gateway", certificate = Empty.empty())
+  Test.assertEqual([], told(Network(...network, previous = Some(Network.digestOf(encoded)))))
+  Test.assertEqual(
+    ["Adds machine nas · 10.20.0.5", "Removes machine server · 10.20.0.2"],
+    told(Network(...network, machines))
+  )
+  Test.assertEqual(
+    ["Replaces the edge's certificate", "Renames the edge to gateway"],
+    told(Network(...network, edge))
+  )
+  Test.assertEqual(
+    ["Changes the roster a new device starts from"],
+    told(Network(...network, floor = 9))
+  )
+}
+
+onlyWhatADescriptorSaysMakesItAnother[Test]() {
+  Test.assert(
+    NetworkChange.isSame(network, Network(...network, previous = Some(Network.digestOf(encoded))))
+  )
+  Test.assert(!NetworkChange.isSame(network, Network(...network, floor = 9)))
+}
+
+Network network = Network(
+  hub = Hub(
+    publicKey = TestKeys.publicKey(1),
+    address = TestKeys.ip(1),
+    port = 740,
+    directoryKey = DirectoryKey(ed25519 = phone.ed25519, mlDsa = phone.mlDsa)
+  ),
+  edge = Edge(
+    publicKey = TestKeys.publicKey(3),
+    address = TestKeys.ip(3),
+    name = "edge",
+    wireGuardPort = 51820,
+    port = 7400,
+    enrolment = Destination(host = "203.0.113.10", port = 7443),
+    certificate = Bytes.fromString("certificate"),
+    kem = Bytes.fromArray(Array.repeat(7, 1184))
+  ),
+  machines =
+    [Machine(name = "server", address = TestKeys.ip(2), publicKey = TestKeys.publicKey(2))],
+  subnet = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
+  pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(200)),
+  lockKeys = [phone, TestKeys.signer(12, "recovery", Recovery).key],
+  floor = 3,
+  firstRoster = Some(RosterDigest(Bytes.fromArray(Array.repeat(9, 32)))),
+  previous = None
+)
+
+LockKey phone = TestKeys.signer(11, "phone", Device).key
+
+Bytes encoded = Network.encode(network)
+
+Result<NetworkError, Network> read(Bytes bytes) {
+  try(() -> Network.decode(bytes))
+}

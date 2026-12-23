@@ -1,0 +1,38 @@
+/// The addresses that joining devices are given.
+
+import Lib.Ip (Ip)
+import Std.Set (Set)
+
+/// From the first address to the last, both included.
+type Pool(Ip first, Ip last)
+
+type PoolError = OutsidePool | AddressTaken
+
+Bool contains(Pool pool, Ip ip) {
+  pool.first <= ip && ip <= pool.last
+}
+
+/// The lowest address that is not taken, `None` when all are.
+Option<Ip> firstFree(Pool pool, Set<Ip> taken) {
+  _freeFrom(pool.first, pool, taken)
+}
+
+/// The address itself, when a device may have it.
+Ip claim[Fail<PoolError>](Pool pool, Set<Ip> taken, Ip ip) {
+  if !contains(pool, ip) { fail(OutsidePool) }
+  if Set.contains(taken, ip) { fail(AddressTaken) }
+  ip
+}
+
+Option<Ip> _freeFrom(Ip ip, Pool pool, Set<Ip> taken) {
+  if !contains(pool, ip) {
+    None
+  } else if Set.contains(taken, ip) {
+    match Ip.next(ip) {
+      Some(following) -> _freeFrom(following, pool, taken),
+      None -> None
+    }
+  } else {
+    Some(ip)
+  }
+}

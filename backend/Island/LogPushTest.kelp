@@ -1,0 +1,50 @@
+/// How a device's lines reach the log store.
+
+import Island.LogPush (Labels, Push, Stream)
+import Std.Json
+import Std.Time (Instant)
+
+linesKeepTheirTimesAndTheirFollowers[Test]() {
+  Test.assertEqual(
+    [
+      ("1796720400000000000", "2026-12-08T09:00:00Z tunnel follow: an hour ago"),
+      ("1796720400000000000", "  and its second line")
+    ],
+    valuesOf(["2026-12-08T09:00:00Z tunnel follow: an hour ago", "  and its second line", ""])
+  )
+}
+
+everyPlatformsTimesAreRead[Test]() {
+  mac = "2026-12-08T11:59:00.250+02:00 tunnel follow: up"
+  Test.assertEqual([("1796723940250000000", mac)], valuesOf([mac]))
+}
+
+aClockAheadIsTakenAsNow[Test]() {
+  ahead = "2027-01-01T00:00:00Z tunnel follow: a clock ahead"
+  Test.assertEqual([("1796724000000000000", ahead)], valuesOf([ahead]))
+}
+
+linesTheStoreWouldRefuseAreLeftOut[Test]() {
+  Test.assertEqual(Push(streams = []), pushed(["2026-11-20T10:00:00Z tunnel follow: long ago"]))
+}
+
+thePushIsTheStoresJson[Test]() {
+  Test.assertEqual(
+    "{\"streams\":[{\"stream\":{\"job\":\"island-devices\",\"device\":\"mac\"},\"values\":[[\"1796724000000000000\",\"up\"]]}]}",
+    Json.encode(pushed(["up"]))
+  )
+}
+
+// Ten in the morning.
+Instant now = Time.fromUnix(1796724000)
+
+Push pushed(Array<String> lines) {
+  LogPush.of("mac", now, lines)
+}
+
+Array<(String, String)> valuesOf(Array<String> lines) {
+  match pushed(lines) {
+    Push(streams = [Stream(values, ...)]) -> values,
+    else -> []
+  }
+}

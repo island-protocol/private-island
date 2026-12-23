@@ -1,0 +1,49 @@
+/// Sealed messages.
+
+import Island.Sealed (Purpose)
+import Island.TestKeys
+import Lib.Key (Key)
+import Lib.Sealing (Nonce)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Test
+
+aSealOpensForItsPurposeAlone[Test]() {
+  ours = Logs(TestKeys.publicKey(1))
+  purposes = [EnrolRequest, EnrolReply, ours, Logs(TestKeys.publicKey(2))]
+  logs = Sealed.seal([shared], ours, nonce, message)
+  opened = Functor.map(purposes, (purpose) -> Sealed.open([shared], purpose, logs))
+  Test.assertEqual([None, None, Some(message), None], opened)
+}
+
+everySecretIsNeededInItsOrder[Test]() {
+  other = TestKeys.sharedKey(9)
+  both = Sealed.seal([shared, other], EnrolRequest, nonce, message)
+  Test.assertEqual(Some(message), Sealed.open([shared, other], EnrolRequest, both))
+  Test.assertEqual(None, Sealed.open([other, shared], EnrolRequest, both))
+  Test.assertEqual(None, Sealed.open([shared], EnrolRequest, both))
+}
+
+anyChangedByteIsNoticed[Test]() {
+  bytes = Sealed.seal([shared], EnrolRequest, nonce, message)
+  Foldable.forEach(Array.range(0, Bytes.length(bytes)), (index) -> {
+    changed = Functor.map(Array.indexed(Bytes.toArray(bytes)), ((at, byte)) ->
+      if at == index { byte + 1 } else { byte }
+    )
+    Test.assertEqual(None, Sealed.open([shared], EnrolRequest, Bytes.fromArray(changed)))
+    Test.assertEqual(None, Sealed.open([shared], EnrolRequest, Bytes.slice(bytes, 0, index)))
+  })
+}
+
+anyMessageComesBack[Test]() {
+  Test.forAll((Bytes text) -> {
+    opened = Sealed.open([shared], EnrolReply, Sealed.seal([shared], EnrolReply, nonce, text))
+    Test.assertEqual(Some(text), opened)
+  })
+}
+
+Key shared = TestKeys.sharedKey(1)
+
+Nonce nonce = TestKeys.found(Sealing.parse(Bytes.fromArray(Array.repeat(7, 12))))
+
+Bytes message = Bytes.fromString("a device's name and its code")

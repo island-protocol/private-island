@@ -1,0 +1,81 @@
+/// The log that the helper keeps for each user: what the tunnel did, and what the app says it did.
+/// The app reads it, shows it and sends it home, so its lines have the form of the app's own.
+
+import Island.Desktop.Helper (Callers, Delivery, Files, Helper, User)
+import Island.Desktop.News
+import Std.File
+import Std.Log (Log)
+import Std.Map
+import Std.String
+import Std.Time (Instant, Zone)
+
+type Kind = Information | Failure
+
+/// Writes what the helper itself did, and tells the user's apps.
+note[State<Helper>, Callers, Files, Log](
+  User user,
+  String category,
+  Kind kind,
+  String message,
+  Instant now
+) {
+  line = _write(user, "tunnel", category, kind, message, now)
+  tell(News.Log(line), Some(user))
+}
+
+/// Writes what the app did.
+fromApp[State<Helper>, Files, Log](
+  User user,
+  String category,
+  Kind kind,
+  String message,
+  Instant now
+) {
+  _ = _write(user, "app", category, kind, message, now)
+}
+
+/// The whole log of the user, the part that was put aside first.
+String read[Files](User user) {
+  part = (String name) -> match Files.read(name) {
+    Ok(Some(bytes)) -> getOr(String.fromBytes(expose(bytes)), ""),
+    else -> ""
+  }
+  part("${_file(user)}.1") ++ part(_file(user))
+}
+
+/// Tells the news to everyone who watches, or to one user's apps.
+tell[State<Helper>, Callers](News.News news, Option<User> only) {
+  watchers = Map.filter(State.get().watchers, (_, user) -> only == None || only == Some(user))
+  Foldable.forEach(Map.keys(watchers), (ticket) -> Callers.tell(ticket, Tell(news)))
+}
+
+String _write[State<Helper>, Files, Log](
+  User user,
+  String origin,
+  String category,
+  Kind kind,
+  String message,
+  Instant now
+) {
+  failed = if kind == Failure { " error" } else { "" }
+  // One entry is one line, whatever the app puts in it.
+  said = String.replace("${origin} ${category}${failed}: ${message}", "\n", " ")
+  line = "${_clock(now, State.get().settings.zone)} ${said}"
+  Log.info(said, [("user", "${user}")])
+  match Files.append(_file(user), "${line}\n") {
+    Ok(()) -> (),
+    Err(error) -> Log.error("the log was not written: ${File.errorMessage(error)}", [])
+  }
+  line
+}
+
+// The local time to the millisecond.
+String _clock(Instant now, Zone zone) {
+  whole = Time.fromUnix(Time.toUnix(now))
+  part = Time.milliseconds(Time.toMilliseconds(Time.elapsed(whole, now)))
+  Time.formatIn(Time.add(whole, part), zone)
+}
+
+String _file(User user) {
+  "log-${user}"
+}

@@ -1,0 +1,74 @@
+/// The state that the Haskell helper left is this one's, and the reverse: the files have the same
+/// names, and the same bytes in them.
+
+import Island.Desktop.Folder
+import Island.Desktop.Helper (Files, Secrets)
+import Island.Desktop.Keys
+import Island.Desktop.Kept
+import Island.Desktop.Message (Binary)
+import Island.Desktop.Reply (Halves, Reply)
+import Island.Desktop.TestHelper
+import Island.Desktop.Unguessable
+import Island.TestKeys
+import Lib.Ed25519
+import Lib.Key (Key)
+import Lib.MlDsa
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+
+whatTheHaskellHelperLeftIsRead[Test, Go]() {
+  (isOn, kept, lock) = inFolder((folder) -> {
+    File.write("${folder}/wanted-1000", "off")
+    File.createFolder("${folder}/secrets-1000")
+    File.write("${folder}/${pairFile}", "a secret")
+    File.writeBytes("${folder}/lock-1000", seeds)
+    user = TestHelper.alice
+    (Kept.isOn(user), Kept.read(user, "pair/1"), Keys.lockKey(user))
+  })
+  Test.assert(!isOn)
+  Test.assertEqual(Reply.Kept(value = Some("a secret")), kept)
+  Test.assertEqual(Reply.Lock(lock = Some(halves)), lock)
+}
+
+theHaskellHelperReadsWhatThisOneLeaves[Test, Go]() {
+  (files, lock) = inFolder((folder) -> {
+    user = TestHelper.alice
+    _ = Kept.turn(user, False)
+    off = File.read("${folder}/wanted-1000")
+    _ = Kept.turn(user, True)
+    _ = Kept.write(user, "pair/1", secret("a secret"))
+    _ = Unguessable.run(() -> Keys.makeLockKey(user))
+    kept = (off, File.read("${folder}/wanted-1000"), File.read("${folder}/${pairFile}"))
+    (kept, Bytes.length(File.readBytes("${folder}/lock-1000")))
+  })
+  Test.assertEqual(("off", "on", "a secret"), files)
+  Test.assertEqual(64, lock)
+}
+
+// The app's key `pair/1`, in the digits of its bytes.
+String pairFile = "secrets-1000/706169722f31"
+
+// A lock key is kept as its two seeds, the one of Ed25519 first.
+Bytes seeds = Bytes.fromArray(Array.repeat(1, 32) ++ Array.repeat(2, 32))
+
+Halves halves = Halves(
+  ed25519 = Binary(Ed25519.toBytes(Ed25519.publicOf(Ed25519.fromSeed(seed(1))))),
+  mlDsa = Binary(MlDsa.toBytes(mlDsaOf(seed(2))))
+)
+
+MlDsa.PublicKey mlDsaOf(Key from) {
+  (_, public) = MlDsa.fromSeed(from)
+  public
+}
+
+Key seed(Byte each) {
+  TestKeys.found(Key.fromBytes(secret(Bytes.fromArray(Array.repeat(each, 32)))))
+}
+
+a inFolder[Go](a fn[Go, Files, Fail<FileError>](String) action) {
+  match try(() -> File.temporary((folder) -> Folder.run(folder, () -> action(folder)))) {
+    Ok(result) -> result,
+    Err(error) -> unreachable(File.errorMessage(error))
+  }
+}

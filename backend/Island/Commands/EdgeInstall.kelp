@@ -1,0 +1,97 @@
+/// `island-coordinator install`: the coordinator on a machine without NixOS.
+
+import Island.Commands.Install (Unit)
+import Island.Commands.Operator (Operator)
+import Island.Commands.ServerOptions
+import Island.Coordinator.Config (Written, WrittenEnrolment, WrittenMachine)
+import Island.Trouble (Trouble)
+import Lib.Command (Commands)
+import Lib.Flags (Detail)
+import Lib.Ip (Ip)
+import Lib.X25519 (PublicKey)
+import Std.Json
+
+type Installing(
+  ServerOptions.ServerOptions server,
+  Option<PublicKey> hubKey,
+  Option<String> edgeHost,
+  UInt16 edgePort,
+  Int prefix,
+  Option<String> dns,
+  UInt16 listen,
+  UInt16 agentListen,
+  Option<String> hubPskFile,
+  Ip enrolmentHost,
+  UInt16 enrolmentPort,
+  Bool noTls,
+  Option<String> network
+)
+
+Array<Detail> details =
+  ServerOptions.details ++
+  [
+    Flags.withDefault("private-key-file", "/etc/island/coordinator.key", "Made when missing"),
+    Flags.about("hub-key", "The hub's WireGuard public key"),
+    Flags.about("edge-host", "This machine's public address, where members reach its WireGuard"),
+    Flags.withDefault("edge-port", "51820", "Its public WireGuard port"),
+    Flags.withDefault("prefix", "24", "How many `BITS` the island's addresses share"),
+    Flags.about("dns", "The resolver that members use while connected"),
+    Flags.withDefault("listen", "7400", "The port for members"),
+    Flags.withDefault("agent-listen", "7401", "The port for the hub's agent"),
+    Flags.about("hub-psk-file", "The `FILE` with the pre-shared key of the hub's peer"),
+    Flags.withDefault("enrolment-host", "0.0.0.0", "Where devices enrol, in public"),
+    Flags.withDefault("enrolment-port", "7443", "The port for that"),
+    Flags.about("no-tls", "Serve enrolment without TLS"),
+    Flags.about("network", "The network `FILE`, in the app's form, for devices with an invitation")
+  ]
+
+Unit unit = Unit(
+  name = "island-coordinator",
+  description = "The island's coordinator",
+  folder = "island",
+  sharedFolder = None,
+  keepsRuntime = False,
+  capabilities = ["CAP_NET_ADMIN"],
+  memoryMax = None,
+  config = "/etc/island/coordinator.json"
+)
+
+run[Operator, Commands, Go, Fail<Trouble>](Installing installing) {
+  Install.install(unit, Json.encode(configuration(installing)), installing.server.runtime)
+}
+
+/// The configuration that the options say, with what is missing asked of the operator.
+Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
+  server = installing.server
+  secured = (String path) -> if installing.noTls { None } else { Some(path) }
+  Written(
+    ...ServerOptions.settle(server),
+    hub = WrittenMachine(
+      address = Install.needed("hub-address", server.hubAddress),
+      publicKey = Install.needed("hub-key", installing.hubKey)
+    ),
+    edge = WrittenMachine(
+      address = Install.needed("edge-address", server.edgeAddress),
+      publicKey = Install.needed("edge-key", server.edgeKey)
+    ),
+    edgeHost = Install.needed("edge-host", installing.edgeHost),
+    edgePort = installing.edgePort,
+    machines = Functor.map(server.machines, (one) -> WrittenMachine(...one)),
+    prefix = installing.prefix,
+    dns = Install.needed("dns", installing.dns),
+    listen = installing.listen,
+    enrolment = WrittenEnrolment(
+      host = installing.enrolmentHost,
+      port = installing.enrolmentPort,
+      certificate = secured("/var/lib/island/enrolment.crt"),
+      key = secured("/var/lib/island/enrolment.key")
+    ),
+    database = "/var/lib/island/members.db",
+    hubKeyFile = installing.hubPskFile,
+    agentListen = installing.agentListen,
+    adminSocket = "/run/island/admin.sock",
+    enrolmentKem = "/var/lib/island/enrolment-kem",
+    network = installing.network,
+    limited = None
+  )
+}

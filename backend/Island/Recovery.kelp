@@ -1,0 +1,15 @@
+/// The recovery key: a lock key that its owner keeps as 24 words and no device ever stores.
+
+import Island.LockKey (LockKey, Role, SigningKey)
+import Lib.Key (Key, Salt)
+import Std.Bytes (Bytes)
+
+/// The lock key behind the words' secret, and what signs for it.
+(SigningKey, LockKey) keyOf(Key secret, String name) {
+  LockKey.fromSeeds(seedsOf(secret), name, Recovery)
+}
+
+/// The seeds of the Ed25519 half and of the ML-DSA half.
+(Key, Key) seedsOf(Key secret) {
+  Key.derivePair([secret], SaltText("island/v1 recovery"), Bytes.fromString("lock keys"))
+}
