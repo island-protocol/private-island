@@ -1,7 +1,11 @@
-/// The filter between an app's device and the edge, for each packet that passes. It says once more
-/// what the rules of `Island.EdgeFilter` say, because asking those about every packet of a phone is
-/// too slow. `Island.Apps.FilterTest` holds the two to each other on random packets: who changes one
-/// changes both. It is stricter with damaged packets, of which it lets none of the edge pass.
+/// The filter between an app's device and the edge, for each packet that passes.
+///
+/// This is a second copy of a rule of security: it says what the rules of `Island.EdgeFilter` say,
+/// written out, because asking those about every packet of a phone is too slow. Who changes one
+/// changes both. `Island.Apps.FilterTest` holds the two to each other on random packets, fragments
+/// and damaged ones included. They differ in what a damaged packet is: the rules go by the length
+/// that the packet gives itself, as the kernel does. This goes by the length it has, and lets none
+/// from or to the edge pass whose TCP header is not whole.
 
 import Island.Apps.Packet (Packet)
 import Island.EdgeFilter (EdgeService)

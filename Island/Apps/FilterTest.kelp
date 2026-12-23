@@ -5,31 +5,64 @@ import Island.Apps.Packet
 import Island.EdgeFilter
 import Island.EdgeFilterTest
 import Lib.Ip (Ip)
+import Lib.PacketRules (Rule)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Go
+import Std.Int
 import Std.Test
 
-/// What a packet is made from.
-type Sample(Bool isWithEdge, Int from, Int to, Byte flags, Int protocol, Int fragment)
+/// What a packet is made from. The bytes in `damage` are written over it at `damagedAt`, and what is
+/// after `cutAt` is lost.
+type Sample(
+  Bool isWithEdge,
+  Int from,
+  Int to,
+  Byte flags,
+  Int protocol,
+  Int fragment,
+  Int options,
+  Int damagedAt,
+  Array<Byte> damage,
+  Int cutAt
+)
 
-/// For every packet that gives its length rightly and is long enough for a header of TCP.
+/// For any packet whose TCP header is whole, and none of the edge passes without one.
 itDecidesWhatTheRulesSay[Test, Go]() {
-  Test.forAll((Sample sample) -> {
+  Test.forAllWith(2000, (Sample sample) -> {
     Sample(isWithEdge, from, to, flags, ...) = sample
     peer = if isWithEdge { EdgeFilterTest.edge } else { EdgeFilterTest.neighbour }
     device = EdgeFilterTest.device
     arriving = changed(EdgeFilterTest.tcp(peer, portOf(from), device, portOf(to), flags), sample)
     leaving = changed(EdgeFilterTest.tcp(device, portOf(from), peer, portOf(to), flags), sample)
     Test.assertEqual(
-      EdgeFilterTest.passes(EdgeFilterTest.inbound, arriving),
+      rulesAllow(EdgeFilterTest.inbound, arriving, 12),
       allows(Filter.mayArrive, arriving)
     )
     Test.assertEqual(
-      EdgeFilterTest.passes(EdgeFilterTest.outbound, leaving),
+      rulesAllow(EdgeFilterTest.outbound, leaving, 16),
       allows(Filter.mayLeave, leaving)
     )
   })
+}
+
+// What the rules say of a packet that gives its length rightly, and that a packet of the edge, whose
+// address is at `edgeAt`, has a whole TCP header. They are about IPv4 alone.
+Bool rulesAllow(Array<Rule> rules, Bytes packet, Int edgeAt) {
+  length = Bytes.length(packet)
+  first = Int.fromUInt8(getOr(Bytes.get(packet, 0), 0))
+  headerLength = first % 16 * 4
+  honest = if length < 4 {
+    packet
+  } else {
+    Bytes.slice(packet, 0, 2) ++
+      Bytes.fromArray(EdgeFilterTest.twoBytes(length)) ++
+      Bytes.slice(packet, 4, length)
+  }
+  isOfEdge = Bytes.slice(packet, edgeAt, edgeAt + 4) == Ip.toBytes(EdgeFilterTest.edge)
+  isWhole = headerLength >= 20 && length >= headerLength + 20
+  first / 16 != 4 ||
+    length >= edgeAt + 4 && EdgeFilterTest.passes(rules, honest) && (!isOfEdge || isWhole)
 }
 
 whatIsCutShortDoesNotPass[Test, Go]() {
@@ -57,18 +90,40 @@ Int portOf(Int number) {
   }
 }
 
-// With another protocol now and then, or as a fragment.
+// With another protocol, as a fragment, with another length of its header, damaged or cut, now and then.
 Bytes changed(Bytes packet, Sample sample) {
-  other = if sample.protocol % 7 == 1 {
-    Bytes.slice(packet, 0, 9) ++ Bytes.fromArray([17]) ++ Bytes.slice(packet, 10, 40)
-  } else {
-    packet
-  }
-  match sample.fragment % 7 {
+  other = if sample.protocol % 7 == 1 { over(packet, 9, [17]) } else { packet }
+  part = match sample.fragment % 7 {
     1 -> EdgeFilterTest.fragment(other, 0x2000),
     2 -> EdgeFilterTest.fragment(other, 0x2001),
     else -> other
   }
+  headed = match sample.options % 8 {
+    1 ->
+      over(Bytes.slice(part, 0, 20), 0, [0x46]) ++
+      Bytes.fromArray([1, 1, 1, 0]) ++
+      Bytes.slice(part, 20, 40),
+    // A header too short to be one, with a port that passes where the ports would then be.
+    2 -> over(over(part, 0, [0x41]), 4, [0, 22]),
+    3 -> over(over(part, 0, [0x42]), 10, [0, 22]),
+    else -> part
+  }
+  damaged = if sample.damagedAt % 2 == 1 {
+    over(headed, sample.damagedAt % 40, sample.damage)
+  } else {
+    headed
+  }
+  if sample.cutAt % 5 == 1 { Bytes.slice(damaged, 0, sample.cutAt % 45) } else { damaged }
+}
+
+// The packet with these bytes from there on, as long as before.
+Bytes over(Bytes packet, Int at, Array<Byte> bytes) {
+  length = Bytes.length(packet)
+  whole =
+    Bytes.slice(packet, 0, at) ++
+    Bytes.fromArray(bytes) ++
+    Bytes.slice(packet, at + Array.length(bytes), length)
+  Bytes.slice(whole, 0, length)
 }
 
 Edge edge = match Filter.parse(Ip.format(EdgeFilterTest.edge)) {

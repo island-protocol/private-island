@@ -27,8 +27,8 @@ Option<Diversion> parse(String resolver, String servers) {
     Ip.parse(String.trim(resolver)),
     Traversable.traverse(hosts, (host) -> Udp.address(host, 53))
   ) {
-    (Some(address), Some([first, ...others])) if Ip.isV4(address) && address != _nowhere ->
-      Some(Diversion(resolver = Packet.addressNumber(address), servers = [first, ...others])),
+    (Some(address), Some(asked)) if Ip.isV4(address) && address != _nowhere && asked != [] ->
+      Some(Diversion(resolver = Packet.addressNumber(address), servers = asked)),
     else -> None
   }
 }
@@ -39,14 +39,14 @@ Option<Question> question[Go](Packet packet, Diversion diversion) {
   size = Packet.pair(packet, header + 4)
   isQuestion =
     Packet.isV4(packet) &&
-      Packet.protocol(packet) == 17 &&
-      Packet.destination(packet) == diversion.resolver &&
-      Packet.isWhole(packet) &&
-      header >= 20 &&
-      Packet.pair(packet, header + 2) == 53 &&
-      size >= 8 + _shortestMessage &&
-      header + size <= Packet.statedLength(packet) &&
-      Packet.statedLength(packet) <= Packet.length(packet)
+    Packet.protocol(packet) == 17 &&
+    Packet.destination(packet) == diversion.resolver &&
+    Packet.isWhole(packet) &&
+    header >= 20 &&
+    Packet.pair(packet, header + 2) == 53 &&
+    size >= 8 + _shortestMessage &&
+    header + size <= Packet.statedLength(packet) &&
+    Packet.statedLength(packet) <= Packet.length(packet)
   if isQuestion {
     Some(Question(
       diversion,
@@ -67,10 +67,11 @@ Option<Bytes> answer[Go, Async](Question question) {
 Option<Bytes> _firstAnswer[Go, Async](Array<Udp.Address> servers, Bytes text) {
   match servers {
     [] -> None,
-    [server, ...others] -> match try(() -> Task.timeout(Time.seconds(3), () -> Udp.ask(server, text))) {
-      Ok(Some(message)) if _answers(message, text) -> Some(message),
-      else -> _firstAnswer(others, text)
-    }
+    [server, ...others] ->
+      match try(() -> Task.timeout(Time.seconds(3), () -> Udp.ask(server, text))) {
+        Ok(Some(message)) if _answers(message, text) -> Some(message),
+        else -> _firstAnswer(others, text)
+      }
   }
 }
 

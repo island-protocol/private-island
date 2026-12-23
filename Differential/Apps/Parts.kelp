@@ -3,9 +3,8 @@
 import Island.Apps.Filter (Edge)
 import Island.Apps.Packet
 import Island.Apps.Resolver (Diversion, Question)
-import Island.Apps.Tunnel (Answers, Device, Settings)
+import Island.Apps.Tunnel (Device)
 import Lib.Udp
-import Std.Bytes (Bytes)
 import Std.Go
 import Std.String
 
@@ -23,53 +22,52 @@ effect Parts {
   Device guard(Int resolver, UInt16 port, Device device)
 }
 
-effect Guards {
-  Device make(Diversion diversion, Device device)
-}
-
 library[Go, Async](fn[Parts, Go, Async]() serve) {
+  Option<Edge> edge = None
+  Option<Diversion> diversion = None
   // One diversion for all guards is enough here, set by the last.
-  (_, _) = runState(Settings(edge = None, diversion = None, waiting = 0), () ->
-    Tunnel.answering(() -> match serving(serve) {
-      Guards.make(diversion, device) -> {
-        State.update((settings) -> Settings(...settings, diversion = Some(diversion)))
-        Tunnel.guarded(device)
-      }
-    })
-  )
-  ()
-}
-
-serving[Go, Async, Guards](fn[Parts, Go, Async, Guards]() serve) {
-  match serve() {
-    Parts.question(bytes, resolver) -> match Resolver.question(Packet.from(bytes, 0), resolver) {
-      Some(Question(client, clientPort, text)) -> (client, clientPort, Go.fromBytes(text)),
-      None -> (0, 0, Go.fromBytes(Empty.empty()))
-    },
+  Tunnel.holding(edge, () -> Tunnel.holding(diversion, () -> Tunnel.answering(() -> match serve() {
+    Parts.question(bytes, resolver) ->
+      match Resolver.question(Packet.from(bytes, 0), Diversion(resolver, servers = [])) {
+        Some(question) -> (question.client, question.clientPort, Go.fromBytes(question.text)),
+        None -> (0, 0, Go.fromBytes(Empty.empty()))
+      },
     Parts.reply(resolver, client, clientPort, answer) -> Go.fromBytes(Resolver.reply(
-      resolver,
-      Question(client, clientPort, text = Empty.empty()),
+      Question(
+        diversion = Diversion(resolver, servers = []),
+        client,
+        clientPort,
+        text = Empty.empty()
+      ),
       Go.toBytes(answer)
     )),
-    Parts.answer(port, text) ->
-      Go.fromBytes(getOr(Resolver.answer(onThisMachine(port), Go.toBytes(text)), Empty.empty())),
+    Parts.answer(port, text) -> Go.fromBytes(getOr(
+      Resolver.answer(Question(
+        diversion = onThisMachine(0, port),
+        client = 0,
+        clientPort = 0,
+        text = Go.toBytes(text)
+      )),
+      Empty.empty()
+    )),
     Parts.edge(text) -> match Filter.parse(text) {
       Some(Edge(address, port)) -> (address, port),
       None -> (0, 0)
     },
     Parts.servers(resolver, servers) -> match Resolver.parse(resolver, servers) {
-      Some(diversion) ->
-        (String.join(Functor.map(diversion.servers, (server) -> "${server}"), " "), True),
+      Some(read) -> (String.join(Functor.map(read.servers, (server) -> "${server}"), " "), True),
       None -> ("", False)
     },
-    Parts.guard(resolver, port, device) ->
-      Guards.make(Diversion(resolver, servers = onThisMachine(port)), device)
-  }
+    Parts.guard(resolver, port, device) -> {
+      State.update((_) -> Some(onThisMachine(resolver, port)))
+      Tunnel.guarded(device)
+    }
+  })))
 }
 
-Array<Udp.Address> onThisMachine(UInt16 port) {
+Diversion onThisMachine(Int resolver, UInt16 port) {
   match Udp.address("127.0.0.1", port) {
-    Some(server) -> [server],
-    None -> []
+    Some(server) -> Diversion(resolver, servers = [server]),
+    None -> Diversion(resolver, servers = [])
   }
 }
