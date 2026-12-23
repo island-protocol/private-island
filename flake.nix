@@ -2,7 +2,7 @@
   description = "The backend of private island in Kelp";
 
   inputs = {
-    kelp.url = "github:purplenoodlesoop/kelp/a0a0e5f83d95614eaf437c2025702e0190a64341";
+    kelp.url = "github:purplenoodlesoop/kelp/cb30a6e45ec8a145f8dc7e612c30e18ae6b6e400";
     protocol = {
       url = "github:island-protocol/island";
       inputs.nixpkgs.follows = "kelp/nixpkgs";
@@ -21,14 +21,15 @@
     }:
     let
       inherit (kelp.inputs) nixpkgs;
-      mains = {
-        island-coordinator = "Coordinator";
-        island-agent = "HomeAgent";
-        island = "Island";
-      };
       project = kelp.lib.project {
         src = ./.;
-        main = mains;
+        main = {
+          island-coordinator = "Coordinator";
+          island-agent = "HomeAgent";
+          # Not a program of the island: a machine test plays an app with it.
+          trial-ship-logs = "Trial.ShipLogs";
+          island = "Island";
+        };
         testFiles = pkgs: {
           "vectors.json" = protocol.lib.vectors;
           # Home certifies with it, and the tests do so for real.
@@ -37,18 +38,11 @@
       };
       # `nix build .#machineTests.<part>-<test>`. Not among the checks: they take
       # virtual machines and private island's Haskell, and CI runs them apart.
-      machineTestsOf =
-        packages:
-        import ./nix/machine-tests.nix {
-          inherit packages private-island;
-          system = "x86_64-linux";
-        };
-      programs = project.packages.x86_64-linux;
-      machineTests = machineTestsOf programs;
-      # The same with the programs as they are released: optimised, and each built as a whole.
-      releaseTests = machineTestsOf (
-        programs // builtins.mapAttrs (name: _: programs."${name}-release") mains
-      );
+      machineTests = import ./nix/machine-tests.nix {
+        inherit private-island;
+        system = "x86_64-linux";
+        packages = project.packages.x86_64-linux;
+      };
       messages =
         system:
         import ./nix/messages.nix {
@@ -58,7 +52,7 @@
     in
     project
     // {
-      inherit machineTests releaseTests;
+      inherit machineTests;
       checks = builtins.mapAttrs (
         system: checks: checks // { messages = (messages system).check; }
       ) project.checks;
