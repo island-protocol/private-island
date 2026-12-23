@@ -141,8 +141,7 @@ routing pass on each transition or piece of news. It pairs with home on the
 two-minute policy and at once on a silent link to home. After a wake or a
 network change it starts that link afresh on its key and agrees a new one
 once the link has settled ("Waking"), and ends a pairing already in flight; a
-failed pairing
-with home is tried again on the protocol's ladder (5, 10, 20, 40, then every
+failed pairing with home is tried again on the protocol's ladder (5, 10, 20, 40, then every
 60 s), each retry logged. A new key with home that no handshake followed in
 three minutes is rolled back and logged once as home unreachable at its
 endpoint. A failed pairing with a neighbour is tried again on the next news
@@ -188,16 +187,16 @@ privileged port; the hub's agent signs SSH certificates with OpenSSH's
   cheap; nothing is asked over the network. `WatchPeers` carries where the
   edge sees the hub, so the hub's agent hears of a move at once.
 - Puts its WireGuard peers back to what its store says when a device enrols
-  or is removed, and compares the two with every look, so that what somebody else
-  changed is right again within a second.
+  or is removed, and compares the two with every look, so that what somebody
+  else changed is right again within a second.
 - Serves `Island` on the edge's island address only, never on a public
   address, to callers that hold their link's key (the call tag above). Waiting
   devices see only their own entry: no roster, no neighbours, no endpoints.
 - Keeps enrolled devices with their public key, address and the keys of their
   links to the edge, and every signed roster it holds, in SQLite on the
-  edge. The edge's own WireGuard peers follow the store. It keeps no key between members or with the hub.
-- **The hub agent** runs on the hub. It
-  holds a `WatchPeers` stream from the coordinator, verifies every roster
+  edge. The edge's own WireGuard peers follow the store. It keeps no key
+  between members or with the hub.
+- **The hub agent** runs on the hub. It holds a `WatchPeers` stream from the coordinator, verifies every roster
   itself and keeps the hub's WireGuard peers equal to the roster's members.
   Machines declared in the host's configuration are left alone. It also:
   - asks two HTTPS services at once for the home line's address when it
@@ -1175,7 +1174,6 @@ apps not allowed, or OpenSSH not installed.
   network interface and none for the tunnel's own, the helper's log lines,
   and `connecting` then `connected` when the interface goes away and comes
   back.
-
 - **The log drain's VM test** (`island-drain-vm`): a member's sealed lines
   reach a real log store under its name, nobody else's do, and lines that the
   store did not take are told to the member. Only the apps ship logs, so
@@ -1346,16 +1344,16 @@ Each is a recommendation, open to a ruling, unless it says that it is decided.
   the others out of `seen` for it, but `heard` carries everybody's key and last
   handshake, in the Haskell and, as it stands, in Kelp. The protocol says a limited
   member is shown no neighbours on `WatchMembers`, and does not speak of `heard`.
-  I would leave them out there too; the apps would then show such a member no
+  Leaving them out there too is recommended; the apps would then show such a member no
   "heard 20 s ago" for devices it cannot reach anyway.
 
 ## Layout
 
 ```
 backend/          Kelp: the coordinator, the hub's agent and the command line
-mobile/           Flutter: the app, Android, macOS and Linux
   Island/         the modules, each with its tests beside it
   Linux/          the modules that need Linux to compile
+mobile/           Flutter: the app, Android, macOS and Linux
 nix/              one file per concern
 nixos/module.nix  the coordinator, the agent and the tunnel helper as NixOS modules
 ```
@@ -1365,8 +1363,8 @@ The wire format and the test vectors come from the protocol's flake, the
 (`backend/Island/Wire.kelp`, committed) and the app's from
 `protocol.lib.proto`, and `messages-check` fails when the committed ones are
 old. `vectors-check` fails when a vector in `protocol.lib.vectors` is unknown to
-the backend's tests. One flake, one
-`nix flake check`, every operation a `nix run .#<task>`.
+the backend's tests. One flake, one `nix flake check`, every operation a
+`nix run .#<task>`.
 
 ## Not now
 
