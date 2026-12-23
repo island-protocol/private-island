@@ -396,6 +396,7 @@ in
           # Eleven minutes: past the edge's ten-minute backstop, while the hub's link to the edge rotates on.
           time.sleep(660)
           edge.succeed(f"[ \"{psk('${hubKey}')}\" != '{hub_link}' ]")
+          edge_since = int(edge.succeed("date +%s"))
           laptop.send_monitor_command("cont")
           woke = time.monotonic()
           since = int(time.time())
@@ -419,7 +420,7 @@ in
           print(f"the laptop was whole {whole:.1f} s after waking")
           assert whole <= 5, f"the laptop was whole only {whole:.1f} s after waking"
           laptop.succeed(f"journalctl -u island-follow --since @{since} | grep -q 'rejoined the edge on the base key'")
-          assert handshake(edge, laptop_key) >= since
+          assert handshake(edge, laptop_key) >= edge_since
 
       with subtest("five wrong PINs close an invitation; a right PIN enrols a device that then waits"):
           quiet = edge.succeed("island-coordinator invite | awk '/^code/ {print $2}'").strip()
