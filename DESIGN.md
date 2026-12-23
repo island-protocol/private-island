@@ -1,18 +1,13 @@
-# private island
+# Design
 
-private island implements the [island
-protocol](https://github.com/island-protocol/island): the coordinator, the
+The programs here implement the island protocol: the coordinator, the
 hub's agent and the command line in
 [Kelp](https://github.com/purplenoodlesoop/kelp), the app in Flutter for
 Android, macOS and Linux, and NixOS modules for the edge, the hub and the machines.
 What every party does and may trust is the protocol's
-[SPEC.md](https://github.com/island-protocol/island/blob/main/SPEC.md); this
-document says how private island does it, and what it adds on top. *Home* is
+[SPEC.md](protocol/SPEC.md); this
+document says how the programs do it, and what they add on top. *Home* is
 the machine that the protocol calls the hub.
-
-Until December 2026 the backend was written in Haskell. *The Haskell* below
-means that one, last at commit 283b778. Programs of both kinds work together
-and take over from each other ("Taking over from the Haskell").
 
 ## The network descriptor here
 
@@ -446,7 +441,7 @@ home have a handshake, and home answers.
   directory is opened. The edge's stream waits for the rejoin, since it comes over that
   link.
 - **A new key comes last.** Home is asked for one five seconds later, when the link has
-  settled. The Haskell asks at once. An offer that home takes while the link starts once
+  settled. An offer that home takes while the link starts once
   more loses its answer: then home is on the new key and the member on the old one, and
   no handshake succeeds. It happened in two machine tests out of six, for more than five
   seconds. A link that has no handshake after a second may be in that state, so it is
@@ -460,16 +455,6 @@ home have a handshake, and home answers.
   WireGuard's own affair after that. Two lost packets on each link still leave the
   device whole in time (`aMemberThatSleptIsWholeWithinFiveSeconds`). The price: on a
   network where a handshake takes longer than a second, the first three are wasted.
-
-**A known fault of the Haskell member.** It starts its link to home afresh once when it
-wakes, and not again. When a handshake began just before, the new one follows within 20
-ms: WireGuard drops the second of two so close together, and begins the next only after
-five seconds, so the device is whole too late. The kernel's log of one failed machine
-test shows it, between a Haskell laptop and a Haskell home; two more failed on the same
-link, with the decisive lines missing. All ran with the coordinator in Kelp, which
-takes no part in it. So `edge-island-vm` and `hub-island-vm`, whose devices run the
-Haskell member, may fail in the wake test now and then. A member in Kelp starts the link
-again after a second.
 
 ## Who may ask the desktop helper what
 
@@ -496,7 +481,7 @@ and read its state, the age of its handshakes and why it did not start.
 
 ### Limits of the desktop helper
 
-As with the Haskell, and open to a ruling.
+Open to a ruling.
 
 - What it applied is known only while it runs. When it is started again with no app
   there, the interface stays as it was, with its neighbours and its resolver, until an
@@ -549,13 +534,13 @@ replaced pre-shared key matters most. The units get no core dumps and no swap
 
 What someone holding an image of the memory gets:
 
-| | Haskell | Kelp | wireguard-go |
-|---|---|---|---|
-| Keys in use: WireGuard, link bases, ML-KEM, signing, current pre-shared keys and the fallback | yes | yes | yes, its own |
-| One-time ML-KEM keys and shared secrets after use | until the memory is reused | erased at a garbage collection, which Go forces every two minutes | zeroed in places; its source calls this "mostly impossible in Go at the moment" |
-| Replaced pre-shared keys | until the memory is reused | the same erasure, for copies made inside the wrapper | as above |
+| | island | wireguard-go |
+|---|---|---|
+| Keys in use: WireGuard, link bases, ML-KEM, signing, current pre-shared keys and the fallback | yes | yes, its own |
+| One-time ML-KEM keys and shared secrets after use | erased at a garbage collection, which Go forces every two minutes | zeroed in places; its source calls this "mostly impossible in Go at the moment" |
+| Replaced pre-shared keys | the same erasure, for copies made inside the wrapper | as above |
 
-Not covered, in either: SQLite's page cache, disk blocks of replaced files,
+Not covered: SQLite's page cache, disk blocks of replaced files,
 and private keys the app sends the desktop helper as text. Whoever reads the
 live process gets the keys in use, as with any WireGuard.
 
@@ -1066,10 +1051,8 @@ apps not allowed, or OpenSSH not installed.
   offers, 8 candidates); replay rules as properties; and what a hostile edge
   may try: missing or swapped carried bytes, altered roster bytes under the old
   signatures, a version linked to a stale one, and a return to the first.
-- **Taking over:** tests read what a Haskell program wrote to its database and
-  files, and the machine test `island-swap-vm` changes the programs of a
-  running island from the last Haskell ones, the flake's input `before-kelp`,
-  to these and back, on the state that each left.
+- **State on disk:** tests read the database and the files as older versions wrote them, so an
+  island that has run for years starts again on what it has.
 - **Dart:** building a tunnel configuration from an `EnrolResponse` and from a
   `WatchHubResponse`, the enrolment screens' input rules (PIN, invitation as
   QR payload and as text), the descriptor's encoding and digest against the
@@ -1180,91 +1163,26 @@ apps not allowed, or OpenSSH not installed.
   `Trial.ShipLogs` does it here as they do.
 - **The bundles' VM test** (`island-bundle-vm`): the released files bring up an
   edge, home, a member and the desktop helper on machines without the module.
-- **A mixed island** (`member-island-lan-direct-vm`): members on these programs,
-  the edge and home on the Haskell ones. Hosts and devices change one after the
-  other, so the workflow `Machines` runs every pairing of one new part with
-  older others, and all tests with the everyday build. They measure times: a
-  test that passed once is not yet a test that passes, and the workflow repeats
-  one as often as asked.
+- **Many times over.** The machine tests measure times: a test that passed once is not yet a
+  test that passes. The workflow `Machines` runs them with the everyday build, and repeats one
+  as often as asked.
 
-## Taking over from the Haskell
+## Behaviour settled here
 
-Every server reads what the Haskell one left, and the reverse, so a host only changes its
-package. The machine test `island-swap-vm` does all of this, forth and back
-(`nix/swap-vm-test.nix`). Here the edge is `edge.example`, home `home.example`, and a
-machine with sshd `builder.example`.
-
-**Before.** Bring every host to the last version in Haskell, 283b778, since only the
-present form of its state is read. Take a copy of `/var/lib/island` on the edge and of
-`/var/lib/island-agent`, `/var/lib/island-drain` on home, with the services stopped or
-from a snapshot. Copies hold keys: keep them as you keep the originals. Note the version
-of the roster: `journalctl -u island-agent | grep 'roster version'`.
-
-An island that is years old holds what its older programs wrote. So first start the new
-program on a copy of the host's own state, in a network of its own
-(`unshare --net --mount`, the copy bound over the folder, an interface of the same name):
-it says what it does not read, and nothing live is touched. The first real edge had
-offers of lock keys marked in an older way, which `island-swap-vm` could not show. Since
-December 2026 a real island runs on these programs: an edge, a home and a machine, with
-apps on its devices that were built before Kelp.
-
-**In the host's configuration** move the pin of this repository, or set
-`services.island.<part>.package` to its `packages.<system>.island` to change one part
-alone, and switch, one host after the other, the next only when the one before is well:
-
-| Step | Host | Parts | It worked when |
-|---|---|---|---|
-| 1 | `edge.example` | `coordinator` | `systemctl is-active island-coordinator`; its log has `WatchMembers from` for each device that is on; `wg show island latest-handshakes` gives a new time for home within three minutes |
-| 2 | `home.example` | `agent` with its drain, `ssh` | `island-agent`, `island-drain` and `island-ssh` are active; the log of `island-agent` has `paired with` for each device that is on, within three minutes; devices reach home |
-| 3 | `builder.example`, each such machine | `ssh`, `machine` | a member logs in over SSH without a question |
-| 4 | each desktop | `tunnel` | the app shows the tunnel, turned on or off as before, and does not ask for a new lock key |
-
-Then prove the whole: approve or rename a device, which every device has to take
-(`roster version N accepted`), and let one device get a new SSH certificate. Phones need
-nothing: they speak the same protocol. Nobody joins again.
-
-`systemctl show -p ExecStart island-agent` says which program runs. During a switch the
-direct links and the tunnels stay, since they are the kernel's; calls to that host fail
-for some seconds.
-
-**Back** is the same switch with the old pin or package, at any time and in any order, or
-`nixos-rebuild switch --rollback`. The state goes along: devices and rosters that came
-meanwhile stay, and so do SSH serials and revoked certificates. The copies are only for a
-disk that is damaged. Do not put them back otherwise: devices admitted since would be
-gone, and SSH serials would be given out twice.
-
-### Differences in behaviour
-
-Each is a recommendation, open to a ruling, unless it says that it is decided.
+What the protocol leaves open, or where the first choice was another. Each is a recommendation,
+open to a ruling, unless it says that it is decided.
 
 - A pin that is not four digits does not count as a wrong guess. It can match
   nothing, and the limit per source still counts it.
-- The coordinator takes over the database of a Haskell one that ran in its present
-  version. The older forms, which the Haskell converts at its start, it does not read.
-- The coordinator compares its WireGuard peers with its store every second, not once
-  a minute, and puts them right at once.
-- An address with leading zeros (`10.20.0.021`) is refused everywhere; the Haskell
-  refuses it in a roster and takes it in a configuration.
+- The coordinator compares its WireGuard peers with its store every second, and puts them
+  right at once.
+- An address with leading zeros (`10.20.0.021`) is refused everywhere.
 - A TCP packet from or to the edge whose header is cut off after the fields that the
-  rules test passes the desktop helper, as it does in the kernel; the apps drop it, as
-  today. Whoever receives such a packet drops it.
-- Seven spellings of the apps' two settings are read by today's Go and refused by
-  `Island/Apps`, which then keeps the setting it had. What is refused in an address of
-  the edge stops the tunnel from starting, as any text that is none does today.
-
-  | Setting | Text | Who could have it |
-  |---|---|---|
-  | edge | `[10.20.0.3]:7400` | nobody: the app also makes `<address>/32` of it for WireGuard, which does not parse |
-  | edge | `::ffff:10.20.0.3` | an operator who gave that as `--edge-address`; home reads four numbers with dots alone and could not make a peer of it, so such an island never worked |
-  | edge | `[::ffff:10.20.0.3]:7400` | nobody, as the first |
-  | resolver | `::ffff:10.20.0.1` | nobody: Android gives the address it has read, and writes this one as `10.20.0.1` |
-  | servers | `fe80::1%`, a zone without a name | nobody: Android writes a zone with its name or not at all |
-  | servers | `192.0.2.53%wlan0`, IPv4 with a zone | nobody: Android writes zones on IPv6 only |
-  | servers | `,`, a list of nobody | nobody: the app gives an empty text, which both read as no servers |
-
-  Decided: all seven are refused. One spelling for one address is the rule everywhere
-  else here, and no working island has these
-  (`TunnelTest.anotherSpellingOfAnAddressIsRefused`).
+  rules test passes the desktop helper, as it does in the kernel; the apps drop it.
+  Whoever receives such a packet drops it.
+- Decided: one spelling for one address. `Island/Apps` refuses IPv4 written as IPv6, zones
+  without a name or on IPv4, and an empty list written as `,`, and keeps the setting it had;
+  no working island has these (`TunnelTest.anotherSpellingOfAnAddressIsRefused`).
 - Home starts the link to the edge on the key it had last, not on the base key. After
   a restart of home alone the link works at once instead of after three minutes; when
   the edge restarted too, it takes those three minutes.
@@ -1273,54 +1191,43 @@ Each is a recommendation, open to a ruling, unless it says that it is decided.
 - Home puts back within a second what somebody else changed on a member's peer or on
   the key of the link to the edge.
 - An SSH serial never comes back: the newest certificate stays in the ledger when it has
-  expired. The Haskell starts again at 1 when all have.
+  expired.
 - A device has at most four open streams of the directory; a fifth ends the first.
-- Home counts a stream from the edge as lost after 75 s without a word. The Haskell
-  waits for as long as the connection stands.
-- The agent takes over the state of a Haskell one in its present form. Pair keys still
-  in `/run/island-agent`, where older versions had them, it does not read.
-
+- Home counts a stream from the edge as lost after 75 s without a word.
 - A member replaces its key with a neighbour every two minutes while their link is
-  direct, as the protocol says. The Haskell member agrees one key and keeps it.
+  direct, as the protocol says.
 - A member and a machine remove their neighbours' peers when they start and when they
-  stop. The Haskell member leaves them, and their addresses then lead nowhere until it
-  has paired with each again.
+  stop, since their addresses would lead nowhere until it has paired with each again.
 - A directory that the edge relays counts only when home signed it after the last one
   that the device knows, so that the edge cannot bring back where a neighbour was.
-- A neighbour whose link fell silent is looked for from the first rung of its ladder.
-  The Haskell goes on where it stopped, past the address that worked.
+- A neighbour whose link fell silent is looked for from the first rung of its ladder, so that
+  an address that worked is not passed over.
 - An offer to home that fails over the link goes through the edge with the time of the
-  first try, up to 5 s before. So the clocks of the two may differ by 25 s there, where
-  the Haskell allows 30.
-- A member rejoins when its link to the edge falls silent, as
-  `docs/reactive.md` says.
-
+  first try, up to 5 s before. So the clocks of the two may differ by 25 s there.
+- A member rejoins when its link to the edge falls silent, as `docs/reactive.md` says.
 - The commands ask their questions on standard error, a line for each, so that standard
-  output has only the answer. The Haskell writes them to standard output.
+  output has only the answer.
 - A certificate is in the ledger before it is signed, not after. One that was never
   signed then takes a serial, which harms nobody; one that was signed and not entered
   could not be revoked.
-- A ledger that does not read stops home. The Haskell takes it for an empty one, and
-  would use serials again and revoke nobody.
+- A ledger that does not read stops home, which would otherwise use serials again and
+  revoke nobody.
 - The units of `install` get no core dumps and no swap. `--recovery-key` is still
-  taken there and has no effect; the Haskell checks its form and uses it no further.
+  taken there and has no effect.
 - `island roster show` needs no lock key.
 - Digests and fingerprints are taken in lower case only, as every command prints them.
 - The operator's commands wait up to 5 s for the socket of a coordinator that is just
   starting, since systemd calls it started before it serves.
-- The desktop helper takes the shapes of the Haskell one's messages, with the kind of an
-  object as its first field; the Haskell sorts all fields by name.
+- The desktop helper's messages have the kind of an object as its first field.
 - It puts the filter against the edge in place before it brings the interface up, and
   takes a new interface away again when configuring it fails.
 - It looks up the names of endpoints when a configuration is applied. An interface that
-  it makes again later gets the same addresses; the Haskell looks them up again.
-- A resolver that did not switch is asked again after a minute or a network change, not
-  every five seconds.
-- An app that does not take its news has its connection closed after 256 messages. The
-  Haskell keeps them in memory for as long as it takes.
+  it makes again later gets the same addresses.
+- A resolver that did not switch is asked again after a minute or a network change.
+- An app that does not take its news has its connection closed after 256 messages.
 - The log says that a peer is silent also when it never answered.
 - `--pkcheck` is read and ignored: polkit is asked over D-Bus.
-- An agent takes messages of up to 4 MiB from the edge, the Haskell 1 MiB.
+- An agent takes messages of up to 4 MiB from the edge.
 
 ## What is not done
 
@@ -1332,8 +1239,7 @@ Each is a recommendation, open to a ruling, unless it says that it is decided.
 **In the member and the machine:**
 
 - Shipping logs. `island follow` never did; the apps do.
-- `Hub.Directory`, which the Haskell asked once when home had no stream for its
-  directory. Every home has one since 0.3.
+- `Hub.Directory`, for a home without a stream for its directory. Every home has one since 0.3.
 - `island follow` with single pins (`--host` and the rest, no descriptor) cannot
   rejoin, and never could: nobody told it where the edge is in public. The keys that the edge
   may hold are tried one after the other instead, three minutes each.
@@ -1342,7 +1248,7 @@ Each is a recommendation, open to a ruling, unless it says that it is decided.
 
 - **A limited member learns when every other device was last at home.** Home leaves
   the others out of `seen` for it, but `heard` carries everybody's key and last
-  handshake, in the Haskell and, as it stands, in Kelp. The protocol says a limited
+  handshake. The protocol says a limited
   member is shown no neighbours on `WatchMembers`, and does not speak of `heard`.
   Leaving them out there too is recommended; the apps would then show such a member no
   "heard 20 s ago" for devices it cannot reach anyway.
@@ -1355,6 +1261,7 @@ backend/          Kelp: the coordinator, the hub's agent and the command line
   Linux/          the modules that need Linux to compile
 mobile/           Flutter: the app, Android, macOS and Linux
 nix/              one file per concern
+protocol/         the specification, the wire format and the test vectors
 nixos/module.nix  the coordinator, the agent and the tunnel helper as NixOS modules
 ```
 

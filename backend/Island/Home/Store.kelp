@@ -1,4 +1,4 @@
-/// What home keeps on disk: the files of the Haskell agent, so that either program takes over from
+/// What home keeps on disk: the files of the earlier agent, so that either program takes over from
 /// the other.
 ///
 ///     roster, rosters/7       the roster in force, and all that led to it

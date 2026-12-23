@@ -61,9 +61,9 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
   }
 }
 
-// The Haskell coordinator added two columns to databases that it found without them, so there they
+// An earlier coordinator added two columns to databases that it found without them, so there they
 // are the last. `hub_key` it emptied.
-aDatabaseThatTheHaskellBroughtUpToDateIsRead[Test, Go, Async]() {
+aDatabaseThatAnEarlierVersionBroughtUpToDateIsRead[Test, Go, Async]() {
   ada = TestEdge.device(10, "ada")
   text = (Key key) -> expose(Key.format(key))
   loaded = try(() -> Sqlite.inMemory(() -> try(() -> {

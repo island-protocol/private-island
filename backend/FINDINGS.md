@@ -1,8 +1,8 @@
 # What Kelp made hard
 
 Written while writing this backend, for the language and its library to learn
-from. Each entry has what was written and what should have been. *The Haskell* is
-the backend before this one.
+from. Each entry has what was written and what should have been. Until December 2026
+the backend was in Haskell.
 
 ## Open
 

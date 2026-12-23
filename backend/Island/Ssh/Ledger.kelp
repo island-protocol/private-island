@@ -33,7 +33,7 @@ Array<UInt64> revoked(Ledger ledger, Array<Holder> holders, String domain, Insta
   SshIdentity.revoked(ledger.issued, holders, domain, now)
 }
 
-// As the Haskell agent writes `issued.json`, with times in seconds.
+// As earlier versions wrote `issued.json`, with times in seconds.
 type _Written(UInt64 serial, PublicKey holder, Kind kind, Array<String> principals, Int validBefore)
 
 /// Reads `issued.json`. Without it no certificate could be revoked, so one that does not read is no

@@ -37,12 +37,13 @@ in
   '';
 
   tasks.fmt = {
-    description = "Format the Kelp and the Nix in place";
+    description = "Format the Kelp, the Nix and the protobuf in place";
     body = ''
       set -euo pipefail
       cd "$(${git}/bin/git rev-parse --show-toplevel)"
       ${formatKelp ""}
       ${formatNix ""}
+      cd protocol && HOME="$(mktemp -d)" ${pkgs.buf}/bin/buf format -w
     '';
   };
 }

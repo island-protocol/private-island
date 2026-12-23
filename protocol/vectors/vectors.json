@@ -1,0 +1,138 @@
+{
+  "keys": {
+    "about": "Link keys derived from a 32-byte secret: the edge's base at enrolment, a rotation from the current key, and the pre-shared key of a pair, which is the same whichever side derives it.",
+    "secret": { "length": 32, "byte": "i" },
+    "enrolledEdge": "yzunvloL+S0NHVbrLVwPiLpIekMkx3bIT1RdYXNmjf0=",
+    "rotation": {
+      "current": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+      "next": "HocbKfFFo9GCN2x6wxJdmwRXD5uqbLq06xfZ4NdTAbo="
+    },
+    "pair": {
+      "publicKeys": [
+        "NLEJ+0xTotzw2wlKEh1zJis856G4Vi4toOXgwiCkGlw=",
+        "zqxvFa0Jy4DpAT9e2EM/dziPB6i/4XoMWB3x+6r3Rqc="
+      ],
+      "presharedKey": "d26Wrp9IHnvyO96YbdjpMhCxPArBoxpprUhDkcVkZ3g="
+    }
+  },
+  "identityProof": {
+    "about": "The pair proof key two members derive from the X25519 agreement of their WireGuard keys; either side gets the same key.",
+    "alicePrivate": "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=",
+    "alicePublic": "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=",
+    "bobPrivate": "XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os=",
+    "bobPublic": "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=",
+    "agreement": "Sl2dW6TOLeFyjjv0gDUPJeB+IclH0Z4zdvCbPB4WF0I=",
+    "proofKey": "a7p2cLseeF2yG2B2aXXOC1RbPtHpmQJhS5xUYq1nyO4="
+  },
+  "pairProofs": {
+    "about": "The MACs on a pair offer and its answer, under a proof key, with the time in unix seconds.",
+    "proofKey": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+    "from": "from",
+    "to": "to",
+    "kem": "kem",
+    "ciphertext": "ct",
+    "time": 1795700000,
+    "offer": "e2b693216970bb378344ba9c8fe9ad43574a4a2685a78e2b07d74f9637a43b64",
+    "answer": "57e3f5a17aa33ad966650e0a1fe07350dd7e83e90f9da5b699cd43f435be0132"
+  },
+  "sealing": {
+    "about": "Enrolment's sealing: nonce, then ciphertext, then the 16-byte tag, under a key per label. Each sealed value must open only under its own label.",
+    "shared": { "length": 32, "byte": "i" },
+    "nonce": { "length": 12, "byte": "160 + i" },
+    "plaintext": "island sealed enrolment test, longer than one block of thirty-two bytes",
+    "request": {
+      "label": "island/v1 enrol request",
+      "sealed": "oKGio6SlpqeoqaqrhhOJpex7T+6sGTJST0njpGQEOSl5SBjLQLah+EuYyHFtGO1fqK4GelKttpyWRUduYotUEfNm+75sk4XKRQJjsiKVlq9rCYNE6dncw54RhWjqH8m16uUh"
+    },
+    "reply": {
+      "label": "island/v1 enrol reply",
+      "sealed": "oKGio6Slpqeoqaqrx1/bjOfbVG9mm1h9uGOrvN1fW2w6Q0F1RNl46QqhhPhgd90ux9a3r9m+cJ8MusCg9lpPM90E4sES3YCzMSmZhfIOblO2i+ZtfeEaMhVLPUG3B0zX+KzC"
+    },
+    "empty": {
+      "label": "island/v1 enrol request",
+      "plaintext": "",
+      "sealed": "oKGio6SlpqeoqaqrSuEhEOy615u5CZ3KPA0vKQ=="
+    }
+  },
+  "callTag": {
+    "about": "The tag in island-call: <time>.<tag>, from the caller's link base.",
+    "base": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+    "method": "/island.v1.Island/Members",
+    "time": 1795700000,
+    "tag": "ff2549aae834b1959966cb3c6ac513bd9f1fc0eb563c4c549d24e6c733280805"
+  },
+  "rejoinProof": {
+    "about": "The HMAC a device sends with Enrolment.Rejoin, under its edge base key.",
+    "base": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+    "publicKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "time": 1795700000,
+    "proof": "0699851c646fac375e62108e4818ca09c5cb653c122e47174a9ae446816fe165"
+  },
+  "recoveryPhrase": {
+    "about": "BIP39 English phrases from 256 bits of entropy, and the 64 bytes of lock-key seeds (Ed25519, then ML-DSA-65) the entropy gives.",
+    "wordlistSha256": "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
+    "phrases": [
+      {
+        "entropy": "0000000000000000000000000000000000000000000000000000000000000000",
+        "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+        "seeds": "86c5cf7da1cd5f41fd1230af03d865dfa02e1848d6bd78b54fa48e9b7bc446c58349275750420a12219f24abd9562374e408d4fac85c69bda1ab2a9da62ba356"
+      },
+      {
+        "entropy": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+        "phrase": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+        "seeds": "f3a3def58464d6ea30b6f9a7de99ac0eba0d8e9cdf62dd8af6ddc2a8ec327280b80d1cbb0d3acdff3dd5768a30f067853a63531f99d5cb2daf4e99719d5dbad1"
+      },
+      {
+        "entropy": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "phrase": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote",
+        "seeds": "32dd2d68a96f29cff3933e6495ff9b816237705721e6e7ab804a88d0a6ed348c4a183f8647ea34e28c09cd7ea2547c2c026017cb1bb870ba38e4ba353da4246b"
+      },
+      {
+        "entropy": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "phrase": "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware",
+        "seeds": "4d6ac43d2a84ba669ef977b1dacf47bd630a89b4529f8352f40c6ac76af0533a8234ae32b03d34802eadde7e81445836efade98ffd58302db0ce50bfdc72297e"
+      }
+    ]
+  },
+  "networkDescriptor": {
+    "about": "A network written in deployment form, its canonical encoding and what is derived from it. A byte sequence given as a rule is written as base64; the certificate is the PEM of the 100-byte rule, base64 in lines of 64.",
+    "deployment": {
+      "host": "203.0.113.10",
+      "port": 7443,
+      "certificate": { "pem": "CERTIFICATE", "length": 100, "byte": "7 * i" },
+      "hubKey": "wRs65914Nvipn5KxpZYnwm7AI+kAjaWhUV55Ey5FQ1g=",
+      "hubAddress": "10.20.0.1",
+      "edgeKey": "mOiXeeJ2nnJGIUHiEs7BlKeFotl7WT7r/iOyvurMzW8=",
+      "edgeAddress": "10.20.0.3",
+      "edgeName": "edge",
+      "edgePort": 51820,
+      "prefix": 24,
+      "coordinatorPort": 7400,
+      "edgeKem": { "length": 1184, "byte": "i" },
+      "hubSigning": {
+        "ed25519": { "length": 32, "byte": "i + 1" },
+        "mlDsa": { "length": 1952, "byte": "3 * i" }
+      },
+      "poolFirst": "10.20.0.10",
+      "poolLast": "10.20.0.200",
+      "machines": [
+        { "name": "server", "address": "10.20.0.2", "publicKey": "bYX56xPXN4RGNAWG9Y2MU5qsTUhEB5pEozDvEMDbPao=" }
+      ],
+      "lockKeys": [
+        { "name": "phone", "ed25519": { "length": 32, "byte": "5 * i" }, "mlDsa": { "length": 1952, "byte": "11 * i" } },
+        { "name": "recovery", "ed25519": { "length": 32, "byte": "13 * i" }, "mlDsa": { "length": 1952, "byte": "17 * i" }, "recovery": true }
+      ],
+      "minRosterVersion": 3,
+      "rosterDigest": { "hex": true, "length": 32, "byte": "i" }
+    },
+    "encodedLength": 7568,
+    "digestHex": "ce5b469e0a8bbf66cfb30bdab64400d7e086d150d3733ef2ceb34a200bf632ab",
+    "digest": "zltGngqLv2bPswvatkQA1-CG0VDTcz7yzrNKIAv2Mqs",
+    "deliverPort": 740,
+    "invitation": {
+      "code": "00112233445566778899aabbccddeeff0011223344556677",
+      "requestToken": "41cce86e7ddfda8770fcdc7553927b3172036b7b8a85fba9142873a8ae98e1b4",
+      "text": "island:enrol?code=00112233445566778899aabbccddeeff0011223344556677&edge=203.0.113.10%3A7443&network=zltGngqLv2bPswvatkQA1-CG0VDTcz7yzrNKIAv2Mqs"
+    }
+  }
+}

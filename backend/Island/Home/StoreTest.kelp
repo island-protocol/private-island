@@ -1,4 +1,4 @@
-/// What home knows outlives the program, in the files of the Haskell agent.
+/// What home knows outlives the program, in the files of the earlier agent.
 
 import Island.EdgeKeys
 import Island.Home.Home (Home, PairKeys, Trial)

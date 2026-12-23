@@ -26,7 +26,7 @@ let
     systems = [ system ];
     main = programs // lib.optionalAttrs isLinux { trial-ship-logs = "Trial.ShipLogs"; };
     testFiles = pkgs: {
-      "vectors.json" = protocol.lib.vectors;
+      "vectors.json" = protocol.vectors;
       # Home certifies with it, and the tests do so for real.
       "ssh-keygen" = lib.getExe' pkgs.openssh "ssh-keygen";
     };

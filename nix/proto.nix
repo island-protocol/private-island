@@ -8,7 +8,7 @@
 let
   tools = kelp.packages.${pkgs.stdenv.hostPlatform.system};
 
-  protoSource = protocol.lib.proto;
+  protoSource = protocol.proto;
 
   protoFiles = "island/v1/island.proto";
 

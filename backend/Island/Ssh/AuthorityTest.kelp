@@ -87,7 +87,7 @@ whoLeavesIsRevoked[Test]() {
   Test.assertEqual([1], Ledger.revoked(ledger, [], "island", monday))
 }
 
-theLedgerIsReadAsTheHaskellWritesIt[Test]() {
+theLedgerIsReadAsEarlierVersionsWroteIt[Test]() {
   (_, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, monday)
   text = "[{\"serial\":1,\"holder\":\"${TestKeys.publicKey(20)}\",\"kind\":\"User\",\"principals\":[\"laptop\"],\"validBefore\":${Time.toUnix(monday) + 7 * 86400}}]"
   Test.assertEqual(text, Ledger.format(ledger))

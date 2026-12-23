@@ -1,7 +1,7 @@
 name: Machines
 
-# Machine tests besides those of the CI: with the everyday build of the programs, with one part of
-# the island on them and the others on the programs before Kelp, or one test many times over. They
+# Machine tests besides those of the CI: with the everyday build of the programs, or one
+# test many times over. They
 # measure times, so one run does not tell a fault from chance.
 on:
   push:
@@ -10,7 +10,7 @@ on:
     inputs:
       sets:
         description: Which programs, as a JSON list. `checks` are those that a host gets.
-        default: '["everyday", "mixed"]'
+        default: '["everyday"]'
       tests:
         description: The tests, as a pattern for their names
         default: ".*"
@@ -31,7 +31,7 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
       - id: list
         env:
-          SETS: ${{ inputs.sets || '["everyday", "mixed"]' }}
+          SETS: ${{ inputs.sets || '["everyday"]' }}
           TESTS: ${{ inputs.tests || '.*' }}
         run: |
           for set in $(jq -r '.[]' <<< "$SETS"); do
