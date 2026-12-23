@@ -1,0 +1,75 @@
+/// The parts of the resolver one by one, for the comparison with today's Go (`compare_test.go`).
+
+import Island.Apps.Filter (Edge)
+import Island.Apps.Packet
+import Island.Apps.Resolver (Diversion, Question)
+import Island.Apps.Tunnel (Answers, Device, Settings)
+import Lib.Udp
+import Std.Bytes (Bytes)
+import Std.Go
+import Std.String
+
+effect Parts {
+  /// The client, its port and the text of a question, or no text.
+  (Int, Int, Go.Bytes) question(Go.Bytes packet, Int resolver),
+  Go.Bytes reply(Int resolver, Int client, Int clientPort, Go.Bytes answer),
+  /// What a server on this machine answers.
+  Go.Bytes answer(UInt16 port, Go.Bytes text),
+  /// The edge's address and port, 0 when the text is none.
+  (Int, Int) edge(String text),
+  /// The servers with a space between them. The second result says whether all could be read.
+  (String, Bool) servers(String resolver, String servers),
+  /// The guard that answers questions to the resolver with what is on a port of this machine.
+  Device guard(Int resolver, UInt16 port, Device device)
+}
+
+effect Guards {
+  Device make(Diversion diversion, Device device)
+}
+
+library[Go, Async](fn[Parts, Go, Async]() serve) {
+  // One diversion for all guards is enough here, set by the last.
+  (_, _) = runState(Settings(edge = None, diversion = None, waiting = 0), () ->
+    Tunnel.answering(() -> match serving(serve) {
+      Guards.make(diversion, device) -> {
+        State.update((settings) -> Settings(...settings, diversion = Some(diversion)))
+        Tunnel.guarded(device)
+      }
+    })
+  )
+  ()
+}
+
+serving[Go, Async, Guards](fn[Parts, Go, Async, Guards]() serve) {
+  match serve() {
+    Parts.question(bytes, resolver) -> match Resolver.question(Packet.from(bytes, 0), resolver) {
+      Some(Question(client, clientPort, text)) -> (client, clientPort, Go.fromBytes(text)),
+      None -> (0, 0, Go.fromBytes(Empty.empty()))
+    },
+    Parts.reply(resolver, client, clientPort, answer) -> Go.fromBytes(Resolver.reply(
+      resolver,
+      Question(client, clientPort, text = Empty.empty()),
+      Go.toBytes(answer)
+    )),
+    Parts.answer(port, text) ->
+      Go.fromBytes(getOr(Resolver.answer(onThisMachine(port), Go.toBytes(text)), Empty.empty())),
+    Parts.edge(text) -> match Filter.parse(text) {
+      Some(Edge(address, port)) -> (address, port),
+      None -> (0, 0)
+    },
+    Parts.servers(resolver, servers) -> match Resolver.parse(resolver, servers) {
+      Some(diversion) ->
+        (String.join(Functor.map(diversion.servers, (server) -> "${server}"), " "), True),
+      None -> ("", False)
+    },
+    Parts.guard(resolver, port, device) ->
+      Guards.make(Diversion(resolver, servers = onThisMachine(port)), device)
+  }
+}
+
+Array<Udp.Address> onThisMachine(UInt16 port) {
+  match Udp.address("127.0.0.1", port) {
+    Some(server) -> [server],
+    None -> []
+  }
+}

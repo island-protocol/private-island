@@ -1,0 +1,81 @@
+/// The filter of the apps, and that it says what the rules say.
+
+import Island.Apps.Filter (Edge)
+import Island.Apps.Packet
+import Island.EdgeFilter
+import Island.EdgeFilterTest
+import Lib.Ip (Ip)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Go
+import Std.Test
+
+/// What a packet is made from.
+type Sample(Bool isWithEdge, Int from, Int to, Byte flags, Int protocol, Int fragment)
+
+/// For every packet that gives its length rightly and is long enough for a header of TCP.
+itDecidesWhatTheRulesSay[Test, Go]() {
+  Test.forAll((Sample sample) -> {
+    Sample(isWithEdge, from, to, flags, ...) = sample
+    peer = if isWithEdge { EdgeFilterTest.edge } else { EdgeFilterTest.neighbour }
+    device = EdgeFilterTest.device
+    arriving = changed(EdgeFilterTest.tcp(peer, portOf(from), device, portOf(to), flags), sample)
+    leaving = changed(EdgeFilterTest.tcp(device, portOf(from), peer, portOf(to), flags), sample)
+    Test.assertEqual(
+      EdgeFilterTest.passes(EdgeFilterTest.inbound, arriving),
+      allows(Filter.mayArrive, arriving)
+    )
+    Test.assertEqual(
+      EdgeFilterTest.passes(EdgeFilterTest.outbound, leaving),
+      allows(Filter.mayLeave, leaving)
+    )
+  })
+}
+
+whatIsCutShortDoesNotPass[Test, Go]() {
+  answer =
+    EdgeFilterTest.tcp(EdgeFilterTest.edge, 7400, EdgeFilterTest.device, 51000, EdgeFilterTest.ack)
+  Test.assert(allows(Filter.mayArrive, answer))
+  Foldable.forEach(Array.range(1, 40), (length) ->
+    Test.assert(!allows(Filter.mayArrive, Bytes.slice(answer, 0, length)))
+  )
+}
+
+whatIsNotIPv4Passes[Test, Go]() {
+  Foldable.forEach([[], [0x60, 0], [0x00]], (bytes) -> {
+    Test.assert(allows(Filter.mayArrive, Bytes.fromArray(bytes)))
+    Test.assert(allows(Filter.mayLeave, Bytes.fromArray(bytes)))
+  })
+}
+
+// One of the ports that matter, more often than another.
+Int portOf(Int number) {
+  match number % 5 {
+    0 -> 22,
+    1 | 2 -> 7400,
+    else rest -> 1000 + rest
+  }
+}
+
+// With another protocol now and then, or as a fragment.
+Bytes changed(Bytes packet, Sample sample) {
+  other = if sample.protocol % 7 == 1 {
+    Bytes.slice(packet, 0, 9) ++ Bytes.fromArray([17]) ++ Bytes.slice(packet, 10, 40)
+  } else {
+    packet
+  }
+  match sample.fragment % 7 {
+    1 -> EdgeFilterTest.fragment(other, 0x2000),
+    2 -> EdgeFilterTest.fragment(other, 0x2001),
+    else -> other
+  }
+}
+
+Edge edge = match Filter.parse(Ip.format(EdgeFilterTest.edge)) {
+  Some(edge) -> edge,
+  None -> unreachable("the edge has an address")
+}
+
+Bool allows[Go](Bool fn[Go](Edge, Packet.Packet) rule, Bytes packet) {
+  rule(edge, Packet.from(Go.fromBytes(packet), 0))
+}
