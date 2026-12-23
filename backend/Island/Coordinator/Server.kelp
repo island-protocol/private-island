@@ -33,13 +33,14 @@ run[Go, Async, Sqlite, WireGuard, Deployment, Secrets, Clock, Random, Log, Fail<
     (config.enrolment, Served.enrolment)
   ]
   (_, started) = _follow(config.interface, edge, Happened(Started))
-  mapError(NotServed, () -> Serving.serve(
+  with mapError(NotServed)
+  Serving.serve(
     servers,
     [],
     started,
     (before, event) -> _follow(config.interface, before, event),
     (before) -> _look(config.interface, before)
-  ))
+  )
 }
 
 String errorMessage(ServerError error) {

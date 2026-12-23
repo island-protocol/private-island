@@ -47,13 +47,12 @@ requireRoot[Go, Fail<Trouble>]() {
 
 /// Copies the running program to the path, unless it runs from there.
 placeProgram[Go, Fail<Trouble>](String path) {
-  Trouble.withFiles(() -> {
-    own = Unix.ownPath()
-    if own != path {
-      File.createFolder(_folderOf(path))
-      Unix.replace(path, File.readBytes(own), Unix.executable)
-    }
-  })
+  with Trouble.withFiles()
+  own = Unix.ownPath()
+  if own != path {
+    File.createFolder(_folderOf(path))
+    Unix.replace(path, File.readBytes(own), Unix.executable)
+  }
 }
 
 /// Writes the unit, enables it and starts it again.

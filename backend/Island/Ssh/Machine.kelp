@@ -12,7 +12,7 @@ import Island.Wire (CertificateKind)
 import Lib.Command (Commands)
 import Lib.Ip (Endpoint)
 import Lib.Rpc (Address, RpcError)
-import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.Ssh (Certificate, Kind, PublicKey)
 import Lib.Unix
 import Std.Bytes (Bytes)
@@ -71,27 +71,24 @@ refresh[Authority, Working, Fail<RpcError>](Keeping keeping) {
     Err(error) -> fail(error)
   }
   Keeping(state, hostKey, users, ...) = keeping
-  _attempt("what home says of SSH was not kept", () -> {
-    authority = orFail(
-      Ssh.parse(authorityText),
-      Trouble(words = "home's certificate authority does not read")
-    )
-    text = (String file, String content) -> _place("${state}/${file}", Bytes.fromString(content))
-    _place("${state}/revoked.krl", krl)
-    text("authority.pub", "${authority}\n")
-    text("known_hosts", ClientFiles.knownHosts(hosts, authority))
-    text("ssh_config", ClientFiles.clientConfig(state, hosts, users))
-    Foldable.forEach(hostKey, (path) -> _attempt("the host certificate was not renewed", () ->
-      _certify(state, authority, Ssh.Host, "${path}.pub", "${state}/host-cert.pub")
-    ))
-    Foldable.forEach(users, (user) ->
-      _attempt("the SSH certificate of ${Textual.format(user)} was not renewed", () -> {
-        key = ClientFiles.keyOf(state, user)
-        _makeKey(user, key)
-        _certify(state, authority, User, "${key}.pub", "${key}-cert.pub")
-      })
-    )
-  })
+  with _attempt("what home says of SSH was not kept")
+  authority =
+    orFail(Ssh.parse(authorityText), Trouble(words = "home's certificate authority does not read"))
+  text = (String file, String content) -> _place("${state}/${file}", Bytes.fromString(content))
+  _place("${state}/revoked.krl", krl)
+  text("authority.pub", "${authority}\n")
+  text("known_hosts", ClientFiles.knownHosts(hosts, authority))
+  text("ssh_config", ClientFiles.clientConfig(state, hosts, users))
+  Foldable.forEach(hostKey, (path) -> _attempt("the host certificate was not renewed", () ->
+    _certify(state, authority, Ssh.Host, "${path}.pub", "${state}/host-cert.pub")
+  ))
+  Foldable.forEach(users, (user) ->
+    _attempt("the SSH certificate of ${Textual.format(user)} was not renewed", () -> {
+      key = ClientFiles.keyOf(state, user)
+      _makeKey(user, key)
+      _certify(state, authority, User, "${key}.pub", "${key}-cert.pub")
+    })
+  )
 }
 
 /// Handles `Authority` with calls to home, from a port that only root may take: home certifies a
@@ -101,9 +98,8 @@ a _asking[Go, Async, Fail<RpcError>, r](
   a fn[Authority, Fail<RpcError>, r]() action
 ) {
   target = Target(
-    address = Rpc.Host(host = Ip.format(home.ip), port = home.port),
-    security = Plaintext,
-    source = PrivilegedPort
+    to = FromPrivilegedPort(host = Ip.format(home.ip), port = home.port),
+    security = Plaintext
   )
   Client.connect(target, (connection) -> match action() {
     Authority.revoked() ->

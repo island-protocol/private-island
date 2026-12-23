@@ -19,40 +19,38 @@ import Std.String
 import Std.Time (Clock, Instant)
 
 aDeviceIsCertifiedAsItsMember[Test, Go, Async]() {
-  within((folder) -> {
-    now = Time.runClock(() -> Clock.now())
-    (ordered, _) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
-    answer = Authority.sign("${folder}/ssh", TestKeys.found(ordered), ["server"])
-    certificate = TestKeys.found(Ssh.parseCertificate(answer.certificate))
-    Test.assertEqual(
-      (User, "laptop/1", ["laptop"], 1),
-      (certificate.kind, certificate.id, certificate.principals, certificate.serial)
-    )
-    Test.assertEqual(Some(certificate.authority), Ssh.parse(answer.authority))
-    Test.assertEqual(
-      (Unix.privateFolder, Unix.private),
-      (Unix.mode("${folder}/ssh"), Unix.mode("${folder}/ssh/ca"))
-    )
-  })
+  with folder = within()
+  now = Time.runClock(() -> Clock.now())
+  (ordered, _) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
+  answer = Authority.sign("${folder}/ssh", TestKeys.found(ordered), ["server"])
+  certificate = TestKeys.found(Ssh.parseCertificate(answer.certificate))
+  Test.assertEqual(
+    (User, "laptop/1", ["laptop"], 1),
+    (certificate.kind, certificate.id, certificate.principals, certificate.serial)
+  )
+  Test.assertEqual(Some(certificate.authority), Ssh.parse(answer.authority))
+  Test.assertEqual(
+    (Unix.privateFolder, Unix.private),
+    (Unix.mode("${folder}/ssh"), Unix.mode("${folder}/ssh/ca"))
+  )
 }
 
 theListRevokesWhatItNames[Test, Go, Async]() {
-  within((folder) -> {
-    now = Time.runClock(() -> Clock.now())
-    (first, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
-    (second, _) = asks(ledger, 2, 1000, CertificateKindHost, now)
-    paths = Functor.map([first, second], (ordered) -> {
-      order = TestKeys.found(ordered)
-      path = "${folder}/${order.serial}-cert.pub"
-      File.write(path, Authority.sign("${folder}/ssh", order, []).certificate ++ "\n")
-      path
-    })
-    isRevoked = (Array<UInt64> serials) -> {
-      File.writeBytes("${folder}/list", Authority.list("${folder}/ssh", serials, []).krl)
-      Functor.map(paths, (path) -> Keygen.isRevoked("${folder}/list", path))
-    }
-    Test.assertEqual([[False, False], [True, False]], Functor.map([[], [1]], isRevoked))
+  with folder = within()
+  now = Time.runClock(() -> Clock.now())
+  (first, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
+  (second, _) = asks(ledger, 2, 1000, CertificateKindHost, now)
+  paths = Functor.map([first, second], (ordered) -> {
+    order = TestKeys.found(ordered)
+    path = "${folder}/${order.serial}-cert.pub"
+    File.write(path, Authority.sign("${folder}/ssh", order, []).certificate ++ "\n")
+    path
   })
+  isRevoked = (Array<UInt64> serials) -> {
+    File.writeBytes("${folder}/list", Authority.list("${folder}/ssh", serials, []).krl)
+    Functor.map(paths, (path) -> Keygen.isRevoked("${folder}/list", path))
+  }
+  Test.assertEqual([[False, False], [True, False]], Functor.map([[], [1]], isRevoked))
 }
 
 onlyRootSpeaksForAMachine[Test]() {
@@ -98,26 +96,25 @@ theLedgerIsReadAsEarlierVersionsWroteIt[Test]() {
 }
 
 aCertificateForSomethingElseIsRefused[Test, Go, Async]() {
-  within((folder) -> {
-    now = Time.runClock(() -> Clock.now())
-    (ordered, _) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
-    order = TestKeys.found(ordered)
-    _ = Authority.prepare("${folder}/ssh")
-    // A tool that signs for another name than it was told.
-    signed = match try(() -> Keygen.sign("${folder}/ssh/ca", order)) {
-      Commands.run(command) -> Commands.run(Command(
-        ...command,
-        arguments =
-          Functor.map(command.arguments, (one) -> if one == "laptop" { "root" } else { one })
-      )),
-      else result -> result
-    }
-    match signed {
-      Err(error) ->
-        Test.assertEqual(Keygen.errorMessage(WrongCertificate), Keygen.errorMessage(error)),
-      Ok(_) -> Test.assert(False)
-    }
-  })
+  with folder = within()
+  now = Time.runClock(() -> Clock.now())
+  (ordered, _) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
+  order = TestKeys.found(ordered)
+  _ = Authority.prepare("${folder}/ssh")
+  // A tool that signs for another name than it was told.
+  signed = match try(() -> Keygen.sign("${folder}/ssh/ca", order)) {
+    Commands.run(command) -> Commands.run(Command(
+      ...command,
+      arguments =
+        Functor.map(command.arguments, (one) -> if one == "laptop" { "root" } else { one })
+    )),
+    else result -> result
+  }
+  match signed {
+    Err(error) ->
+      Test.assertEqual(Keygen.errorMessage(WrongCertificate), Keygen.errorMessage(error)),
+    Ok(_) -> Test.assert(False)
+  }
 }
 
 Instant monday = Time.fromUnix(1_798_000_000)

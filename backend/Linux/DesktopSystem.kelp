@@ -28,7 +28,9 @@ type _Kernel = [Network, WireGuard, Firewall]
 
 /// Handles what the helper needs of the system, for the interface of this name.
 a run[Go, Async, r](InterfaceName name, a fn[System, Outside, r]() action) {
-  _withKernel(() -> DBus.run(() -> match action() {
+  with _withKernel()
+  with DBus.run()
+  match action() {
     System.interface() -> try(() -> _read(name)),
     System.perform(work) -> match work {
       Start(tunnel, running, ...) -> try(() -> _start(name, tunnel, running)),
@@ -43,7 +45,7 @@ a run[Go, Async, r](InterfaceName name, a fn[System, Outside, r]() action) {
       Ok(found) -> Array.get(found, 0),
       Err(_) -> None
     }
-  }))
+  }
 }
 
 a _withKernel[Go, Async, r](a fn[_Kernel, r]() action) {
@@ -132,11 +134,10 @@ a _kernelSays[Fail<String>](Result<e, a> result, String fn(e) wordsFor) {
 // Everything the machine asks goes to these resolvers.
 _useHome[DBus, Fail<String>](HomeNames names) {
   HomeNames(index, resolvers) = names
-  _bus(() -> {
-    DBus.call(Resolved.manager.setLinkDNS, (index, Functor.map(resolvers, Resolved.resolver)))
-    DBus.call(Resolved.manager.setLinkDomains, (index, [Resolved.everything]))
-    DBus.call(Resolved.manager.setLinkDefaultRoute, (index, True))
-  })
+  with _bus()
+  DBus.call(Resolved.manager.setLinkDNS, (index, Functor.map(resolvers, Resolved.resolver)))
+  DBus.call(Resolved.manager.setLinkDomains, (index, [Resolved.everything]))
+  DBus.call(Resolved.manager.setLinkDefaultRoute, (index, True))
 }
 
 _bus[Fail<String>, r](fn[Fail<BusError>, r]() action) {

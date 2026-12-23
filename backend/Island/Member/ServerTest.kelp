@@ -14,7 +14,7 @@ import Island.Wire
 import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem
 import Lib.Rpc (Address)
-import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.Rpc.Server as RpcServer (Listen, Route)
 import Lib.WireGuard (Change, Device, Peer, WireGuard)
 import Lib.X25519 (PublicKey)
@@ -52,7 +52,7 @@ aPeerThatStartsAfreshKeepsTheEndpointItWasJustGiven[Test, Go, Async]() {
 a running[Go, Async](Array<Peer> peers, a fn[Go, Async, State<Array<Peer>>]() action) {
   local = TestKeys.found(Ip.parse("127.0.0.1"))
   listen = Plain(Endpoint(ip = local, port = 0))
-  served = try(() -> RpcServer.serve(listen, RpcServer.defaults, played, (address) ->
+  served = try(() -> RpcServer.serve(listen, RpcServer.usual, played, (address) ->
     beside(peers, local, address, action)
   ))
   match served {
@@ -77,7 +77,7 @@ a beside[Go, Async](
     port,
     edge =
       Some(EdgeAccess(address = local, port, security = Plaintext, base = TestKeys.sharedKey(10))),
-    enrolment = Some(Target(address, security = Plaintext, source = AnyPort))
+    enrolment = Some(Target(to = At(address), security = Plaintext))
   )
   start = Server.Start(
     settings = TestIsland.settings(10),

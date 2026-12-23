@@ -25,67 +25,61 @@ import Std.Json
 import Std.String
 
 theCoordinatorReadsWhatWasInstalled[Test, Go]() {
-  within((folder) -> {
-    lock = LockFolderTest.made("${folder}/lock", "laptop", False)
-    keyFile = "${folder}/coordinator.key"
-    options =
-      edgeOptions ++
-      ["--pool-last", "10.20.0.20", "--no-tls", "--lock-key", "${folder}/lock"] ++
-      ["--tunnel-address", "10.20.0.3/24", "--private-key-file", keyFile] ++
-      ["--peer", "key=${key(1)},allowed=10.20.0.1/32,psk=/etc/island/link.psk"]
-    (written, said) = answered([], () -> match read(EdgeCommands.commandLine, options) {
-      EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing),
-      else -> unreachable("the command is install")
-    })
-    EdgeConfig.Written again = decoded(Json.encode(written))
-    Test.assert(again == written)
-    Test.assertEqual([lock], again.lockKeys)
-    Test.assertEqual((None, None), (again.enrolment.certificate, again.enrolment.key))
-    // The key was made, and only its public half is said.
-    privateKey = TestKeys.found(X25519.parsePrivate(secret(String.trim(File.read(keyFile)))))
-    Test.assertEqual(["public key ${X25519.publicOf(privateKey)}"], said)
-    tunnel = TestKeys.found(again.tunnel)
-    Test.assertEqual(
-      (TestKeys.ip(3), 24, 51820),
-      (tunnel.address, tunnel.prefix, tunnel.listenPort)
-    )
+  with folder = within()
+  lock = LockFolderTest.made("${folder}/lock", "laptop", False)
+  keyFile = "${folder}/coordinator.key"
+  options =
+    edgeOptions ++
+    ["--pool-last", "10.20.0.20", "--no-tls", "--lock-key", "${folder}/lock"] ++
+    ["--tunnel-address", "10.20.0.3/24", "--private-key-file", keyFile] ++
+    ["--peer", "key=${key(1)},allowed=10.20.0.1/32,psk=/etc/island/link.psk"]
+  (written, said) = answered([], () -> match read(EdgeCommands.commandLine, options) {
+    EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing),
+    else -> unreachable("the command is install")
   })
+  EdgeConfig.Written again = decoded(Json.encode(written))
+  Test.assert(again == written)
+  Test.assertEqual([lock], again.lockKeys)
+  Test.assertEqual((None, None), (again.enrolment.certificate, again.enrolment.key))
+  // The key was made, and only its public half is said.
+  privateKey = TestKeys.found(X25519.parsePrivate(secret(String.trim(File.read(keyFile)))))
+  Test.assertEqual(["public key ${X25519.publicOf(privateKey)}"], said)
+  tunnel = TestKeys.found(again.tunnel)
+  Test.assertEqual((TestKeys.ip(3), 24, 51820), (tunnel.address, tunnel.prefix, tunnel.listenPort))
 }
 
 theAgentReadsWhatWasInstalled[Test, Go]() {
-  within((_) -> {
-    options =
-      ["install", "--coordinator", "10.20.0.3", "--hub-address", "10.20.0.1"] ++
-      ["--edge-address", "10.20.0.3", "--edge-key", key(3), "--pool-first", "10.20.0.10"] ++
-      ["--pool-last", "10.20.0.20", "--machine", "10.20.0.3=${key(3)}"]
-    (written, _) = answered([], () -> match read(HomeCommands.commandLine, options) {
-      HomeCommands.Install(installing) -> HomeInstall.configuration(installing),
-      else -> unreachable("the command is install")
-    })
-    HomeConfig.Written again = decoded(Json.encode(written))
-    Test.assert(again == written)
-    Test.assertEqual(HomeInstall.usualSources, again.publicAddressSources)
-    Test.assertEqual(
-      [(TestKeys.ip(3), TestKeys.publicKey(3))],
-      Functor.map(again.machines, (one) -> (one.address, one.publicKey))
-    )
+  with _ = within()
+  options =
+    ["install", "--coordinator", "10.20.0.3", "--hub-address", "10.20.0.1"] ++
+    ["--edge-address", "10.20.0.3", "--edge-key", key(3), "--pool-first", "10.20.0.10"] ++
+    ["--pool-last", "10.20.0.20", "--machine", "10.20.0.3=${key(3)}"]
+  (written, _) = answered([], () -> match read(HomeCommands.commandLine, options) {
+    HomeCommands.Install(installing) -> HomeInstall.configuration(installing),
+    else -> unreachable("the command is install")
   })
+  HomeConfig.Written again = decoded(Json.encode(written))
+  Test.assert(again == written)
+  Test.assertEqual(HomeInstall.usualSources, again.publicAddressSources)
+  Test.assertEqual(
+    [(TestKeys.ip(3), TestKeys.publicKey(3))],
+    Functor.map(again.machines, (one) -> (one.address, one.publicKey))
+  )
 }
 
 whatIsMissingIsAskedOfAPerson[Test, Go]() {
-  within((_) -> {
-    configure = (Array<String> answers) -> SigningTest.conversing(answers, () -> try(() ->
-      match read(EdgeCommands.commandLine, edgeOptions) {
-        EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing).pool.last,
-        else -> unreachable("the command is install")
-      }
-    ))
-    // An answer that does not read is asked for again.
-    (last, _) = configure(["10.20.0", "10.20.0.20"])
-    Test.assertEqual(Ok(TestKeys.ip(20)), last)
-    (missing, _) = configure([])
-    Test.assertEqual(Err(Trouble(words = "--pool-last is needed")), missing)
-  })
+  with _ = within()
+  configure = (Array<String> answers) -> SigningTest.conversing(answers, () -> try(() ->
+    match read(EdgeCommands.commandLine, edgeOptions) {
+      EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing).pool.last,
+      else -> unreachable("the command is install")
+    }
+  ))
+  // An answer that does not read is asked for again.
+  (last, _) = configure(["10.20.0", "10.20.0.20"])
+  Test.assertEqual(Ok(TestKeys.ip(20)), last)
+  (missing, _) = configure([])
+  Test.assertEqual(Err(Trouble(words = "--pool-last is needed")), missing)
 }
 
 aPeerIsOneText[Test]() {

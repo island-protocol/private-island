@@ -20,7 +20,7 @@ import Lib.MlKem
 import Lib.Protobuf (Message)
 import Lib.Qr
 import Lib.Rpc (Address, Unary)
-import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.X25519 (PublicKey)
 import Std.Bytes
 import Std.File
@@ -210,10 +210,10 @@ a _ask[Go, Async, Fail<Trouble>, Message<q>, Message<a>](
   q request
 ) {
   _ = Task.timeout(patience, () -> _untilThere(socket))
-  target = Target(address = Socket(socket), security = Plaintext, source = AnyPort)
-  Trouble.saying(Rpc.errorMessage, () ->
-    Client.connect(target, (connection) -> Client.call(connection, method, request, Client.usual))
-  )
+  target = Target(to = At(Socket(socket)), security = Plaintext)
+  with Trouble.saying(Rpc.errorMessage)
+  with connection = Client.connect(target)
+  Client.call(connection, method, request, Client.usual)
 }
 
 _untilThere[Go, Async](String path) {

@@ -5,6 +5,7 @@
 
 import Island.Statement
 import Lib.Hex
+import Lib.Http (Header)
 import Lib.Key (Key, Salt)
 import Lib.X25519 (PublicKey)
 import Std.Bytes (Bytes)
@@ -25,7 +26,12 @@ Key rotated(Key base, Key secret) {
   Key.derive([secret], SaltKey(base), Statement.about("rotate edge", []))
 }
 
-/// The header `island-call`, with which a device proves a call to the edge is its own.
+/// With this header a device proves that a call to the edge is its own.
+type Headers(Header<String> islandCall as "island-call")
+
+Headers headers = Http.headers()
+
+/// What the device writes there.
 String callHeader(Key base, String method, Instant now) {
   "${Time.toUnix(now)}.${Hex.encode(Key.authenticate(_callKey(base), _callBytes(method, now)))}"
 }

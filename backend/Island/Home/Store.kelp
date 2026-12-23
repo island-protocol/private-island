@@ -161,14 +161,11 @@ Array<String> _rosterFiles[Go, Fail<Trouble>](String state) {
 // To go on without a roster that does not read would mean to accept an older one.
 SignedRoster _roster[Go, Fail<Trouble>](String path) {
   bytes = Trouble.withFiles(() -> File.readBytes(path))
-  Trouble.saying(
-    (ProtobufError _) ->
-      "${path} holds no roster; restore it, or remove it to start from the edge's",
-    () -> {
-      Wire.SignedRoster wire = Protobuf.decode(bytes)
-      RosterMessage.fromWire(wire)
-    }
+  with Trouble.saying((ProtobufError _) ->
+    "${path} holds no roster; restore it, or remove it to start from the edge's"
   )
+  Wire.SignedRoster wire = Protobuf.decode(bytes)
+  RosterMessage.fromWire(wire)
 }
 
 // The descriptor in force came with the roster that named it first.

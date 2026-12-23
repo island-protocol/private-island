@@ -1,12 +1,12 @@
 /// Calls to the edge over the island. Each carries the proof that it comes from the owner of a link.
 
 import Island.EdgeLink
+import Lib.Http
 import Lib.Ip (Ip)
 import Lib.Key (Key)
 import Lib.Protobuf (Message)
 import Lib.Rpc (Address, RpcError, Streaming, Unary)
-import Lib.Rpc.Client (Options, Security, SourcePort, Target)
-import Std.Map
+import Lib.Rpc.Client (Destination, Options, Security, Target)
 import Std.Time (Clock, Duration, Instant)
 
 /// Where the edge serves the caller, and the base key of the caller's link.
@@ -42,15 +42,11 @@ watch[Go, Async, Fail<RpcError>, Message<q>, Message<a>, r](
 }
 
 Target _target(EdgeAccess edge) {
-  Target(
-    address = Host(host = Ip.format(edge.address), port = edge.port),
-    security = edge.security,
-    source = AnyPort
-  )
+  Target(to = At(Host(host = Ip.format(edge.address), port = edge.port)), security = edge.security)
 }
 
 Options _options[Go](EdgeAccess edge, String path, Option<Duration> deadline) {
   now = Time.runClock(() -> Clock.now())
   proof = EdgeLink.callHeader(edge.base, path, now)
-  Options(...Client.usual, deadline, headers = Map.fromArray([("island-call", proof)]))
+  Options(...Http.with(Client.usual, EdgeLink.headers.islandCall, proof), deadline)
 }

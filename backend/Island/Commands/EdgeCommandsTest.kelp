@@ -27,19 +27,18 @@ import Std.Task
 import Std.Time
 
 anInvitationIsShownWithItsCode[Test, Go, Async]() {
-  JoinTest.withEdge(True, (edge) -> {
-    said = asking(edge, (socket) ->
-      EdgeCommands.invite(Inviting(socket, hasPin = True, address = Some(TestKeys.ip(15))))
-    )
-    match Functor.map(said, (lines) -> Functor.map(lines, (line) -> String.splitOnce(line, " "))) {
-      Ok([Some(("code", code)), Some(("pin", pin)), Some(("invite", text)), _]) -> {
-        Test.assertEqual((48, 4), (String.length(code), String.length(pin)))
-        joined = JoinTest.joined(Joining(...JoinTest.device(11), invite = Some(text)))
-        Test.assertEqual(Ok(TestKeys.ip(15)), Functor.map(joined, (member) -> member.address))
-      },
-      else -> Test.assert(False)
-    }
-  })
+  with edge = JoinTest.withEdge(True)
+  said = asking(edge, (socket) ->
+    EdgeCommands.invite(Inviting(socket, hasPin = True, address = Some(TestKeys.ip(15))))
+  )
+  match Functor.map(said, (lines) -> Functor.map(lines, (line) -> String.splitOnce(line, " "))) {
+    Ok([Some(("code", code)), Some(("pin", pin)), Some(("invite", text)), _]) -> {
+      Test.assertEqual((48, 4), (String.length(code), String.length(pin)))
+      joined = JoinTest.joined(Joining(...JoinTest.device(11), invite = Some(text)))
+      Test.assertEqual(Ok(TestKeys.ip(15)), Functor.map(joined, (member) -> member.address))
+    },
+    else -> Test.assert(False)
+  }
 }
 
 aCoordinatorThatIsJustStartingIsWaitedFor[Test, Go, Async]() {
@@ -66,36 +65,34 @@ aCoordinatorThatIsJustStartingIsWaitedFor[Test, Go, Async]() {
 }
 
 aRecoveryKeyIsOfferedAndListed[Test, Go, Async]() {
-  JoinTest.withEdge(True, (edge) -> {
-    folder = "${edge.folder}/paper"
-    key = match try(() -> LockFolderTest.made(folder, "paper", True)) {
-      Ok(made) -> made,
-      Err(Trouble(words)) -> unreachable(words)
-    }
-    fingerprint = Textual.format(LockKey.fingerprintOf(key))
-    Test.assertEqual(Ok([]), asking(edge, showLocks))
-    Test.assertEqual(
-      Ok([fingerprint]),
-      asking(edge, (socket) -> EdgeCommands.offerRecovery(Offering(socket, folder)))
-    )
-    listed = Functor.map(asking(edge, showLocks), (lines) ->
-      Functor.map(lines, (line) -> Array.slice(String.split(line, "\t"), 0, 2))
-    )
-    Test.assertEqual(Ok([["paper", fingerprint]]), listed)
-  })
+  with edge = JoinTest.withEdge(True)
+  folder = "${edge.folder}/paper"
+  key = match try(() -> LockFolderTest.made(folder, "paper", True)) {
+    Ok(made) -> made,
+    Err(Trouble(words)) -> unreachable(words)
+  }
+  fingerprint = Textual.format(LockKey.fingerprintOf(key))
+  Test.assertEqual(Ok([]), asking(edge, showLocks))
+  Test.assertEqual(
+    Ok([fingerprint]),
+    asking(edge, (socket) -> EdgeCommands.offerRecovery(Offering(socket, folder)))
+  )
+  listed = Functor.map(asking(edge, showLocks), (lines) ->
+    Functor.map(lines, (line) -> Array.slice(String.split(line, "\t"), 0, 2))
+  )
+  Test.assertEqual(Ok([["paper", fingerprint]]), listed)
 }
 
 onlyADeviceThatJoinedIsRevoked[Test, Go, Async]() {
-  JoinTest.withEdge(False, (edge) -> {
-    unknown = Err(Trouble(words = "not found: no enrolled device has this key"))
-    device = (String socket) ->
-      EdgeCommands.revoke(Revoking(socket, publicKey = TestKeys.publicKey(11)))
-    Test.assertEqual(unknown, asking(edge, device))
-    text = Some(JoinTest.invite(edge).text)
-    _ = JoinTest.joined(Joining(...JoinTest.device(11), invite = text))
-    Test.assertEqual(Ok([]), asking(edge, device))
-    Test.assertEqual(unknown, asking(edge, device))
-  })
+  with edge = JoinTest.withEdge(False)
+  unknown = Err(Trouble(words = "not found: no enrolled device has this key"))
+  device = (String socket) ->
+    EdgeCommands.revoke(Revoking(socket, publicKey = TestKeys.publicKey(11)))
+  Test.assertEqual(unknown, asking(edge, device))
+  text = Some(JoinTest.invite(edge).text)
+  _ = JoinTest.joined(Joining(...JoinTest.device(11), invite = text))
+  Test.assertEqual(Ok([]), asking(edge, device))
+  Test.assertEqual(unknown, asking(edge, device))
 }
 
 theKeyOfEnrolmentIsMadeOnce[Test, Go]() {

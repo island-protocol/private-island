@@ -11,7 +11,7 @@ import Lib.Url
 import Lib.MlKem (Encapsulated)
 import Lib.Protobuf
 import Lib.Rpc (Address, RpcError, Status)
-import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.Sealing
 import Lib.X25519
 import Std.Array
@@ -54,9 +54,8 @@ aStoreThatRefusesIsToldToTheDevice[Test, Go, Async]() {
 aBatchComesOverTheNetwork[Test, Go, Async]() {
   port = Random.run(() -> Random.between(20000, 60000))
   target = Target(
-    address = Host(host = "127.0.0.1", port = TestKeys.found(UInt16.fromInt(port))),
-    security = Plaintext,
-    source = AnyPort
+    to = At(Host(host = "127.0.0.1", port = TestKeys.found(UInt16.fromInt(port)))),
+    security = Plaintext
   )
   done = try(() -> File.temporary((folder) -> {
     File.write("${folder}/members", "${sender.publicKey} laptop\n")

@@ -43,31 +43,29 @@ PublicKey readPublic[Go, Fail<KeygenError>](String path) {
 
 /// Signs a certificate with the authority's private key.
 Signed sign[Commands, Go, Fail<KeygenError>](String authority, Order order) {
-  _inFolder((folder) -> {
-    _file(() -> File.write("${folder}/key.pub", "${Ssh.format(order.key)}\n"))
-    kind = if order.kind == Host { ["-h"] } else { [] }
-    _run(
-      ["-s", authority, "-I", order.id, "-n", String.join(order.principals, ",")] ++
-        ["-V", "${_time(order.validFrom)}:${_time(order.validUntil)}", "-z", "${order.serial}"] ++
-        kind ++
-        ["${folder}/key.pub"]
-    )
-    text = String.trim(_file(() -> File.read("${folder}/key-cert.pub")))
-    signer = readPublic("${authority}.pub")
-    certificate = orFail(Ssh.parseCertificate(text), WrongCertificate)
-    if !_isOrdered(certificate, order, signer) { fail(WrongCertificate) }
-    Signed(text, certificate)
-  })
+  with folder = _inFolder()
+  _file(() -> File.write("${folder}/key.pub", "${Ssh.format(order.key)}\n"))
+  kind = if order.kind == Host { ["-h"] } else { [] }
+  _run(
+    ["-s", authority, "-I", order.id, "-n", String.join(order.principals, ",")] ++
+      ["-V", "${_time(order.validFrom)}:${_time(order.validUntil)}", "-z", "${order.serial}"] ++
+      kind ++
+      ["${folder}/key.pub"]
+  )
+  text = String.trim(_file(() -> File.read("${folder}/key-cert.pub")))
+  signer = readPublic("${authority}.pub")
+  certificate = orFail(Ssh.parseCertificate(text), WrongCertificate)
+  if !_isOrdered(certificate, order, signer) { fail(WrongCertificate) }
+  Signed(text, certificate)
 }
 
 /// The list that revokes these serials of the authority, for sshd's `RevokedKeys`.
 Bytes revocationList[Commands, Go, Fail<KeygenError>](String authority, Array<UInt64> serials) {
-  _inFolder((folder) -> {
-    lines = Functor.map(serials, (serial) -> "serial: ${serial}\n")
-    _file(() -> File.write("${folder}/serials", String.join(lines, "")))
-    _run(["-k", "-f", "${folder}/list", "-s", "${authority}.pub", "${folder}/serials"])
-    _file(() -> File.readBytes("${folder}/list"))
-  })
+  with folder = _inFolder()
+  lines = Functor.map(serials, (serial) -> "serial: ${serial}\n")
+  _file(() -> File.write("${folder}/serials", String.join(lines, "")))
+  _run(["-k", "-f", "${folder}/list", "-s", "${authority}.pub", "${folder}/serials"])
+  _file(() -> File.readBytes("${folder}/list"))
 }
 
 /// Whether the list revokes the certificate in the file. One that cannot be told counts as revoked.

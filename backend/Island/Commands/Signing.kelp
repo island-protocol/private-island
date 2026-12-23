@@ -17,7 +17,7 @@ import Island.Wire
 import Lib.Bip39 (PhraseError)
 import Lib.Flags (Detail, FromFlag)
 import Lib.Rpc (Address, RpcError)
-import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Security, Target)
 import Std.Bytes (Bytes)
 import Std.File
 import Std.Json
@@ -49,10 +49,8 @@ effect Rosters {
 /// Reads the file with what the machine trusts.
 Pinned pinnedIn[Go, Fail<Trouble>](String path) {
   text = Trouble.withFiles(() -> File.read(path))
-  Trouble.saying(
-    (error) -> "the trust file does not read: ${Json.errorMessage(error)}",
-    () -> Chain.parse(text)
-  )
+  with Trouble.saying((error) -> "the trust file does not read: ${Json.errorMessage(error)}")
+  Chain.parse(text)
 }
 
 /// The chain of rosters that home holds, verified from its start. `None` before the first.
@@ -122,11 +120,8 @@ String refusalMessage(Refusal refusal) {
 
 /// Handles `Rosters` with calls to home.
 a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
-  target = Target(
-    address = Host(host = "${home.hubAddress}", port = home.hubPort),
-    security = Plaintext,
-    source = AnyPort
-  )
+  target =
+    Target(to = At(Host(host = "${home.hubAddress}", port = home.hubPort)), security = Plaintext)
   match action() {
     Rosters.history(after) -> try(() -> Client.connect(target, (connection) ->
       Client.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), Client.usual)

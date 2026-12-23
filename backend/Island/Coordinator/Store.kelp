@@ -97,25 +97,24 @@ save[Stored](Edge before, Edge after) {
   )
   isSame = gone == [] && devices == [] && rosters == [] && lockKeys == [] && networks == []
   if !isSame {
-    Sqlite.transaction(() -> {
-      _ = Sqlite.delete(_members |> Sqlite.where((member) -> member.publicKey.isIn(gone)))
-      Foldable.forEach(devices, _keep)
-      Foldable.forEach(rosters, (signed) -> Sqlite.insert(
-        _rosters,
-        _Roster(
-          version = getOr(Int.fromUInt64(signed.roster.version), Bounded.maximum()),
-          signed = Protobuf.encode(RosterMessage.toWire(signed))
-        )
-      ))
-      Foldable.forEach(lockKeys, ((owner, key)) -> Sqlite.put(
-        _offers,
-        _Offer(fingerprint = _ownerBytes(owner), offered = Protobuf.encode(LockKey.toWire(key)))
-      ))
-      Foldable.forEach(networks, ((digest, network)) -> Sqlite.insert(
-        _networks,
-        _Network(digest, network, first = after.descriptors.first == Some(digest))
-      ))
-    })
+    with Sqlite.transaction()
+    _ = Sqlite.delete(_members |> Sqlite.where((member) -> member.publicKey.isIn(gone)))
+    Foldable.forEach(devices, _keep)
+    Foldable.forEach(rosters, (signed) -> Sqlite.insert(
+      _rosters,
+      _Roster(
+        version = getOr(Int.fromUInt64(signed.roster.version), Bounded.maximum()),
+        signed = Protobuf.encode(RosterMessage.toWire(signed))
+      )
+    ))
+    Foldable.forEach(lockKeys, ((owner, key)) -> Sqlite.put(
+      _offers,
+      _Offer(fingerprint = _ownerBytes(owner), offered = Protobuf.encode(LockKey.toWire(key)))
+    ))
+    Foldable.forEach(networks, ((digest, network)) -> Sqlite.insert(
+      _networks,
+      _Network(digest, network, first = after.descriptors.first == Some(digest))
+    ))
   }
 }
 

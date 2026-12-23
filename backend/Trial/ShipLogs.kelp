@@ -11,7 +11,7 @@ import Island.Wire
 import Lib.MlKem (Encapsulated)
 import Lib.Protobuf
 import Lib.Rpc (Address, RpcError)
-import Lib.Rpc.Client (Options, Security, SourcePort, Target)
+import Lib.Rpc.Client (Destination, Options, Security, Target)
 import Lib.Sealing
 import Lib.X25519 (PrivateKey)
 import Std.File
@@ -56,7 +56,7 @@ _ship[Go, Async, Fail<RpcError>](String home, PrivateKey key, Array<String> line
 }
 
 Target _at(Address address) {
-  Target(address, security = Plaintext, source = AnyPort)
+  Target(to = At(address), security = Plaintext)
 }
 
 a _found[Fail<Trouble>](Option<a> value, String words) {
