@@ -1,0 +1,90 @@
+/// Work that takes long runs beside the owner of home's state, and carries what the owner does with
+/// its result. So a call to the edge and what follows from its answer stand in one place, and the
+/// owner never waits.
+
+import Island.Calls (Callers)
+import Island.Home.Home (Duty, Home, Revocation)
+import Island.HomeSignature (HomeSignature)
+import Island.Ssh.Certifying (Order)
+import Island.Ssh.Keygen (KeygenError)
+import Island.Wire
+import Lib.Ip (Ip)
+import Lib.Key (Key)
+import Lib.MlKem (Encapsulated)
+import Lib.Rpc (RpcError)
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+import Std.Set
+import Std.Time (Instant)
+
+/// Something that happens to home: what the owner does about it, at the moment it gets to it.
+type Turn(fn[Deciding, Callers](Instant))
+
+/// Work beside the owner. It gives the owner a turn for each result.
+type Work(fn[Go, Async, Outside](fn[Async](Turn)))
+
+/// What deciding takes.
+type Deciding = [State<Home>, Jobs, Secrets, Log]
+
+/// Starts work once all that follows from a turn is on disk and in the kernel.
+effect Jobs {
+  start(Work work)
+}
+
+/// What is drawn at random, or takes a key that home keeps.
+effect Secrets {
+  Key unguessable(),
+  /// A new secret for the owner of the key, and what tells it to them.
+  Encapsulated secretFor(MlKem.PublicKey key),
+  /// Signs with the key of home's directory.
+  HomeSignature sign(Bytes message)
+}
+
+/// Everybody that home asks for something: the edge, the services that say what its address on the
+/// internet is, and `ssh-keygen`.
+effect Outside {
+  /// Runs the action on each message of the edge's stream, until that ends.
+  Result<RpcError, ()> watchPeers(fn[Async](Wire.WatchPeersResponse) hear),
+  Result<RpcError, Wire.RotateResponse> rotate(Wire.RotateRequest request),
+  Result<RpcError, Wire.ConfirmResponse> confirm(Wire.ConfirmRequest request),
+  Result<RpcError, Wire.AnswerResponse> answer(Wire.AnswerRequest request),
+  Result<RpcError, Wire.PublishResponse> publish(Wire.PublishRequest request),
+  Result<RpcError, Wire.SignResponse> sign(Wire.SignRequest request),
+  Result<RpcError, Wire.KeepResponse> keep(Wire.KeepRequest request),
+  /// What each service says, `None` for one that gives no address.
+  Array<Option<Ip>> publicAddresses(),
+  Result<KeygenError, Wire.CertifyResponse> certificate(Order order, Array<String> hosts),
+  Result<KeygenError, Wire.RevokedResponse> revocationList(Revocation wanted)
+}
+
+/// Does the work beside, and then this with its result. While work of this duty is under way,
+/// nothing happens. `then` gets the state as it is by then, which may have changed meanwhile.
+begin[State<Home>, Jobs](
+  Duty duty,
+  a fn[Go, Async, Outside]() work,
+  fn[Deciding, Callers](a, Instant) then
+) {
+  if !isBusy(State.get(), duty) {
+    State.update((home) -> Home(...home, busy = Set.insert(home.busy, duty)))
+    Jobs.start(Work((give) -> {
+      result = work()
+      give(Turn((now) -> {
+        State.update((home) -> Home(...home, busy = Set.remove(home.busy, duty)))
+        then(result, now)
+      }))
+    }))
+  }
+}
+
+/// Whether work of this duty is under way.
+Bool isBusy(Home home, Duty duty) {
+  Set.contains(home.busy, duty)
+}
+
+/// The answer to one of several questions, of which the first refusal ends the rest.
+a need[Fail<RpcError>](Result<RpcError, a> answer) {
+  match answer {
+    Ok(value) -> value,
+    Err(error) -> fail(error)
+  }
+}

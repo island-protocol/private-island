@@ -10,7 +10,7 @@ import Std.File (FileError)
 import Std.Map
 import Std.SortedMap
 
-homeIsAsItWasLeft[Test, Go]() {
+homeIsAsItWasLeft[Test, Go, Async]() {
   (ada, bob) = (TestHome.person(10, "Ada"), TestHome.person(11, "Bob Laptop"))
   full = TestHome.with([ada, bob], () -> State.get())
   key = TestKeys.sharedKey
@@ -23,17 +23,14 @@ homeIsAsItWasLeft[Test, Go]() {
         PairKeys(
           current = key(22),
           proven = Some(key(21)),
-          trial = Some(Trial(
-            fallback = key(21),
-            since = TestHome.later(5),
-            isRestarted = True,
-            provenAfter = None
-          ))
+          trial = Some(Trial(fallback = key(21), since = TestHome.later(5), isRestarted = True))
         )
       )
     ])
   )
   outcome = kept((places) -> {
+    // The program begins with that, and it makes the folders.
+    _ = load(places)
     mapError(Unavailable, () -> Store.save(places, TestHome.new, paired))
     names = mapError(Unavailable, () -> File.read(places.names))
     modes =
@@ -46,22 +43,18 @@ homeIsAsItWasLeft[Test, Go]() {
   Test.assertEqual(SortedMap.keys(full.rosters), SortedMap.keys(loaded.rosters))
   Test.assert(loaded.approved == paired.approved)
   Test.assert(Map.get(loaded.pairs, ada.publicKey) == Map.get(paired.pairs, ada.publicKey))
-  trial = Trial(
-    fallback = key(21),
-    since = TestHome.later(6),
-    isRestarted = False,
-    provenAfter = Some(TestHome.later(6))
-  )
+  trial = Trial(fallback = key(21), since = TestHome.later(6), isRestarted = False)
   Test.assert(
     Map.get(loaded.pairs, bob.publicKey) ==
       Some(PairKeys(current = key(22), proven = Some(key(21)), trial = Some(trial)))
   )
 }
 
-theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go]() {
+theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go, Async]() {
   (rotated, base) = (TestKeys.sharedKey(30), TestHome.base)
   moved = Home(...TestHome.new, edgeKeys = EdgeKeys.start(base, rotated, [], TestHome.start))
   (afterReboot, afterRestart) = kept((places) -> {
+    _ = load(places)
     mapError(Unavailable, () -> Store.save(places, TestHome.new, moved))
     using = (inUse) ->
       Store.load(places, TestHome.settings, base, inUse, TestHome.start).edgeKeys.key
@@ -71,7 +64,7 @@ theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go]() {
   Test.assert(afterRestart == TestKeys.sharedKey(31))
 }
 
-aDamagedRosterStopsTheProgram[Test, Go]() {
+aDamagedRosterStopsTheProgram[Test, Go, Async]() {
   outcome = try(() -> File.temporary((folder) -> {
     File.write("${folder}/roster", "nonsense")
     places = Places(state = folder, names = "${folder}/names", drainMembers = None)

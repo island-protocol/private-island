@@ -1,45 +1,44 @@
 /// Home as the island's SSH authority: who gets a certificate, and which certificates count no more.
 /// `ssh-keygen` signs, beside the owner, so the answers come later.
 
-import Island.Calls (Call, Callers, Delivery, Ticket)
-import Island.Home.Home (Home, Job, Jobs, Revocation)
+import Island.Calls (Call, Callers, Delivery)
+import Island.Home.Beside (Deciding, Outside)
+import Island.Home.Home (Duty, Home, Machine, Revocation)
 import Island.Home.Identity (Identity)
 import Island.Name
 import Island.Ssh.Certifying
+import Island.Ssh.Keygen (KeygenError)
 import Island.Ssh.Ledger
 import Island.SshIdentity (Holder, NamedMachine)
 import Island.Wire
-import Lib.Protobuf
+import Lib.Protobuf (Message)
 import Lib.Rpc (RpcError, Status)
 import Std.Array
 import Std.Log (Log)
 
 /// Orders a certificate for the caller. It is in the ledger from here on.
-certify[State<Home>, Jobs, Fail<RpcError>](Call<Identity> call, Wire.CertifyRequest request) {
+certify[Deciding, Fail<RpcError>](Call<Identity> call, Wire.CertifyRequest request) {
   home = State.get()
-  holders = holdersOf(home)
+  holders = _holders(home)
   domain = home.settings.domain
-  (ordered, ledger) = match call.caller.from {
-    Some(from) -> Certifying.order(home.ledger, holders, domain, from, request, call.now),
-    None -> (None, home.ledger)
-  }
-  match ordered {
-    Some(order) -> {
-      State.update((before) -> Home(...before, ledger))
-      hosts = SshIdentity.hosts(holders, domain)
-      Jobs.start(SignCertificate(ticket = call.ticket, order, hosts))
-    },
-    None -> fail(_refusal)
-  }
+  (ordered, ledger) =
+    Certifying.order(home.ledger, holders, domain, call.caller.from, request, call.now)
+  order = orFail(ordered, _refusal)
+  State.update((before) -> Home(...before, ledger))
+  hosts = SshIdentity.hosts(holders, domain)
+  Beside.begin(
+    Certifying(call.ticket),
+    () -> Outside.certificate(order, hosts),
+    (outcome, _) -> _answer(call, "the SSH certificate ${order.id}", outcome)
+  )
 }
 
 /// Answers with the list of the revoked certificates, which is made again only when it changed.
-revoked[State<Home>, Callers, Jobs, Fail<RpcError>](Call<Identity> call) {
+revoked[Deciding, Callers, Fail<RpcError>](Call<Identity> call) {
   home = State.get()
-  holders = holdersOf(home)
+  holders = _holders(home)
   domain = home.settings.domain
-  holder = Monad.flatMap(call.caller.from, (from) -> Certifying.holderAt(holders, from))
-  if holder == None { fail(_refusal) }
+  if Certifying.holderAt(holders, call.caller.from) == None { fail(_refusal) }
   wanted = Revocation(
     serials = Ledger.revoked(home.ledger, holders, domain, call.now),
     hosts = SshIdentity.hosts(holders, domain)
@@ -47,53 +46,46 @@ revoked[State<Home>, Callers, Jobs, Fail<RpcError>](Call<Identity> call) {
   match home.revoked {
     Some((last, list)) if last == wanted ->
       Callers.tell(call.ticket, Answered(Ok(Protobuf.encode(list)))),
-    else -> Jobs.start(ListRevoked(ticket = call.ticket, wanted))
+    else -> Beside.begin(
+      ListingRevoked(call.ticket),
+      () -> Outside.revocationList(wanted),
+      (outcome, _) -> {
+        match outcome {
+          Ok(list) -> State.update((before) -> Home(...before, revoked = Some((wanted, list)))),
+          Err(_) -> ()
+        }
+        _answer(call, "a list of ${Array.length(wanted.serials)} revoked certificates", outcome)
+      }
+    )
   }
 }
 
-/// Hands a certificate to who asked for it.
-signed[Callers, Log](Ticket ticket, String id, Result<String, Wire.CertifyResponse> outcome) {
-  match outcome {
-    Ok(certificate) -> {
-      Log.info("issued the SSH certificate ${id}", [])
-      Callers.tell(ticket, Answered(Ok(Protobuf.encode(certificate))))
-    },
-    Err(reason) -> {
-      Log.error("the SSH certificate ${id} was not issued: ${reason}", [])
-      Callers.tell(ticket, Answered(Err(_refusal)))
-    }
-  }
-}
-
-/// Keeps a new list and hands it to who asked.
-listed[State<Home>, Callers, Log](
-  Ticket ticket,
-  Revocation wanted,
-  Result<String, Wire.RevokedResponse> outcome
+// Hands what `ssh-keygen` made to who asked for it.
+_answer[Callers, Log, Message<a>](
+  Call<Identity> call,
+  String what,
+  Result<KeygenError, a> outcome
 ) {
   match outcome {
-    Ok(list) -> {
-      State.update((home) -> Home(...home, revoked = Some((wanted, list))))
-      Log.info("the SSH revocation list holds ${Array.length(wanted.serials)} certificates", [])
-      Callers.tell(ticket, Answered(Ok(Protobuf.encode(list))))
+    Ok(made) -> {
+      Log.info("made ${what}", [])
+      Callers.tell(call.ticket, Answered(Ok(Protobuf.encode(made))))
     },
-    Err(reason) -> {
-      Log.error("the SSH revocation list was not made: ${reason}", [])
-      Callers.tell(ticket, Answered(Err(_refusal)))
+    Err(error) -> {
+      Log.error("could not make ${what}: ${Keygen.errorMessage(error)}", [])
+      Callers.tell(call.ticket, Answered(Err(_refusal)))
     }
   }
 }
 
-/// Whom home certifies: itself and the machines that have a name, and the members.
-Array<Holder> holdersOf(Home home) {
+// Whom home certifies: itself, the edge and the machines, where they have a name, and the members.
+Array<Holder> _holders(Home home) {
   settings = home.settings
-  others = Array.filter(settings.machines, (machine) -> machine.address != settings.edge.address)
-  own = (settings.publicKey, settings.address, settings.name)
-  all =
-    [own] ++ Functor.map([settings.edge] ++ others, (one) -> (one.publicKey, one.address, one.name))
-  named = Array.filterMap(all, ((key, address, name)) ->
-    Functor.map(Monad.flatMap(name, Name.parseLabel), (label) ->
-      NamedMachine(key, name = label, address)
+  own = Machine(publicKey = settings.publicKey, address = settings.address, name = settings.name)
+  machines = [own, settings.edge] ++ Home.takingPart(home)
+  named = Array.filterMap(machines, (one) ->
+    Functor.map(Monad.flatMap(one.name, Name.parseLabel), (name) ->
+      NamedMachine(key = one.publicKey, name, address = one.address)
     )
   )
   SshIdentity.holders(named, Home.members(home))

@@ -5,11 +5,19 @@ import Island.Home.Home (Home)
 import Island.HomeDialling (Outcome)
 import Island.Links
 import Island.Name
-import Lib.Ip
+import Lib.Ip (Ip)
 import Std.Array
 import Std.Log (Log)
 import Std.Map
 import Std.Time (Instant)
+
+/// Home is on other networks than before. Whom it looks for, it looks for again from the first
+/// address.
+moved[State<Home>](Array<Ip> addresses) {
+  if State.get().addresses != addresses {
+    State.update((home) -> Home(...home, addresses, rounds = Empty.empty()))
+  }
+}
 
 /// Moves every search on.
 goOn[State<Home>, Log](Instant now) {
