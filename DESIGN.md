@@ -202,8 +202,8 @@ every file into one part, so that a row compares the same work:
 | What home and a member share | 343 | 275 | 14,313 | 11,828 | 0.83 |
 | SSH | 506 | 440 | 22,813 | 18,271 | 0.80 |
 | Desktop helper | 1,414 | 1,452 | 58,381 | 58,142 | 1.00 |
-| Configuration, commands, install | 1,181 | 1,732 | 52,744 | 69,340 | 1.31 |
-| **Backend** | 9,362 | 8,939 | 424,996 | 362,660 | 0.85 |
+| Configuration, commands, install | 1,181 | 1,738 | 52,744 | 69,558 | 1.32 |
+| **Backend** | 9,362 | 8,945 | 424,996 | 362,878 | 0.85 |
 | Go inside the apps | 326 | not begun | 10,870 | | |
 
 Everything of the backend is written. What goes is what libraries do: OpenSSL's
