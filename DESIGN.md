@@ -53,9 +53,23 @@ Every long-running program has the same three parts. The coordinator is the firs
   WireGuard is the difference between the state before and after, worked out in one
   place for each. Only then does anybody get an answer, so what a reply promises is
   on disk and in the kernel.
-- **Sources and workers** are tasks that only send events: the calls, netlink,
-  logind, file changes. A slow call to another machine runs in a worker, and its
-  result comes back as an event.
+- **Sources** are tasks that only send events: the calls, netlink, logind, file
+  changes.
+- **Work that takes long** runs beside the owner, a call to another machine or
+  `ssh-keygen`. It is begun in the core with what the owner does with its result:
+  `Beside.begin(duty, () -> Outside.publish(...), (outcome, now) -> ...)`. So a call
+  and what follows from its answer stand in one place, and a test answers for the
+  others (`Island/Home/Beside.kelp`).
+
+**An event may be a function.** What happens to home besides a call is a `Turn`, what
+the owner does about it. Three rules keep that honest:
+
+- Only `step` runs a turn, so what follows goes to the disk and the kernel first, as
+  for any event.
+- The function gets the answer and reads the rest from the state of that moment. What
+  has to be as it was when the work began, such as a key, it compares.
+- Each piece of work has a name, its duty, and goes once at a time. The duties are the
+  list of what a program has others do.
 
 **Time is an event too.** WireGuard announces nothing about handshakes, so its
 interface is read once a second, and everything that waits for a moment is looked at
@@ -201,15 +215,15 @@ every file into one part, so that a row compares the same work:
 | Rosters, network descriptors, invitations | 788 | 731 | 33,013 | 28,976 | 0.88 |
 | Keys, seals and signatures | 598 | 172 | 36,686 | 8,447 | 0.23 |
 | Kernel: netlink, WireGuard, filter | 1,115 | 154 | 48,709 | 6,282 | 0.13 |
-| Calls, streams, readings, the log | 301 | 365 | 11,315 | 13,527 | 1.20 |
+| Calls, streams, readings, the log | 301 | 375 | 11,315 | 14,012 | 1.24 |
 | Coordinator | 1,247 | 992 | 58,749 | 42,017 | 0.72 |
-| Home and its log drain | 1,148 | 1,283 | 53,155 | 54,049 | 1.02 |
+| Home and its log drain | 1,148 | 1,055 | 53,155 | 45,768 | 0.86 |
 | Member and machine | 721 | 1,343 | 35,118 | 51,781 | 1.47 |
 | What home and a member share | 343 | 275 | 14,313 | 11,828 | 0.83 |
-| SSH | 506 | 440 | 22,813 | 18,271 | 0.80 |
+| SSH | 506 | 435 | 22,813 | 17,868 | 0.78 |
 | Desktop helper | 1,414 | 1,452 | 58,381 | 58,142 | 1.00 |
-| Configuration, commands, install | 1,181 | 1,738 | 52,744 | 69,558 | 1.32 |
-| **Backend** | 9,362 | 8,945 | 424,996 | 362,878 | 0.85 |
+| Configuration, commands, install | 1,181 | 1,719 | 52,744 | 68,794 | 1.30 |
+| **Backend** | 9,362 | 8,703 | 424,996 | 353,915 | 0.83 |
 | Go inside the apps | 326 | not begun | 10,870 | | |
 
 Everything of the backend is written. What goes is what libraries do: OpenSSL's
