@@ -24,7 +24,7 @@ import Lib.Http
 import Lib.Ip
 import Lib.Key
 import Lib.MlKem
-import Lib.Network (Interface, NetworkError)
+import Lib.Network (Interface)
 import Lib.Rpc (Security)
 import Lib.WireGuard (Device, WireGuard)
 import Lib.X25519 (PrivateKey)
@@ -45,38 +45,23 @@ main[Go, Async]() {
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
-  config = Trouble.orTrouble(try(() -> Config.load(path)), Config.errorMessage)
-  match config.tunnel {
-    Some(tunnel) -> Trouble.orTrouble(
-      try(() ->
-        Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
-      ),
-      OwnInterface.errorMessage
-    ),
-    None -> ()
-  }
+  config = Config.load(path)
+  Foldable.forEach(config.tunnel, (tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
+    Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
+  ))
   Journal.run(() -> Command.run(() -> _prepareAuthority(Store.sshFolder(config.places))))
   _really(config, () -> {
     (privateKey, device) = _untilKeyed(config.interface, False)
     settings = config.settings(privateKey)
     edge = Foldable.find(device.peers, (peer) -> peer.publicKey == settings.edge.publicKey)
     inUse = Monad.flatMap(edge, (peer) -> peer.presharedKey)
-    home = mapError(
-      (error) -> Trouble(words = Store.errorMessage(error)),
-      () -> Store.load(config.places, settings, config.edgeBase, inUse, Clock.now())
-    )
-    mapError(
-      (error) -> Trouble(words = Server.errorMessage(error)),
-      () -> Server.run(config, home, (give) -> _watchNetwork(config.interface, give))
-    )
+    home = Store.load(config.places, settings, config.edgeBase, inUse, Clock.now())
+    Server.run(config, home, (give) -> _watchNetwork(config.interface, give))
   })
 }
 
 _drain[Go, Async, Fail<Trouble>](String path) {
-  outcome = try(() ->
-    Journal.run(() -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
-  )
-  Trouble.orTrouble(outcome, LogDrain.errorMessage)
+  Journal.run(() -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
 }
 
 // The real world behind the server's effects.
@@ -128,9 +113,9 @@ _prepareAuthority[Go, Commands, Log](String folder) {
 }
 
 // Home's addresses, and every change of an address or a route. The kernel tells a burst of them.
-_watchNetwork[Go, Async](String interface, fn[Async](Turn) give) {
+_watchNetwork[Go, Async, Fail<Trouble>](String interface, fn[Async](Turn) give) {
   settle = Time.seconds(1)
-  outcome = try(() -> Task.scope(() -> {
+  Trouble.saying(Network.errorMessage, () -> Task.scope(() -> {
     _ = Task.spawn(() -> Network.watchRoutes(settle, () ->
       give(Turn((now) -> PublicAddress.ask("a network change", now)))
     ))
@@ -138,16 +123,6 @@ _watchNetwork[Go, Async](String interface, fn[Async](Turn) give) {
       give(Turn((_) -> Dialling.moved(_addressesOf(interface, interfaces))))
     )
   }))
-  match outcome {
-    Ok(()) -> (),
-    Err(error) -> {
-      Journal.run(() ->
-        Log.error("network changes are not watched: ${Network.errorMessage(error)}", [])
-      )
-      Task.sleep(Time.seconds(30))
-      _watchNetwork(interface, give)
-    }
-  }
 }
 
 Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {

@@ -2,6 +2,7 @@
 /// the network descriptor, so it is made once and kept.
 
 import Island.HomeSignature (HomeSignature)
+import Island.Trouble (Trouble)
 import Lib.Ed25519
 import Lib.Key
 import Lib.MlDsa
@@ -11,23 +12,23 @@ import Std.File (FileError)
 /// It has no `Show`.
 opaque type SigningKey(Ed25519.PrivateKey ed25519, MlDsa.PrivateKey mlDsa)
 
-type SigningError =
-  | Unreadable(FileError)
-  /// The file does not hold the key that it should.
-  | NoKey(String path)
-  /// The apps pin a key that is not here, so a new one would be none of theirs.
-  | Lost(String path)
-
 /// Reads the key in the folder, and makes one there when there is none and none is pinned.
-SigningKey load[Go, Fail<SigningError>](String folder, Bool isPinned) {
+SigningKey load[Go, Fail<Trouble>](String folder, Bool isPinned) {
   (edFile, dsaFile) = ("${folder}/ed25519.key", "${folder}/ml-dsa.key")
-  if mapError(Unreadable, () -> File.info(dsaFile)) == None {
-    if isPinned { fail(Lost(path = dsaFile)) }
-    mapError(Unreadable, () -> _make(folder))
+  isThere = Trouble.saying(File.errorMessage, () -> File.info(dsaFile)) != None
+  if !isThere && isPinned {
+    Trouble.trouble(
+      "the directory key is pinned in every app but missing at ${dsaFile}; restore it rather than make a new one"
+    )
   }
-  seed = orFail(Key.fromBytes(secret(_bytes(edFile))), NoKey(path = edFile))
-  mlDsa = orFail(MlDsa.parsePrivate(secret(_bytes(dsaFile))), NoKey(path = dsaFile))
-  SigningKey(ed25519 = Ed25519.fromSeed(seed), mlDsa)
+  (seed, mlDsa) = Trouble.saying(File.errorMessage, () -> {
+    if !isThere { _make(folder) }
+    (File.readBytes(edFile), File.readBytes(dsaFile))
+  })
+  match (Key.fromBytes(secret(seed)), MlDsa.parsePrivate(secret(mlDsa))) {
+    (Some(ed), Some(dsa)) -> SigningKey(ed25519 = Ed25519.fromSeed(ed), mlDsa = dsa),
+    else -> Trouble.trouble("${folder} does not hold the key of the directory")
+  }
 }
 
 HomeSignature sign[Go](SigningKey key, Bytes message) {
@@ -35,14 +36,6 @@ HomeSignature sign[Go](SigningKey key, Bytes message) {
     ed25519 = Ed25519.sign(key.ed25519, message),
     mlDsa = MlDsa.sign(key.mlDsa, message)
   )
-}
-
-String errorMessage(SigningError error) {
-  match error {
-    Unreadable(reason) -> File.errorMessage(reason),
-    NoKey(path) -> "${path} does not hold the key it should",
-    Lost(path) -> "the directory key is pinned in every app but missing at ${path}; restore it rather than make a new one"
-  }
 }
 
 // `ml-dsa.key` comes last: when it is there, all of them are.
@@ -54,8 +47,4 @@ _make[Go, Fail<FileError>](String folder) {
   File.writeBytes("${folder}/ed25519.pub", Ed25519.toBytes(Ed25519.publicOf(ed25519)))
   File.writeBytes("${folder}/ml-dsa.pub", MlDsa.toBytes(mlDsaPublic))
   File.writePrivate("${folder}/ml-dsa.key", expose(MlDsa.privateToBytes(mlDsa)))
-}
-
-Bytes _bytes[Go, Fail<SigningError>](String path) {
-  mapError(Unreadable, () -> File.readBytes(path))
 }
