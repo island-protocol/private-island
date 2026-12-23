@@ -33,12 +33,15 @@ effect Tunnel {
 a library[Go, Async, r](a fn[Tunnel, Go, Async, r]() serve) {
   Option<Edge> edge = None
   Option<Diversion> diversion = None
-  holding(edge, () -> holding(diversion, () -> answering(() -> match serve() {
+  with holding(edge)
+  with holding(diversion)
+  with answering()
+  match serve() {
     Tunnel.guard(device) -> guarded(device),
     Tunnel.setEdge(address) -> keeps(Filter.parse(address), address == ""),
     Tunnel.setDns(resolver, servers) ->
       keeps(Resolver.parse(resolver, servers), String.trim(servers) == "")
-  })))
+  }
 }
 
 // Runs the action with a state that nobody asks for at its end.

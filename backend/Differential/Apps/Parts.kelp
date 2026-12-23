@@ -26,7 +26,10 @@ library[Go, Async](fn[Parts, Go, Async]() serve) {
   Option<Edge> edge = None
   Option<Diversion> diversion = None
   // One diversion for all guards is enough here, set by the last.
-  Tunnel.holding(edge, () -> Tunnel.holding(diversion, () -> Tunnel.answering(() -> match serve() {
+  with Tunnel.holding(edge)
+  with Tunnel.holding(diversion)
+  with Tunnel.answering()
+  match serve() {
     Parts.question(bytes, resolver) ->
       match Resolver.question(Packet.from(bytes, 0), Diversion(resolver, servers = [])) {
         Some(question) -> (question.client, question.clientPort, Go.fromBytes(question.text)),
@@ -62,7 +65,7 @@ library[Go, Async](fn[Parts, Go, Async]() serve) {
       State.update((_) -> Some(onThisMachine(resolver, port)))
       Tunnel.guarded(device)
     }
-  })))
+  }
 }
 
 Diversion onThisMachine(Int resolver, UInt16 port) {
