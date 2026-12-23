@@ -3,7 +3,7 @@
 import Island.Approval (Approved, Refusal, Trust)
 import Island.Commands.LockFolder
 import Island.Commands.Operator (Operator)
-import Island.Commands.Signing (Rosters, Signer)
+import Island.Commands.Signing (Rosters, Signers)
 import Island.Digest (RosterDigest)
 import Island.LockKey (Fingerprint, LockKey, Role)
 import Island.Name (Name)
@@ -23,11 +23,7 @@ type Change =
   | Rename(PublicKey publicKey, Name name)
 
 /// Shows the roster, and then makes the change when there is one and the operator agrees.
-run[Operator, Rosters, Go, Fail<Trouble>](
-  Trust trust,
-  Array<Signer> signers,
-  Option<Change> change
-) {
+run[Operator, Rosters, Go, Fail<Trouble>](Trust trust, Signers signers, Option<Change> change) {
   held = Signing.chain(trust)
   current = _current(trust, held)
   Operator.say(
@@ -41,15 +37,12 @@ run[Operator, Rosters, Go, Fail<Trouble>](
     None -> ()
   }
   Foldable.forEach(_content(current), (line) -> Operator.say("  ${line}"))
-  match change {
-    Some(wanted) -> _make(trust, signers, held, current, wanted),
-    None -> ()
-  }
+  Foldable.forEach(change, (wanted) -> _make(trust, signers, held, current, wanted))
 }
 
 _make[Operator, Rosters, Go, Fail<Trouble>](
   Trust trust,
-  Array<Signer> signers,
+  Signers signers,
   Option<Approved> held,
   Roster current,
   Change change
@@ -128,36 +121,39 @@ Array<String> _content(Roster roster) {
 /// What one roster has and the other has not, a line for each. A member or a lock key that only got
 /// another name is one line.
 Array<String> differences(Roster before, Roster after) {
-  newNames = Array.filterMap(before.members, (old) ->
-    Functor.map(_renamed(after.members, old), (new) -> "member ${old.name} is renamed ${new.name}")
-  )
-  newKeyNames = Array.filterMap(before.lockKeys, (old) ->
-    Functor.map(_renamedKey(after.lockKeys, old), (new) ->
-      "lock key ${old.name} is renamed ${new.name}"
+  _between(
+    before.members,
+    after.members,
+    _member,
+    (old, new) -> Member(...old, name = new.name) == new,
+    (old, new) -> "member ${old.name} is renamed ${new.name}"
+  ) ++
+    _between(
+      before.lockKeys,
+      after.lockKeys,
+      _lockKey,
+      (old, new) -> LockKey(...old, name = new.name) == new,
+      (old, new) -> "lock key ${old.name} is renamed ${new.name}"
     )
-  )
-  only = (Array<Member> these, Array<Member> those) -> Array.filter(these, (member) ->
-    !Array.contains(those, member) && _renamed(those, member) == None
-  )
-  onlyKeys = (Array<LockKey> these, Array<LockKey> those) ->
-    Array.filter(these, (key) -> !Array.contains(those, key) && _renamedKey(those, key) == None)
-  newNames ++
-    newKeyNames ++
-    Functor.map(only(after.members, before.members), (member) -> "+ ${_member(member)}") ++
-    Functor.map(only(before.members, after.members), (member) -> "- ${_member(member)}") ++
-    Functor.map(onlyKeys(after.lockKeys, before.lockKeys), (key) -> "+ ${_lockKey(key)}") ++
-    Functor.map(onlyKeys(before.lockKeys, after.lockKeys), (key) -> "- ${_lockKey(key)}")
 }
 
-// The same member under another name.
-Option<Member> _renamed(Array<Member> members, Member member) {
-  Foldable.find(members, (other) ->
-    other != member && Member(...other, name = member.name) == member
+Array<String> _between[Eq<a>](
+  Array<a> before,
+  Array<a> after,
+  String fn(a) line,
+  Bool fn(a, a) isSameButName,
+  String fn(a, a) renaming
+) {
+  gone = Array.filter(before, (one) -> !Array.contains(after, one))
+  new = Array.filter(after, (one) -> !Array.contains(before, one))
+  renamed = Monad.flatMap(gone, (old) ->
+    Array.filterMap(new, (one) -> if isSameButName(old, one) { Some((old, one)) } else { None })
   )
-}
-
-Option<LockKey> _renamedKey(Array<LockKey> keys, LockKey key) {
-  Foldable.find(keys, (other) -> other != key && LockKey(...other, name = key.name) == key)
+  added = Array.filter(new, (one) -> !Foldable.any(renamed, ((_, other)) -> other == one))
+  removed = Array.filter(gone, (one) -> !Foldable.any(renamed, ((other, _)) -> other == one))
+  Functor.map(renamed, ((old, one)) -> renaming(old, one)) ++
+    Functor.map(added, (one) -> "+ ${line(one)}") ++
+    Functor.map(removed, (one) -> "- ${line(one)}")
 }
 
 String _member(Member member) {
@@ -166,5 +162,5 @@ String _member(Member member) {
 
 String _lockKey(LockKey key) {
   role = if key.role == Recovery { " (recovery)" } else { "" }
-  "lock key ${key.name}${role} ${LockKey.formatFingerprint(LockKey.fingerprintOf(key))}"
+  "lock key ${key.name}${role} ${Textual.format(LockKey.fingerprintOf(key))}"
 }

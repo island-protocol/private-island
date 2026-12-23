@@ -1,6 +1,7 @@
 /// What OpenSSH on a machine reads of the island: which authority to believe about which hosts, and
 /// which key and certificate a local user shows them.
 
+import Island.Lines
 import Lib.Ssh (PublicKey)
 import Std.Array
 import Std.Char
@@ -28,8 +29,9 @@ Option<LocalUser> parseUser(String text) {
   }
 }
 
-String nameOf(LocalUser user) {
-  user.name
+instance Textual<LocalUser> {
+  parse(text) { parseUser(text) },
+  format(user) { user.name }
 }
 
 /// The user's private key. Its public half and its certificate are beside it.
@@ -55,9 +57,5 @@ String clientConfig(String state, Array<String> hosts, Array<LocalUser> users) {
     "  IdentityFile ${keyOf(state, user)}",
     "  CertificateFile ${keyOf(state, user)}-cert.pub"
   ])
-  if Array.isEmpty(hosts) {
-    ""
-  } else {
-    String.join(Functor.map(general ++ own ++ ["Match all"], (line) -> "${line}\n"), "")
-  }
+  if Array.isEmpty(hosts) { "" } else { Lines.format(general ++ own ++ ["Match all"]) }
 }

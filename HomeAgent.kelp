@@ -16,8 +16,8 @@ import Island.Trouble (Trouble)
 import Island.Ssh.Authority
 import Island.Ssh.Keygen
 import Lib.Command (Commands)
-import Lib.Flags
-import Lib.Http
+import Lib.Flags (Argument)
+import Lib.Http (ClientLimits)
 import Lib.Ip
 import Lib.Key
 import Lib.MlKem
@@ -33,8 +33,8 @@ import Std.Time (Clock)
 main[Go, Async]() {
   request = Flags.run(HomeCommands.commandLine)
   Trouble.runProgram(() -> match request {
-    HomeCommands.Run(configuration) -> _run(configuration),
-    HomeCommands.Drain(configuration) -> _drain(configuration),
+    HomeCommands.Run(Argument(configuration)) -> _run(configuration),
+    HomeCommands.Drain(Argument(configuration)) -> _drain(configuration),
     HomeCommands.Install(installing) ->
       Operator.run(() -> Command.run(() -> HomeInstall.run(installing)))
   })
@@ -134,4 +134,4 @@ Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
 }
 
 // More than any of the services has to say.
-Int _answerLimit = 1024
+ClientLimits _answerLimit = ClientLimits(...Http.clientDefaults, body = 1024)

@@ -5,9 +5,9 @@ import Lib.Flags (Argument, Command)
 
 type Request =
   /// Runs the agent, by the configuration in this file.
-  | Run(String configuration)
+  | Run(Argument<String>)
   /// Runs the log drain.
-  | Drain(String configuration)
+  | Drain(Argument<String>)
   | Install(Installing)
 
 type _Configured(Argument<String> configuration)
@@ -20,13 +20,13 @@ Command<Request> commandLine = Flags.group(
       "run",
       "Run the agent on the hub.",
       [Flags.about("configuration", "The `CONFIG` file")],
-      (_Configured(configuration = Argument(path))) -> Run(configuration = path)
+      (_Configured(configuration)) -> Run(configuration)
     ),
     Flags.command(
       "drain",
       "Take members' sealed logs and hand them to the log store.",
       [Flags.about("configuration", "The `CONFIG` file")],
-      (_Configured(configuration = Argument(path))) -> Drain(configuration = path)
+      (_Configured(configuration)) -> Drain(configuration)
     ),
     Flags.command(
       "install",

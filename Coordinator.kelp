@@ -14,7 +14,7 @@ import Linux.OwnInterface
 import Island.Journal
 import Island.Trouble (Trouble)
 import Lib.Command
-import Lib.Flags
+import Lib.Flags (Argument)
 import Lib.MlKem
 import Lib.Network
 import Lib.Sealing
@@ -27,14 +27,16 @@ import Std.Time (Clock)
 
 main[Go, Async]() {
   request = Flags.run(EdgeCommands.commandLine)
-  Trouble.runProgram(() -> match request {
-    EdgeCommands.Run(configuration) -> _run(configuration),
-    EdgeCommands.Ask(socket, question) -> Operator.run(() -> EdgeCommands.ask(socket, question)),
-    EdgeCommands.KemKeygen(folder) -> Operator.run(() -> EdgeCommands.kemKeygen(folder)),
-    EdgeCommands.DescribeNetwork(path) -> Operator.run(() -> EdgeCommands.describeNetwork(path)),
-    EdgeCommands.Install(installing) ->
-      Operator.run(() -> Command.run(() -> EdgeInstall.run(installing)))
-  })
+  Trouble.runProgram(() -> Operator.run(() -> match request {
+    EdgeCommands.Run(Argument(configuration)) -> _run(configuration),
+    EdgeCommands.Install(installing) -> Command.run(() -> EdgeInstall.run(installing)),
+    EdgeCommands.Invite(inviting) -> EdgeCommands.invite(inviting),
+    EdgeCommands.Revoke(revoking) -> EdgeCommands.revoke(revoking),
+    EdgeCommands.ShowLocks(listing) -> EdgeCommands.showLocks(listing),
+    EdgeCommands.OfferRecovery(offering) -> EdgeCommands.offerRecovery(offering),
+    EdgeCommands.KemKeygen(folder) -> EdgeCommands.kemKeygen(folder),
+    EdgeCommands.DescribeNetwork(described) -> EdgeCommands.describeNetwork(described)
+  }))
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {

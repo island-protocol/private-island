@@ -1,12 +1,11 @@
 /// The command line of `island`, as scripts write it.
 
 import Island.Commands.CommandLine (Request)
-import Island.Commands.Join (Joining, Way)
+import Island.Commands.Join (Way)
 import Island.Commands.RosterCommand (Change)
-import Island.Commands.Signing (Signer)
+import Island.Commands.Signing (Signers)
 import Island.InviteLink
 import Island.Member.Program (Following, Pins)
-import Island.Ssh.ClientFiles
 import Island.Ssh.Machine (Keeping)
 import Island.TestKeys
 import Lib.Base64
@@ -20,14 +19,9 @@ import Std.Time
 
 anInvitationIsAnArgumentOrAnOption[Test]() {
   Foldable.forEach([[invitation], ["--invite", invitation]], (written) ->
-    match asked(["join"] ++ written ++ own ++ ["--network", "/n"]) {
-      Ok(Join(Joining(way = Invited(link, networkFile), name, publicKey))) -> {
-        Test.assertEqual(invitation, InviteLink.format(link))
-        Test.assertEqual(
-          (Some("/n"), TestKeys.name("laptop"), TestKeys.publicKey(10)),
-          (networkFile, name, publicKey)
-        )
-      },
+    match wayOf(written ++ ["--network", "/n"]) {
+      Ok(Invited(link, networkFile)) ->
+        Test.assertEqual((invitation, Some("/n")), (InviteLink.format(link), networkFile)),
       else -> Test.assert(False)
     }
   )
@@ -36,34 +30,37 @@ anInvitationIsAnArgumentOrAnOption[Test]() {
 anEdgeCanBeNamedByHand[Test, Go]() {
   (_, kem) = MlKem.oneTime()
   options = ["--host", "edge", "--port", "7443", "--edge-kem", Base64.encode(MlKem.toBytes(kem))]
-  match asked(["join"] ++ options ++ ["--code", "c"] ++ own) {
-    Ok(Join(Joining(way = Told(edge, kem = read, ...), ...))) -> {
+  match wayOf(options ++ ["--code", "c"]) {
+    Ok(Told(edge, kem = read, ...)) -> {
       Test.assertEqual("edge:7443", "${edge}")
       Test.assert(read == kem)
     },
     else -> Test.assert(False)
   }
-  Test.assertEqual(
-    "--host, --port and --edge-kem go together",
-    refused(["join", "--host", "edge", "--code", "c"] ++ own)
-  )
+  Test.assertEqual("--port is needed", refused(["join", "--host", "edge", "--code", "c"] ++ own))
 }
 
 anUnclearJoinIsRefused[Test]() {
-  Test.assertEqual("this is no invitation", refused(["join", "island:x"] ++ own))
+  join = (Array<String> options) -> refused(["join"] ++ options ++ own)
+  Test.assertEqual("this is no invitation", join(["island:x"]))
+  Test.assertEqual("an invitation is needed, or --code or --pin", join(["--network", "/n"]))
   Test.assertEqual(
-    "either --code or --pin is needed",
-    refused(["join", "--network", "/n", "--code", "c", "--pin", "1234"] ++ own)
+    "either --code or --pin, not both",
+    join(["--network", "/n", "--code", "c", "--pin", "1234"])
   )
-  Test.assertEqual(
-    "a pin is four digits",
-    refused(["join", "--network", "/n", "--pin", "12345"] ++ own)
-  )
+  Test.assertEqual("a pin is four digits", join(["--network", "/n", "--pin", "12345"]))
   Test.assertEqual(
     "an invitation says where the edge is and has its own code",
-    refused(["join", invitation, "--code", "c"] ++ own)
+    join([invitation, "--code", "c"])
   )
   Test.assertEqual("--public-key is needed", refused(["join", invitation, "--name", "x"]))
+}
+
+Result<String, Way> wayOf(Array<String> options) {
+  match asked(["join"] ++ options ++ own) {
+    Ok(Join(joining)) -> try(() -> Join.wayOf(joining)),
+    else -> Err("the command line does not read")
+  }
 }
 
 aChangeToTheRosterNamesItsSignersFirst[Test]() {
@@ -72,14 +69,14 @@ aChangeToTheRosterNamesItsSignersFirst[Test]() {
   match asked(
     signers ++ ["approve", "--public-key", key, "--name", "x", "--address", "10.20.0.10"]
   ) {
-    Ok(SignRoster(trust = "/t", signers = given, change = Some(Admit(member)))) -> {
-      Test.assertEqual([InFolder("/a"), InFolder("/b"), InWords], given)
+    Ok(SignRoster(signers = given, change = Some(Admit(member)))) -> {
+      Test.assertEqual(Signers(trust = "/t", folders = ["/a", "/b"], hasPhrase = True), given)
       Test.assertEqual(TestKeys.ip(10), member.address)
     },
     else -> Test.assert(False)
   }
   match asked(["roster", "--trust", "/t", "show"]) {
-    Ok(SignRoster(signers = [], change = None, ...)) -> (),
+    Ok(SignRoster(change = None, ...)) -> (),
     else -> Test.assert(False)
   }
 }
@@ -106,12 +103,12 @@ aMachineKeepsItsCertificatesHere[Test]() {
         ("10.20.0.1:740", "/var/lib/island-ssh", None, Time.seconds(10)),
         ("${home}", state, hostKey, every)
       )
-      Test.assertEqual(["alice", "root"], Functor.map(users, ClientFiles.nameOf))
+      Test.assertEqual(["alice", "root"], Functor.map(users, Textual.format))
     },
     else -> Test.assert(False)
   }
   Test.assertEqual(
-    "not a user name: ../x",
+    "--user takes LOCAL-USER, not \"../x\"",
     refused(["ssh", "run", "--hub", "10.20.0.1", "--user", "../x"])
   )
 }

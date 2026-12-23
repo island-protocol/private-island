@@ -4,11 +4,11 @@
 import Island.Approval (Approved, Trust)
 import Island.Chain
 import Island.Commands.JoinTest
-import Island.Commands.LockFolder
+import Island.Commands.LockFolderTest
 import Island.Commands.NetworkCommand (Step)
 import Island.Commands.RosterCommand (Change)
 import Island.Commands.Operator (Operator)
-import Island.Commands.Signing (Rosters, Signer)
+import Island.Commands.Signing (Rosters, Signers)
 import Island.Coordinator.TestEdge
 import Island.Destination (Destination)
 import Island.LockKey (Fingerprint)
@@ -25,15 +25,15 @@ import Std.String
 
 aDeviceIsAdmittedAndRenamed[Test, Go]() {
   onIsland((island) -> {
-    said = roster(island, ["yes"], [InFolder(island.phone)], Some(Admit(newcomer)))
+    said = roster(island, ["yes"], with([island.phone]), Some(Admit(newcomer)))
     Test.assertEqual(Ok("the hub took roster version 1"), Functor.map(said, lastOf))
     renamed = Rename(publicKey = newcomer.publicKey, name = TestKeys.name("slate"))
-    again = roster(island, ["yes"], [InFolder(island.phone)], Some(renamed))
+    again = roster(island, ["yes"], with([island.phone]), Some(renamed))
     Test.assertEqual(
       Ok(["this change:", "  member tablet is renamed slate", "the hub took roster version 2"]),
       Functor.map(again, (lines) -> Array.slice(lines, 5, 8))
     )
-    shown = roster(island, [], [], None)
+    shown = roster(island, [], with([]), None)
     Test.assertEqual(
       Ok(Some("  member slate 10.20.0.11 ${newcomer.publicKey}")),
       Functor.map(shown, (lines) -> Array.get(lines, 2))
@@ -43,7 +43,7 @@ aDeviceIsAdmittedAndRenamed[Test, Go]() {
 
 nothingIsSignedWithoutAYes[Test, Go]() {
   onIsland((island) -> {
-    refused = roster(island, ["no"], [InFolder(island.phone)], Some(Admit(newcomer)))
+    refused = roster(island, ["no"], with([island.phone]), Some(Admit(newcomer)))
     Test.assertEqual(Err(Trouble(words = "not signed")), refused)
     Test.assertEqual(0, Array.length(State.get()))
   })
@@ -52,19 +52,19 @@ nothingIsSignedWithoutAYes[Test, Go]() {
 aStrangersKeySignsNothing[Test, Go]() {
   onIsland((island) -> Test.assertEqual(
     Err(Trouble(words = "this key is not trusted by the roster the hub holds")),
-    roster(island, ["yes"], [InFolder(island.stranger)], Some(Admit(newcomer)))
+    roster(island, ["yes"], with([island.stranger]), Some(Admit(newcomer)))
   ))
 }
 
 anotherLockKeyTakesTwo[Test, Go]() {
   onIsland((island) -> {
     change = Some(TrustLock(folder = island.recovery, isRecovery = True))
-    alone = roster(island, ["yes"], [InFolder(island.phone)], change)
+    alone = roster(island, ["yes"], with([island.phone]), change)
     Test.assertEqual(
       Err(Trouble(words = "this change needs a second trusted lock key, or the recovery key")),
       alone
     )
-    both = [InFolder(island.phone), InFolder(island.laptop)]
+    both = with([island.phone, island.laptop])
     Test.assertEqual(
       Ok("the hub took roster version 1"),
       Functor.map(roster(island, ["yes"], both, change), lastOf)
@@ -73,18 +73,31 @@ anotherLockKeyTakesTwo[Test, Go]() {
     words = File.read("${island.recovery}/phrase")
     Test.assertEqual(
       Ok("the hub took roster version 2"),
-      Functor.map(roster(island, ["yes", words], [InWords], Some(Admit(newcomer))), lastOf)
+      Functor.map(
+        roster(
+          island,
+          ["yes", words],
+          Signers(trust = "", folders = [], hasPhrase = True),
+          Some(Admit(newcomer))
+        ),
+        lastOf
+      )
     )
     Test.assertEqual(
       Err(Trouble(words = "a recovery phrase has 24 words, not 2")),
-      roster(island, ["yes", "two words"], [InWords], Some(Remove(newcomer.publicKey)))
+      roster(
+        island,
+        ["yes", "two words"],
+        Signers(trust = "", folders = [], hasPhrase = True),
+        Some(Remove(newcomer.publicKey))
+      )
     )
   })
 }
 
 aNetworkSignedOnceIsSavedForAnother[Test, Go]() {
   onIsland((island) -> {
-    _ = roster(island, ["yes"], [InFolder(island.phone)], Some(Admit(newcomer)))
+    _ = roster(island, ["yes"], with([island.phone]), Some(Admit(newcomer)))
     settings = TestEdge.settings()
     first =
       JoinTest.networkOf(settings, Destination(host = "edge.example", port = 7443), Empty.empty())
@@ -96,25 +109,24 @@ aNetworkSignedOnceIsSavedForAnother[Test, Go]() {
     File.writeBytes("${island.folder}/moved", Network.encode(moved))
     from = Some("${island.folder}/first")
     proposal = "${island.folder}/proposal"
-    change = (Array<Signer> signers, Option<String> out, Step step) ->
+    change = (Signers signers, Option<String> out, Step step) ->
       network(island, NetworkCommand.Options(signers, from, out), step)
 
-    unsaved = change([InFolder(island.phone)], None, Propose(path = "${island.folder}/moved"))
+    unsaved = change(with([island.phone]), None, Propose(path = "${island.folder}/moved"))
     Test.assertEqual(
       Err(Trouble(
         words = "this change needs a second trusted lock key or the recovery key: add one, or save the proposal with --out"
       )),
       unsaved
     )
-    saved =
-      change([InFolder(island.phone)], Some(proposal), Propose(path = "${island.folder}/moved"))
+    saved = change(with([island.phone]), Some(proposal), Propose(path = "${island.folder}/moved"))
     Test.assertEqual(
       Ok(True),
       Functor.map(saved, (lines) ->
         String.startsWith(lastOf(lines), "signed once and saved to ${proposal}")
       )
     )
-    taken = change([InFolder(island.laptop)], None, Approve(path = proposal))
+    taken = change(with([island.laptop]), None, Approve(path = proposal))
     Test.assertEqual(
       Ok(Some("  Moves the edge's enrolment to other.example:7443")),
       Functor.map(taken, (lines) -> Array.get(lines, 4))
@@ -128,7 +140,7 @@ aNetworkSignedOnceIsSavedForAnother[Test, Go]() {
     // The history carries it now, and the same again changes nothing.
     Test.assertEqual(
       Err(Trouble(words = "this descriptor changes nothing")),
-      change([InFolder(island.phone)], None, Propose(path = "${island.folder}/moved"))
+      change(with([island.phone]), None, Propose(path = "${island.folder}/moved"))
     )
   })
 }
@@ -152,6 +164,10 @@ Member newcomer = Member(
   approvedBy = Fingerprint(Empty.empty())
 )
 
+Signers with(Array<String> folders) {
+  Signers(trust = "", folders, hasPhrase = False)
+}
+
 String lastOf(Array<String> lines) {
   getOr(Array.last(lines), "")
 }
@@ -163,10 +179,10 @@ onIsland[Test, Go](
   fn[Test, Go, State<Array<Wire.SignedRoster>>, Fail<FileError>, Fail<Trouble>](Island) action
 ) {
   outcome = try(() -> try(() -> File.temporary((folder) -> {
-    phone = LockFolder.make("${folder}/phone", "phone")
-    laptop = LockFolder.make("${folder}/laptop", "laptop")
-    _ = LockFolder.make("${folder}/stranger", "stranger")
-    _ = LockFolder.makeRecovery("${folder}/recovery", "paper")
+    phone = LockFolderTest.made("${folder}/phone", "phone", False)
+    laptop = LockFolderTest.made("${folder}/laptop", "laptop", False)
+    _ = LockFolderTest.made("${folder}/stranger", "stranger", False)
+    _ = LockFolderTest.made("${folder}/recovery", "paper", True)
     island = Island(
       folder,
       trust = Trust(...TestEdge.trust, genesis = [phone, laptop]),
@@ -188,7 +204,7 @@ onIsland[Test, Go](
 Outcome roster[Go, State<Array<Wire.SignedRoster>>](
   Island island,
   Array<String> answers,
-  Array<Signer> signers,
+  Signers signers,
   Option<Change> change
 ) {
   played(island, answers, () -> RosterCommand.run(island.trust, signers, change))
