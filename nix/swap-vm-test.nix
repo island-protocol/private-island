@@ -253,6 +253,17 @@ pkgs.testers.runNixOSTest {
         key = machine.succeed("wg pubkey < /root/key").strip()
         return key, machine.succeed("jq -r .address /root/membership.json").strip()
 
+    def waiting(name):
+        """A key that joined and that nobody approves."""
+        code = edge.succeed("island-coordinator invite | awk '/^code/ {print $2}'").strip()
+        member.succeed(f"wg genkey > /root/{name} && chmod 600 /root/{name}")
+        member.succeed(f"${join} /root/{name} {name} --edge-kem {kem} --code {code} > /root/{name}.json")
+        return member.succeed(f"wg pubkey < /root/{name}").strip()
+
+    def gone(key):
+        edge.fail(f"wg show island peers | grep -qF '{key}'")
+        assert key not in members()
+
     version = 0
 
     def roster(change):
@@ -335,6 +346,7 @@ pkgs.testers.runNixOSTest {
         roster(f"approve --public-key '{guest_key}' --name guest --address {address}")
         whole(member, guest)
         certificate_anew(member)
+        first = waiting("first")
         builder.succeed("install -d -m 700 /root/carried")
         for suffix in ["", "-cert.pub"]:
             carried = guest.succeed(f"base64 -w0 {user}{suffix}").strip()
@@ -360,13 +372,16 @@ pkgs.testers.runNixOSTest {
         roster(f"remove --public-key '{guest_key}'")
         hub.wait_until_fails(f"wg show island peers | grep -qF '{guest_key}'", timeout=30)
         revoked_anew()
-        edge.succeed(f"island-coordinator revoke --public-key '{guest_key}'")
-        edge.fail(f"wg show island peers | grep -qF '{guest_key}'")
+        gone(guest_key)
+        assert first in members()
+        edge.succeed(f"island-coordinator revoke --public-key '{first}'")
+        gone(first)
         guest.succeed("systemctl stop island-follow && ip link del island")
 
     with subtest("on Kelp, a new device joins an island that the Haskell began"):
         tablet_key, address = enrol(guest, "tablet")
         roster(f"approve --public-key '{tablet_key}' --name tablet --address {address}")
+        second = waiting("second")
         guest.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
         certificate_anew(guest)
         whole(member, guest)
@@ -389,8 +404,10 @@ pkgs.testers.runNixOSTest {
     with subtest("back on the Haskell, a device that Kelp admitted is removed"):
         roster(f"remove --public-key '{tablet_key}'")
         hub.wait_until_fails(f"wg show island peers | grep -qF '{tablet_key}'", timeout=30)
-        edge.succeed(f"island-coordinator revoke --public-key '{tablet_key}'")
-        edge.fail(f"wg show island peers | grep -qF '{tablet_key}'")
+        gone(tablet_key)
+        assert second in members()
+        edge.succeed(f"island-coordinator revoke --public-key '{second}'")
+        gone(second)
         whole(member)
   '';
 }

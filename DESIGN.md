@@ -374,8 +374,9 @@ program with nothing but the library holds 223 KiB of heap, with today's Go 202,
 - **Keys:** files written by OpenSSL were read here, and the reverse, by hand ("Old key
   files"). No test repeats it.
 - **In place:** the servers keep the Haskell ones' tables and files, and tests read back
-  what they wrote. That one takes over from the other on the same state directory is not
-  tested.
+  what they wrote. The machine test `swap` changes the programs of a running island and
+  changes them back, on the state that each left; `KeptTest` does it for the desktop
+  helper's files.
 - **Machines:** private island's NixOS tests, unchanged, with each program from here in
   the place of the Haskell one, by itself and together (`nix/machine-tests.nix`), built
   as every day and as released. They measure times, so a test that passed once is not
@@ -474,11 +475,48 @@ Each is a recommendation, open to a ruling, unless it says that it is decided.
 - The log says that a peer is silent also when it never answered.
 - `--pkcheck` is read and ignored: polkit is asked over D-Bus.
 
+## Switching a real island
+
+Every server reads what the Haskell one left, and the reverse, so a host only changes its
+package. The machine test `swap` does all of this, forth and back
+(`nix/swap-vm-test.nix`). Here the edge is `edge.example`, home `home.example`, and a
+machine with sshd `builder.example`.
+
+**Before.** Bring private island on every host to a version of today, since only the
+present form of its state is read. Take a copy of `/var/lib/island` on the edge and of
+`/var/lib/island-agent`, `/var/lib/island-drain` on home, with the services stopped or
+from a snapshot. Copies hold keys: keep them as you keep the originals. Note the version
+of the roster: `journalctl -u island-agent | grep 'roster version'`.
+
+**In the host's configuration** set `services.island.<part>.package` to one package with
+`island`, `island-agent` and `island-coordinator` from here, and switch, one host after
+the other, the next only when the one before is well:
+
+| Step | Host | Parts | It worked when |
+|---|---|---|---|
+| 1 | `edge.example` | `coordinator` | `systemctl is-active island-coordinator`; its log has `WatchMembers from` for each device that is on; `wg show island latest-handshakes` gives a new time for home within three minutes |
+| 2 | `home.example` | `agent` with its drain, `ssh` | `island-agent`, `island-drain` and `island-ssh` are active; the log of `island-agent` has `paired with` for each device that is on, within three minutes; devices reach home |
+| 3 | `builder.example`, each such machine | `ssh`, `machine` | a member logs in over SSH without a question |
+| 4 | each desktop | `tunnel` | the app shows the tunnel, turned on or off as before, and does not ask for a new lock key |
+
+Then prove the whole: approve or rename a device, which every device has to take
+(`roster version N accepted`), and let one device get a new SSH certificate. Phones need
+nothing: they speak the same protocol. Nobody joins again.
+
+`systemctl show -p ExecStart island-agent` says which program runs. During a switch the
+direct links and the tunnels stay, since they are the kernel's; calls to that host fail
+for some seconds.
+
+**Back** is the same switch with the old package, at any time and in any order, or
+`nixos-rebuild switch --rollback`. The state goes along: devices and rosters that came
+meanwhile stay, and so do SSH serials and revoked certificates. The copies are only for a
+disk that is damaged. Do not put them back otherwise: devices admitted since would be
+gone, and SSH serials would be given out twice.
+
 ## What is not done
 
 - No island runs on these programs yet. Every test is a machine test or smaller.
 - The apps are still built with today's Go; `Island/Apps` waits to be put in its place.
-- No test exchanges a Haskell server for one from here on the state that it left, or back.
 
 **In the member and the machine:**
 
