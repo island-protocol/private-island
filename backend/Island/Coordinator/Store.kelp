@@ -1,4 +1,4 @@
-/// The edge's database: the tables of the Haskell coordinator, so that either program takes over
+/// The edge's database: the tables of the earlier coordinator, so that either program takes over
 /// from the other.
 
 import Island.Approval (Approved, SignedRoster)

@@ -1,5 +1,5 @@
 /// What the helper keeps for each user: whether they have island turned on, and what the app would
-/// put in a keyring. The names of the files are the Haskell helper's, so that either takes over from
+/// put in a keyring. The names of the files are an earlier helper's, so that either takes over from
 /// the other.
 
 import Island.Desktop.Helper (Files, User)

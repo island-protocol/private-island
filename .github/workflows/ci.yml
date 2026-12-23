@@ -43,6 +43,8 @@ jobs:
             target: .#checks.x86_64-linux.backend-check
           - name: fmt
             target: .#checks.x86_64-linux.fmt-check
+          - name: proto
+            target: .#checks.x86_64-linux.proto-check
           - name: vectors
             target: .#checks.x86_64-linux.vectors-check
           - name: messages
@@ -63,10 +65,6 @@ jobs:
             target: .#checks.x86_64-linux.island-ssh-vm
           - name: vm drain
             target: .#checks.x86_64-linux.island-drain-vm
-          - name: vm swap
-            target: .#checks.x86_64-linux.island-swap-vm
-          - name: vm new member lan direct
-            target: .#checks.x86_64-linux.member-island-lan-direct-vm
           - name: scanner
             target: .#checks.x86_64-linux.scanner-check
           - name: pubspec lock

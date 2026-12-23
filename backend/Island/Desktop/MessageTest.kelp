@@ -1,4 +1,4 @@
-/// The messages of the Dart app, byte for byte. The app and the Haskell helper wrote these shapes;
+/// The messages of the Dart app, byte for byte. The app and an earlier helper wrote these shapes;
 /// the values are invented.
 
 import Island.Desktop.Message (Binary)
@@ -107,7 +107,7 @@ otherCallsAreRefused[Test]() {
   )
 }
 
-// Of an object's fields the order means nothing. The Haskell sorts them by name; here the kind comes
+// Of an object's fields the order means nothing. An earlier helper sorted them by name; here the kind comes
 // first.
 repliesHaveTheNamesTheAppReads[Test]() {
   halves = Halves(ed25519 = few, mlDsa = few)

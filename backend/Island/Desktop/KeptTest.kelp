@@ -1,4 +1,4 @@
-/// The state that the Haskell helper left is this one's, and the reverse: the files have the same
+/// The state that an earlier helper left is this one's, and the reverse: the files have the same
 /// names, and the same bytes in them.
 
 import Island.Desktop.Folder
@@ -17,7 +17,7 @@ import Std.Array
 import Std.Bytes (Bytes)
 import Std.File (FileError)
 
-whatTheHaskellHelperLeftIsRead[Test, Go]() {
+whatAnEarlierHelperLeftIsRead[Test, Go]() {
   (isOn, kept, lock) = inFolder((folder) -> {
     File.write("${folder}/wanted-1000", "off")
     File.createFolder("${folder}/secrets-1000")
@@ -31,7 +31,7 @@ whatTheHaskellHelperLeftIsRead[Test, Go]() {
   Test.assertEqual(Reply.Lock(lock = Some(halves)), lock)
 }
 
-theHaskellHelperReadsWhatThisOneLeaves[Test, Go]() {
+anEarlierHelperReadsWhatThisOneLeaves[Test, Go]() {
   (files, lock) = inFolder((folder) -> {
     user = TestHelper.alice
     _ = Kept.turn(user, False)

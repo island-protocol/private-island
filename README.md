@@ -1,6 +1,6 @@
 <p align="center"><img src="mobile/linux/island.png" width="128" alt="The island icon: a pixel palm on an island over green waves"></p>
 
-<h1 align="center">private island</h1>
+<h1 align="center">island</h1>
 
 <p align="center">A small, private WireGuard network that you run entirely yourself.</p>
 
@@ -59,10 +59,9 @@ replaced every two minutes, so traffic recorded today cannot be decrypted
 later with a quantum computer. Rosters and the directory are signed with both
 Ed25519 and ML-DSA-65.
 
-private island implements the [island protocol](https://github.com/island-protocol/island):
-its [SPEC.md](https://github.com/island-protocol/island/blob/main/SPEC.md) says
-what every party does and may trust, and [DESIGN.md](DESIGN.md) says how this
-implementation does it.
+The protocol is in [protocol/](protocol): its [SPEC.md](protocol/SPEC.md) says what
+every party does and may trust, and [DESIGN.md](DESIGN.md) says how the programs here
+do it.
 
 ## Security model
 
@@ -105,7 +104,7 @@ Add the flake and import its module:
 
 ```nix
 {
-  inputs.island.url = "github:island-protocol/private-island";
+  inputs.island.url = "github:purplenoodlesoop/island";
 
   outputs = { nixpkgs, island, ... }: {
     nixosConfigurations.edge = nixpkgs.lib.nixosSystem {
@@ -319,14 +318,12 @@ nix run .#deps         # after an import in backend/ that needs a Go module
 ```
 
 The NixOS VM tests start an edge, a hub and members, move the hub to a new
-address mid-test, enrol devices, play a hostile edge, take an island over from
-the programs before Kelp, and check that the single files work without Nix.
+address mid-test, enrol devices, play a hostile edge, and check that
+the single files work without Nix.
 
 The backend is written in [Kelp](https://github.com/purplenoodlesoop/kelp), a
 pure functional language that compiles to Go. Kelp is young, so the flake pins
-the compiler that these sources need. An island on the earlier programs in
-Haskell changes its hosts one after the other, and nobody joins again:
-[DESIGN.md](DESIGN.md#taking-over-from-the-haskell) has the steps.
+the compiler that these sources need.
 
 ### Releasing the Mac app
 

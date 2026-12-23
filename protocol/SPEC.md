@@ -8,9 +8,7 @@ tells members where the hub currently is.
 This is the island protocol: what each party does, what it may trust and what
 crosses the wire. `proto/island/v1/island.proto` is the wire format, and
 `vectors/` holds test vectors every implementation reproduces byte for byte.
-[private island](https://github.com/island-protocol/private-island) is an
-implementation of it, with the coordinator and the hub's agent in Haskell and
-the app for Android, macOS and Linux in Flutter. Where this document says *the
+Where this document says *the
 apps* or *the command-line member*, it means any member's implementation.
 
 ## Why

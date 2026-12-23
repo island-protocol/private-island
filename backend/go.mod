@@ -1,4 +1,4 @@
-module github.com/island-protocol/private-island/backend
+module github.com/purplenoodlesoop/island/backend
 
 go 1.27
 
