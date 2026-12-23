@@ -14,7 +14,7 @@ import Island.Home.Store
 import Island.Interface
 import Island.Serving (Event)
 import Island.Trouble (Trouble)
-import Lib.Rpc (Listen, RpcError)
+import Lib.Rpc (Listen)
 import Lib.WireGuard (WireGuard)
 import Std.Bytes
 import Std.Chan (Chan)
@@ -34,25 +34,22 @@ run[Following, Outside](
   fn[Go, Async, Fail<Trouble>](fn[Async](Turn)) network
 ) {
   begun = Chan.make(64)
-  Trouble.saying(File.errorMessage, () -> Store.tell(config.places, home))
+  Trouble.withFiles(() -> Store.tell(config.places, home))
   (_, first) = _follow(config, begun, home, Happened(Step.start))
-  mapError(
-    (RpcError error) -> Trouble(words = "the agent cannot serve: ${Rpc.errorMessage(error)}"),
-    () -> Serving.serve(
-      [(Plain(config.serving), Served.hub)],
-      [(send) -> network(send), (send) -> _work(begun, send)],
-      first,
-      (before, event) -> _follow(config, begun, before, event),
-      (before) -> _look(config, begun, before)
-    )
-  )
+  Trouble.saying(Rpc.errorMessage, () -> Serving.serve(
+    [(Plain(config.serving), Served.hub)],
+    [(send) -> network(send), (send) -> _work(begun, send)],
+    first,
+    (before, event) -> _follow(config, begun, before, event),
+    (before) -> _look(config, begun, before)
+  ))
 }
 
 // Each piece of work is a task of its own, so that a slow edge holds up nothing else.
 _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
   Task.scope(() -> Chan.forEach(begun, (one) -> {
-    Work(work) = one
-    _ = Task.spawn(() -> work(give))
+    Work(run, ...) = one
+    _ = Task.spawn(() -> run(give))
     ()
   }))
 }
@@ -66,7 +63,7 @@ _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
   Event<Turn, HomeMethod> event
 ) {
   Outcome(home, told, begun = beginning) = Step.step(before, Clock.now(), event)
-  Trouble.saying(File.errorMessage, () -> Store.save(config.places, before, home))
+  Trouble.withFiles(() -> Store.save(config.places, before, home))
   isInLine = Interface.change(config.interface, Peers.between(before, home))
   Foldable.forEach(beginning, (work) -> {
     _ = Chan.send(begun, work)

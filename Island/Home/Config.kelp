@@ -77,7 +77,7 @@ type WrittenDrain(String url, String keys, String members)
 
 /// Reads the file and the keys. The key of the directory is made at the first start.
 Config load[Go, Fail<Trouble>](String path) {
-  text = Trouble.saying(File.errorMessage, () -> File.read(path))
+  text = Trouble.withFiles(() -> File.read(path))
   Written written = Trouble.saying(Json.errorMessage, () -> Json.decode(text))
   isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
   bits = getOr(written.prefix, 24)
@@ -136,7 +136,7 @@ Trouble _noEdgeKey =
   Trouble(words = "the configuration has no edgeKeyFile, so the edge would refuse every call")
 
 Key _sharedKey[Go, Fail<Trouble>](String path) {
-  text = Trouble.saying(File.errorMessage, () -> File.read(path))
+  text = Trouble.withFiles(() -> File.read(path))
   orFail(
     Key.parse(secret(String.trim(text))),
     Trouble(words = "${path} does not hold the key it should")

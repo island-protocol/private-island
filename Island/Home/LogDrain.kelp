@@ -50,13 +50,15 @@ Duration patience = Time.seconds(30)
 
 /// Takes batches until the program is told to stop.
 run[Go, Async, Http, Clock, Log, Fail<Trouble>](String path) {
-  text = Trouble.saying(File.errorMessage, () -> File.read(path))
+  text = Trouble.withFiles(() -> File.read(path))
   Config config = Trouble.saying(Json.errorMessage, () -> Json.decode(text))
   keys = loadKeys(config.keys)
   Log.info("the log drain listens on ${config.host}:${config.port}", [])
   listen = Plain(Endpoint(ip = config.host, port = config.port))
   route = Rpc.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
-  Trouble.saying(Rpc.errorMessage, () -> Rpc.serve(listen, Rpc.defaults, [route]))
+  Trouble.saying(Rpc.errorMessage, () ->
+    Rpc.serve(listen, Rpc.defaults, [route], (_) -> Task.forever())
+  )
 }
 
 /// Opens a batch and hands its lines to the log store.
@@ -66,10 +68,7 @@ Wire.ShipResponse take[Go, Async, Http, Clock, Log, Fail<RpcError>](
   Wire.ShipRequest request
 ) {
   // The members change while the drain runs.
-  senders = match try(() -> File.read(config.members)) {
-    Ok(text) -> sendersIn(text),
-    Err(_) -> []
-  }
+  senders = sendersIn(getOr(toOption(try(() -> File.read(config.members))), ""))
   notOpened = RpcError(status = PermissionDenied, message = "the batch does not open")
   (sender, lines) = orFail(opened(keys, senders, request), notOpened)
   push = LogPush.of(sender.name, Clock.now(), lines)
@@ -109,7 +108,7 @@ Array<Sender> sendersIn(String text) {
 /// signs them into the directory, so they are for everybody to read.
 Keys loadKeys[Go, Fail<Trouble>](String folder) {
   (x25519File, kemFile) = ("${folder}/x25519.key", "${folder}/kem.key")
-  Trouble.saying(File.errorMessage, () -> {
+  Trouble.withFiles(() -> {
     if File.info(x25519File) == None {
       made = X25519.random()
       Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), 0o644)
@@ -122,8 +121,7 @@ Keys loadKeys[Go, Fail<Trouble>](String folder) {
       File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
     }
   })
-  (x25519, kem) =
-    Trouble.saying(File.errorMessage, () -> (File.readBytes(x25519File), File.readBytes(kemFile)))
+  (x25519, kem) = Trouble.withFiles(() -> (File.readBytes(x25519File), File.readBytes(kemFile)))
   match (X25519.parsePrivate(secret(Base64.encode(x25519))), MlKem.parseStored(secret(kem))) {
     (Some(agreement), Some(encapsulation)) -> Keys(x25519 = agreement, kem = encapsulation),
     else -> Trouble.trouble("${folder} does not hold the drain's keys")
@@ -131,10 +129,8 @@ Keys loadKeys[Go, Fail<Trouble>](String folder) {
 }
 
 Option<Array<String>> _linesIn(Bytes bytes) {
-  match try(() -> Protobuf.decode(bytes)) {
-    Ok(Wire.LogBatch(lines)) -> Some(lines),
-    Err(_) -> None
-  }
+  Option<Wire.LogBatch> batch = toOption(try(() -> Protobuf.decode(bytes)))
+  Functor.map(batch, (one) -> one.lines)
 }
 
 // What is wrong when the log store does not take the lines.

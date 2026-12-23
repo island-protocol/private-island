@@ -142,8 +142,8 @@ Array<String> goesOn[State<Home>, Go, Async](Int second, Outcome outcome, Others
 (Array<String>, Array<Turn>) done[Go, Async](Outcome outcome, Others answering) {
   Others(isEdgeThere, spoken, addresses) = answering
   given = Chan.make(16)
-  (_, asked) = runState([], () -> Foldable.forEach(outcome.begun, (Work(work)) ->
-    match work((turn) -> {
+  (_, asked) = runState([], () -> Foldable.forEach(outcome.begun, (Work(run, ...)) ->
+    match run((turn) -> {
       _ = Chan.send(given, turn)
       ()
     }) {

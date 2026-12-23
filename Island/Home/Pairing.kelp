@@ -76,25 +76,22 @@ answerRelayed[Deciding](Wire.PairOffer relayed, Instant now) {
   answered = Monad.flatMap(offer, (one) ->
     Functor.map(answer(one, ThroughTheEdge, now), (given) -> (one.from, given))
   )
-  match answered {
-    Some((member, (given, signature))) -> {
-      request = PairMessage.toAnswerRequest(relayed.offer, given, Some(signature))
-      before = Map.get(home.pairs, member)
-      after = Map.get(State.get().pairs, member)
-      Beside.begin(
-        Answering(relayed.offer),
-        () -> Outside.answer(request),
-        (outcome, _) -> match (outcome, before) {
-          (Err(error), Some(keys)) -> {
-            Log.info("a pair offer was not answered: ${Rpc.errorMessage(error)}", [])
-            if Map.get(State.get().pairs, member) == after { _put(member, keys) }
-          },
-          else -> ()
-        }
-      )
-    },
-    None -> ()
-  }
+  Foldable.forEach(answered, ((member, (given, signature))) -> {
+    request = PairMessage.toAnswerRequest(relayed.offer, given, Some(signature))
+    before = Map.get(home.pairs, member)
+    after = Map.get(State.get().pairs, member)
+    Beside.begin(
+      Answering(relayed.offer),
+      () -> Outside.answer(request),
+      (outcome, _) -> match (outcome, before) {
+        (Err(error), Some(keys)) -> {
+          Log.info("a pair offer was not answered: ${Rpc.errorMessage(error)}", [])
+          if Map.get(State.get().pairs, member) == after { _put(member, keys) }
+        },
+        else -> ()
+      }
+    )
+  })
 }
 
 /// Notes when the kernel had the keys that are new since `before`. No member hears of its key before
@@ -115,8 +112,8 @@ Home placed(Home before, Home after, Instant now) {
 /// from then.
 settle[State<Home>, Log](Instant now) {
   home = State.get()
-  Foldable.forEach(Map.toArray(home.pairs), ((member, keys)) -> match keys.trial {
-    Some(trial) -> {
+  Foldable.forEach(Map.toArray(home.pairs), ((member, keys)) ->
+    Foldable.forEach(keys.trial, (trial) -> {
       handshake =
         Monad.flatMap(Links.readingWith(home.links, member), (reading) -> reading.handshake)
       if handshake > Some(trial.since) {
@@ -128,9 +125,8 @@ settle[State<Home>, Log](Instant now) {
           []
         )
       }
-    },
-    None -> ()
-  })
+    })
+  )
   // An offer this old is refused for its age.
   State.update((before) ->
     Home(...before, answered = Map.filter(before.answered, (_, at) -> Time.add(at, patience) > now))

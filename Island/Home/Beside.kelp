@@ -1,6 +1,10 @@
 /// Work that takes long runs beside the owner of home's state, and carries what the owner does with
 /// its result. So a call to the edge and what follows from its answer stand in one place, and the
 /// owner never waits.
+///
+/// Two things to know before you write the next piece. What the owner does with a result begins with
+/// `State.get()`: a `home` from before the work began may be out of date, and the compiler does not
+/// say so. And no type lists all that can happen to home; the duties are that list.
 
 import Island.Calls (Callers)
 import Island.Home.Home (Duty, Home, Revocation)
@@ -20,8 +24,8 @@ import Std.Time (Instant)
 /// Something that happens to home: what the owner does about it, at the moment it gets to it.
 type Turn(fn[Deciding, Callers](Instant))
 
-/// Work beside the owner. It gives the owner a turn for each result.
-type Work(fn[Go, Async, Outside](fn[Async](Turn)))
+/// Work beside the owner, by the name of its duty. It gives the owner a turn for each result.
+type Work(Duty duty, fn[Go, Async, Outside](fn[Async](Turn)) run)
 
 /// What deciding takes.
 type Deciding = [State<Home>, Jobs, Secrets, Log]
@@ -66,25 +70,20 @@ begin[State<Home>, Jobs](
 ) {
   if !isBusy(State.get(), duty) {
     State.update((home) -> Home(...home, busy = Set.insert(home.busy, duty)))
-    Jobs.start(Work((give) -> {
-      result = work()
-      give(Turn((now) -> {
-        State.update((home) -> Home(...home, busy = Set.remove(home.busy, duty)))
-        then(result, now)
-      }))
-    }))
+    Jobs.start(Work(
+      duty,
+      run = (give) -> {
+        result = work()
+        give(Turn((now) -> {
+          State.update((home) -> Home(...home, busy = Set.remove(home.busy, duty)))
+          then(result, now)
+        }))
+      }
+    ))
   }
 }
 
 /// Whether work of this duty is under way.
 Bool isBusy(Home home, Duty duty) {
   Set.contains(home.busy, duty)
-}
-
-/// The answer to one of several questions, of which the first refusal ends the rest.
-a need[Fail<RpcError>](Result<RpcError, a> answer) {
-  match answer {
-    Ok(value) -> value,
-    Err(error) -> fail(error)
-  }
 }

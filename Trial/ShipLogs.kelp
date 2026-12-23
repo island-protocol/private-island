@@ -21,7 +21,7 @@ import Std.Time
 main[Go, Async]() {
   Trouble.runProgram(() -> match Process.arguments() {
     [home, keyFile, ...lines] -> {
-      text = Trouble.saying(File.errorMessage, () -> File.read(keyFile))
+      text = Trouble.withFiles(() -> File.read(keyFile))
       key = _found(X25519.parsePrivate(secret(String.trim(text))), "${keyFile} holds no key")
       Trouble.saying(Rpc.errorMessage, () -> _ship(home, key, lines))
     },
@@ -67,5 +67,4 @@ a _there[Fail<RpcError>](Option<a> value) {
   orFail(value, RpcError(status = Rpc.DataLoss, message = "home's directory names no log drain"))
 }
 
-Options _briefly =
-  Options(deadline = Some(Time.seconds(10)), headers = Empty.empty(), message = 1024 * 1024)
+Options _briefly = Options(...Rpc.usual, deadline = Some(Time.seconds(10)))

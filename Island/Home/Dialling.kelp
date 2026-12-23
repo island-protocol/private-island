@@ -33,10 +33,9 @@ goOn[State<Home>, Log](Instant now) {
           home.addresses,
           now
         )
-        match outcome {
-          Some(news) -> Log.info(_words(Name.formatLabel(Name.labelOf(member.name)), news), []),
-          None -> ()
-        }
+        Foldable.forEach(outcome, (news) ->
+          Log.info(_words(Name.formatLabel(Name.labelOf(member.name)), news), [])
+        )
         Functor.map(round, (going) -> (member.publicKey, going))
       },
       else -> None

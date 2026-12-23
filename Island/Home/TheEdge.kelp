@@ -32,10 +32,13 @@ Int mostOffers = 16
 /// Opens the stream. Each message is a turn, and so is its end.
 follow[State<Home>, Jobs](Instant now) {
   State.update((home) -> Home(...home, edgeStream = Watching.opened(now)))
-  Jobs.start(Work((give) -> {
-    ended = Outside.watchPeers((message) -> give(Turn((at) -> _hear(message, at))))
-    give(Turn((at) -> _goOn(ended, at)))
-  }))
+  Jobs.start(Work(
+    duty = FollowingEdge,
+    run = (give) -> {
+      ended = Outside.watchPeers((message) -> give(Turn((at) -> _hear(message, at))))
+      give(Turn((at) -> _goOn(ended, at)))
+    }
+  ))
 }
 
 /// Does what is due after a look at the links: opens a lost stream again, and moves the link on to
@@ -151,7 +154,7 @@ _rotate[Deciding]((Option<Request>, EdgeKeys) next) {
 Result<RpcError, (UInt64, Key)> _agreed[Go, Outside]() {
   (own, kem) = MlKem.oneTime()
   try(() -> {
-    answer = Beside.need(Outside.rotate(Wire.RotateRequest(kemPublicKey = kem)))
+    answer = orRaise(Outside.rotate(Wire.RotateRequest(kemPublicKey = kem)))
     noKey = RpcError(status = DataLoss, message = "the edge's answer is no ciphertext")
     (answer.rotation, orFail(MlKem.open(own, answer.kemCiphertext), noKey))
   })

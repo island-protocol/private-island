@@ -11,6 +11,9 @@ import Std.Time (Clock, Duration, Instant)
 /// Where the edge serves the caller, and the base key of the caller's link.
 type EdgeAccess(Ip address, UInt16 port, Security security, Key base)
 
+/// How long a stream may be without a word. The edge speaks every 25 seconds.
+Duration silence = Time.seconds(75)
+
 /// How long a call may take.
 Duration patience = Time.seconds(15)
 
@@ -24,15 +27,14 @@ a ask[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   Rpc.connect(_target(edge), (connection) -> Rpc.call(connection, method, request, options))
 }
 
-/// Runs the action on each message of a stream until that ends. `Island.Watching` says when one that
-/// does not end is lost.
+/// Runs the action on each message of a stream until that ends, or says nothing for `silence`.
 watch[Go, Async, Fail<RpcError>, Message<q>, Message<a>, r](
   EdgeAccess edge,
   Streaming<q, a> method,
   q request,
   fn[Fail<RpcError>, r](a) action
 ) {
-  options = _options(edge, method.path, None)
+  options = Options(..._options(edge, method.path, None), silence = Some(silence))
   Rpc.connect(_target(edge), (connection) ->
     Rpc.receive(connection, method, request, options, action)
   )

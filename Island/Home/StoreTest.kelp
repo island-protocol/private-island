@@ -33,11 +33,9 @@ homeIsAsItWasLeft[Test, Go, Async]() {
   outcome = kept((places) -> {
     // The program begins with that, and it makes the folders.
     _ = load(places)
-    Trouble.saying(File.errorMessage, () -> Store.save(places, TestHome.new, paired))
-    names = Trouble.saying(File.errorMessage, () -> File.read(places.names))
-    modes = Trouble.saying(File.errorMessage, () ->
-      Functor.map(["${places.state}/pairs", places.names], Unix.mode)
-    )
+    Trouble.withFiles(() -> Store.save(places, TestHome.new, paired))
+    names = Trouble.withFiles(() -> File.read(places.names))
+    modes = Trouble.withFiles(() -> Functor.map(["${places.state}/pairs", places.names], Unix.mode))
     (load(places), names, modes)
   })
   (loaded, names, modes) = outcome
@@ -58,7 +56,7 @@ theLinkToTheEdgeStartsOnTheKeyItHad[Test, Go, Async]() {
   moved = Home(...TestHome.new, edgeKeys = EdgeKeys.start(base, rotated, [], TestHome.start))
   (afterReboot, afterRestart) = kept((places) -> {
     _ = load(places)
-    Trouble.saying(File.errorMessage, () -> Store.save(places, TestHome.new, moved))
+    Trouble.withFiles(() -> Store.save(places, TestHome.new, moved))
     using = (inUse) ->
       Store.load(places, TestHome.settings, base, inUse, TestHome.start).edgeKeys.key
     (using(Some(base)), using(Some(TestKeys.sharedKey(31))))

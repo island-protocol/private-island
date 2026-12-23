@@ -15,13 +15,13 @@ opaque type SigningKey(Ed25519.PrivateKey ed25519, MlDsa.PrivateKey mlDsa)
 /// Reads the key in the folder, and makes one there when there is none and none is pinned.
 SigningKey load[Go, Fail<Trouble>](String folder, Bool isPinned) {
   (edFile, dsaFile) = ("${folder}/ed25519.key", "${folder}/ml-dsa.key")
-  isThere = Trouble.saying(File.errorMessage, () -> File.info(dsaFile)) != None
+  isThere = Trouble.withFiles(() -> File.info(dsaFile)) != None
   if !isThere && isPinned {
     Trouble.trouble(
       "the directory key is pinned in every app but missing at ${dsaFile}; restore it rather than make a new one"
     )
   }
-  (seed, mlDsa) = Trouble.saying(File.errorMessage, () -> {
+  (seed, mlDsa) = Trouble.withFiles(() -> {
     if !isThere { _make(folder) }
     (File.readBytes(edFile), File.readBytes(dsaFile))
   })

@@ -122,11 +122,11 @@ _handOver[Deciding](Array<Wire.SignedRoster> newer, Array<Wire.SignedRoster> old
       HandingOver,
       () -> try(() -> {
         Foldable.forEach(newer, (roster) -> {
-          _ = Beside.need(Outside.sign(Wire.SignRequest(roster = Some(roster))))
+          _ = orRaise(Outside.sign(Wire.SignRequest(roster = Some(roster))))
           ()
         })
         Foldable.forEach(older, (roster) -> {
-          _ = Beside.need(Outside.keep(Wire.KeepRequest(roster = Some(roster))))
+          _ = orRaise(Outside.keep(Wire.KeepRequest(roster = Some(roster))))
           ()
         })
       }),
