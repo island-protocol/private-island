@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [home-island, home-ssh, home-lan-direct, home-lan-machine, home-nat-direct, all-island, all-ssh]
+        test: [drain, home-island, home-ssh, home-lan-direct, home-lan-machine, home-nat-direct, all-island, all-ssh]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
