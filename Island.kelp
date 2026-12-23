@@ -61,11 +61,12 @@ _answer[Go, Async, Fail<Trouble>](Request request) {
 }
 
 _printPrincipals[Go, Fail<Trouble>](String path) {
-  text = Trouble.orTrouble(try(() -> File.read(path)), File.errorMessage)
-  Array<Access> accesses = Trouble.orTrouble(try(() -> Json.decode(text)), (error) ->
-    "${path} does not read: ${Json.errorMessage(error)}"
+  text = Trouble.withFiles(() -> File.read(path))
+  Array<Access> accesses = Trouble.saying(
+    (error) -> "${path} does not read: ${Json.errorMessage(error)}",
+    () -> Json.decode(text)
   )
-  lines = Trouble.orTrouble(try(() -> SshAccess.format(accesses)), SshAccess.errorMessage)
+  lines = Trouble.saying(SshAccess.errorMessage, () -> SshAccess.format(accesses))
   // Printing ends the last line by itself.
   if !String.isEmpty(lines) { Process.print(String.trim(lines)) }
 }

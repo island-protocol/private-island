@@ -41,13 +41,10 @@ main[Go, Async]() {
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
-  config = Trouble.orTrouble(try(() -> Config.load(path)), Config.errorMessage)
+  config = Trouble.saying(Config.errorMessage, () -> Config.load(path))
   match config.tunnel {
-    Some(tunnel) -> Trouble.orTrouble(
-      try(() ->
-        Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
-      ),
-      OwnInterface.errorMessage
+    Some(tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
+      Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
     ),
     None -> ()
   }
@@ -60,7 +57,7 @@ _run[Go, Async, Fail<Trouble>](String path) {
     home = Trouble.orTrouble(loaded, Store.errorMessage)
     _prepareAuthority(Store.sshFolder(config.places))
     network = (send) -> _watchNetwork(config.interface, send)
-    Trouble.orTrouble(try(() -> Server.run(config, home, network)), Server.errorMessage)
+    Trouble.saying(Server.errorMessage, () -> Server.run(config, home, network))
   })
 }
 

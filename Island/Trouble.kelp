@@ -1,5 +1,6 @@
 /// Why a program or a command cannot go on, in words for whoever started it.
 
+import Std.File (FileError)
 import Std.Process
 
 type Trouble(String words)
@@ -8,7 +9,18 @@ a trouble[Fail<Trouble>](String words) {
   fail(Trouble(words))
 }
 
-/// The value, or the trouble that its error is.
+/// Runs the action. Its failure is trouble, in these words:
+/// `Trouble.saying(Config.errorMessage, () -> Config.load(path))`.
+a saying[Fail<Trouble>, r](String fn(e) wordsFor, a fn[Fail<e>, Fail<Trouble>, r]() action) {
+  mapError((error) -> Trouble(words = wordsFor(error)), action)
+}
+
+/// Runs an action on files.
+a withFiles[Fail<Trouble>, r](a fn[Fail<FileError>, Fail<Trouble>, r]() action) {
+  saying(File.errorMessage, action)
+}
+
+/// The value of an answer, or the trouble that its error is.
 a orTrouble[Fail<Trouble>](Result<e, a> result, String fn(e) wordsFor) {
   match result {
     Ok(value) -> value,

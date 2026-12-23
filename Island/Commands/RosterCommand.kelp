@@ -63,7 +63,7 @@ _make[Operator, Rosters, Go, Fail<Trouble>](
   Foldable.forEach(differences(current, next), (line) -> Operator.say("  ${line}"))
   Signing.confirm()
   signed = Signing.sign(next, signers)
-  _ = Trouble.orTrouble(Signing.judge(trust, held, signed), Signing.refusalMessage)
+  _ = Trouble.saying(Signing.refusalMessage, () -> Approval.approve(trust, held, signed))
   Signing.deliver(signed)
   Operator.say("the hub took roster version ${next.version}")
 }
@@ -112,10 +112,13 @@ Bool _isTrusted(Roster roster, Fingerprint fingerprint) {
 }
 
 Roster _allowed[Fail<Trouble>, r](Roster fn[Fail<ChangeError>, r]() change) {
-  Trouble.orTrouble(try(change), (error) -> match error {
-    NotAMember(...) -> "this device is not in the roster",
-    LabelInUse(...) -> "another member already has this name"
-  })
+  Trouble.saying(
+    (error) -> match error {
+      NotAMember(...) -> "this device is not in the roster",
+      LabelInUse(...) -> "another member already has this name"
+    },
+    change
+  )
 }
 
 Array<String> _content(Roster roster) {

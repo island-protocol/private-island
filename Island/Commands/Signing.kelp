@@ -36,9 +36,10 @@ effect Rosters {
 
 /// Reads the file with what the machine trusts.
 Pinned pinnedIn[Go, Fail<Trouble>](String path) {
-  text = Trouble.orTrouble(try(() -> File.read(path)), File.errorMessage)
-  Trouble.orTrouble(try(() -> Chain.parse(text)), (error) ->
-    "the trust file does not read: ${Json.errorMessage(error)}"
+  text = Trouble.withFiles(() -> File.read(path))
+  Trouble.saying(
+    (error) -> "the trust file does not read: ${Json.errorMessage(error)}",
+    () -> Chain.parse(text)
   )
 }
 
@@ -54,7 +55,7 @@ Option<Approved> _chainAfter[Rosters, Fail<Trouble>](Trust trust, Option<Approve
     [] -> held,
     else rosters -> {
       latest = Foldable.fold(rosters, held, (before, roster) ->
-        Some(Trouble.orTrouble(try(() -> Chain.take(trust, before, roster)), _notTaken))
+        Some(Trouble.saying(_notTaken, () -> Chain.take(trust, before, roster)))
       )
       if Chain.versionOf(latest) > Chain.versionOf(held) {
         _chainAfter(trust, latest)
@@ -87,11 +88,6 @@ SignedRoster countersign[Operator, Go, Fail<Trouble>](SignedRoster signed, Array
   message = Approval.signedBytes(signed.bytes)
   added = Functor.map(signers, (signer) -> LockKey.sign(_keyOf(signer), message))
   SignedRoster(...signed, countersignatures = signed.countersignatures ++ added)
-}
-
-/// Whether home would take the roster: the chain with it at the end, and otherwise why not.
-Result<Refusal, Approved> judge(Trust trust, Option<Approved> held, SignedRoster signed) {
-  try(() -> Approval.approve(trust, held, signed))
 }
 
 deliver[Rosters, Fail<Trouble>](SignedRoster signed) {
@@ -142,7 +138,7 @@ SigningKey _keyOf[Operator, Go, Fail<Trouble>](Signer signer) {
         Operator.askSecret("type the 24 words of the recovery phrase: "),
         Trouble(words = "no recovery phrase was typed")
       )
-      words = Trouble.orTrouble(try(() -> Bip39.parse(typed)), _phraseMessage)
+      words = Trouble.saying(_phraseMessage, () -> Bip39.parse(typed))
       (signing, _) = Recovery.keyOf(words, "recovery")
       signing
     }

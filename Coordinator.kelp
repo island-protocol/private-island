@@ -38,7 +38,7 @@ main[Go, Async]() {
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
-  config = Trouble.orTrouble(try(() -> Config.load(path)), Config.errorMessage)
+  config = Trouble.saying(Config.errorMessage, () -> Config.load(path))
   _checkDescriptor(config)
   // The devices are all behind home, so home's peer carries the whole subnet.
   made = try(() -> Network.run(() -> WireGuard.run(() -> {
@@ -51,16 +51,12 @@ _run[Go, Async, Fail<Trouble>](String path) {
   })))
   Trouble.orTrouble(made, OwnInterface.errorMessage)
   opened = try(() -> Sqlite.open(config.database, () -> {
-    edge = Trouble.orTrouble(
-      try(() -> {
-        Store.prepare()
-        Store.load(config.settings)
-      }),
-      Store.errorMessage
-    )
-    Trouble.orTrouble(
-      try(() -> _handled(config.network, () -> Server.run(config, edge))),
-      Server.errorMessage
+    edge = Trouble.saying(Store.errorMessage, () -> {
+      Store.prepare()
+      Store.load(config.settings)
+    })
+    Trouble.saying(Server.errorMessage, () ->
+      _handled(config.network, () -> Server.run(config, edge))
     )
   }))
   Trouble.orTrouble(opened, Sqlite.errorMessage)
@@ -70,11 +66,7 @@ _run[Go, Async, Fail<Trouble>](String path) {
 // that nobody has. It may also be put in place later.
 _checkDescriptor[Go, Fail<Trouble>](Config config) {
   there = Monad.flatMap(config.network, (path) ->
-    if Trouble.orTrouble(try(() -> File.info(path)), File.errorMessage) == None {
-      None
-    } else {
-      Some(path)
-    }
+    if Trouble.withFiles(() -> File.info(path)) == None { None } else { Some(path) }
   )
   match there {
     Some(path) -> match Journal.run(() -> Descriptors.configuredIn(path)) {

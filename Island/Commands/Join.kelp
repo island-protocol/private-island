@@ -79,14 +79,14 @@ Membership join[Enrolment, Go, Fail<Trouble>](Joining joining) {
   match joining.way {
     Told(edge, kem, attempt) -> _enrol(joining, edge, Plaintext, kem, attempt),
     Known(networkFile, attempt) -> {
-      bytes = Trouble.orTrouble(try(() -> File.readBytes(networkFile)), File.errorMessage)
+      bytes = Trouble.withFiles(() -> File.readBytes(networkFile))
       _enrolIn(joining, _networkIn(bytes), attempt)
     },
     Invited(link, networkFile) -> {
       bytes = _fetch(link)
       membership = _enrolIn(joining, _networkIn(bytes), ByCode(link.code))
       match networkFile {
-        Some(path) -> Trouble.orTrouble(try(() -> File.writeBytes(path, bytes)), File.errorMessage),
+        Some(path) -> Trouble.withFiles(() -> File.writeBytes(path, bytes)),
         None -> ()
       }
       membership
@@ -135,7 +135,7 @@ Bytes _fetch[Enrolment, Fail<Trouble>](InviteLink link) {
 }
 
 Network _networkIn[Fail<Trouble>](Bytes bytes) {
-  Trouble.orTrouble(try(() -> Network.decode(bytes)), Network.errorMessage)
+  Trouble.saying(Network.errorMessage, () -> Network.decode(bytes))
 }
 
 Membership _enrolIn[Enrolment, Go, Fail<Trouble>](

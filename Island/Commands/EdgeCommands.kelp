@@ -164,7 +164,7 @@ ask[Operator, Go, Async, Fail<Trouble>](String socket, Question question) {
 
 /// Makes the key that enrolment is sealed to, unless it is there, and says its public half.
 kemKeygen[Operator, Go, Fail<Trouble>](String folder) {
-  key = Trouble.orTrouble(try(() -> Config.kemKey(folder)), Config.errorMessage)
+  key = Trouble.saying(Config.errorMessage, () -> Config.kemKey(folder))
   Operator.say(Base64.encode(MlKem.toBytes(MlKem.publicOf(key))))
 }
 
@@ -200,7 +200,7 @@ a _asked[Go, Async, Fail<Trouble>](
   // was opened must not be opened again.
   _ = Task.timeout(patience, () -> _untilThere(socket))
   target = Target(address = Socket(socket), security = Plaintext, source = AnyPort)
-  Trouble.orTrouble(try(() -> Rpc.connect(target, question)), Rpc.errorMessage)
+  Trouble.saying(Rpc.errorMessage, () -> Rpc.connect(target, question))
 }
 
 _untilThere[Go, Async](String path) {

@@ -105,7 +105,7 @@ _settle[Operator, Rosters, Go, Fail<Trouble>](
   Approved held,
   SignedRoster signed
 ) {
-  match Signing.judge(trust, Some(held), signed) {
+  match try(() -> Approval.approve(trust, Some(held), signed)) {
     Ok(approved) -> {
       Signing.deliver(signed)
       named = match approved.signed.roster.network {
@@ -118,7 +118,9 @@ _settle[Operator, Rosters, Go, Fail<Trouble>](
     },
     Err(NeedsSecondSignature) -> match options.out {
       Some(path) -> {
-        _file(() -> File.writeBytes(path, Protobuf.encode(RosterMessage.toWire(signed))))
+        Trouble.withFiles(() ->
+          File.writeBytes(path, Protobuf.encode(RosterMessage.toWire(signed)))
+        )
         Operator.say(
           "signed once and saved to ${path}: it takes effect once a second trusted lock key approves it with `island network approve --proposal ${path}`"
         )
@@ -135,7 +137,7 @@ _settle[Operator, Rosters, Go, Fail<Trouble>](
 Option<Network> _inForce[Go, Fail<Trouble>](Approved held, Option<String> from) {
   match (held.network, from) {
     (Some(carried), _) ->
-      Some(Trouble.orTrouble(try(() -> Network.decode(carried.bytes)), Network.errorMessage)),
+      Some(Trouble.saying(Network.errorMessage, () -> Network.decode(carried.bytes))),
     (None, Some(path)) -> {
       network = Deployment.load(path)
       named = held.signed.roster.network
@@ -149,7 +151,7 @@ Option<Network> _inForce[Go, Fail<Trouble>](Approved held, Option<String> from) 
 }
 
 SignedRoster _proposalIn[Go, Fail<Trouble>](String path) {
-  bytes = _file(() -> File.readBytes(path))
+  bytes = Trouble.withFiles(() -> File.readBytes(path))
   read = try(() -> {
     Wire.SignedRoster wire = mapError((ProtobufError _) -> (), () -> Protobuf.decode(bytes))
     mapError((_) -> (), () -> RosterMessage.fromWire(wire))
@@ -169,8 +171,4 @@ NetworkDigest _digestOf(Network network) {
 String _format(NetworkDigest digest) {
   NetworkDigest(bytes) = digest
   Hex.encode(bytes)
-}
-
-a _file[Fail<Trouble>, r](a fn[Fail<FileError>, r]() action) {
-  Trouble.orTrouble(try(action), File.errorMessage)
 }

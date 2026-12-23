@@ -38,7 +38,7 @@ LockKey makeRecovery[Go, Fail<Trouble>](String folder, String name) {
 LockKey read[Go, Fail<Trouble>](String folder, Role role) {
   ed25519 = _bytes(folder, "ed25519.pub")
   mlDsa = _bytes(folder, "ml-dsa.pub")
-  name = String.trim(_reading(() -> File.read("${folder}/name")))
+  name = String.trim(Trouble.withFiles(() -> File.read("${folder}/name")))
   orFail(
     LockKey.fromHalves(ed25519, mlDsa, name, role),
     Trouble(words = "${folder} does not hold a lock key")
@@ -56,12 +56,12 @@ SigningKey readSigning[Go, Fail<Trouble>](String folder) {
 }
 
 _prepare[Go, Fail<Trouble>](String folder) {
-  isThere = (String file) -> _reading(() -> File.info("${folder}/${file}") != None)
+  isThere = (String file) -> Trouble.withFiles(() -> File.info("${folder}/${file}") != None)
   if Foldable.any(["ed25519.pub", "phrase"], isThere) {
     Trouble.trouble("${folder} already holds a lock key")
   }
   // One that was there keeps its permissions: it may be anybody's.
-  _reading(() -> if File.info(folder) == None { File.createPrivateFolder(folder) })
+  Trouble.withFiles(() -> if File.info(folder) == None { File.createPrivateFolder(folder) })
 }
 
 _writePublic[Go, Fail<Trouble>](String folder, LockKey key) {
@@ -71,13 +71,9 @@ _writePublic[Go, Fail<Trouble>](String folder, LockKey key) {
 }
 
 _write[Go, Fail<Trouble>](String folder, String file, Bytes bytes) {
-  _reading(() -> File.writePrivate("${folder}/${file}", bytes))
+  Trouble.withFiles(() -> File.writePrivate("${folder}/${file}", bytes))
 }
 
 Bytes _bytes[Go, Fail<Trouble>](String folder, String file) {
-  _reading(() -> File.readBytes("${folder}/${file}"))
-}
-
-a _reading[Fail<Trouble>, r](a fn[Fail<FileError>, r]() action) {
-  Trouble.orTrouble(try(action), File.errorMessage)
+  Trouble.withFiles(() -> File.readBytes("${folder}/${file}"))
 }

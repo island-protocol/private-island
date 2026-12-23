@@ -34,12 +34,12 @@ type Unit(
 /// Installs the program that runs now as this unit, and starts it. A temporary unit is gone at the
 /// next boot.
 install[Operator, Commands, Go, Fail<Trouble>](Unit unit, String configuration, Bool isTemporary) {
-  _file(() -> {
+  Trouble.withFiles(() -> {
     File.createFolder(_folderOf(unit.config))
     Unix.replace(unit.config, Bytes.fromString(configuration), 0o600)
   })
   placeProgram(unit.binary)
-  _file(() -> {
+  Trouble.withFiles(() -> {
     Foldable.forEach(unit.stateFolders, (folder) -> {
       File.createFolder("/var/lib/${folder}")
       Unix.setMode("/var/lib/${folder}", 0o700)
@@ -56,7 +56,7 @@ requireRoot[Go, Fail<Trouble>]() {
 
 /// Copies the running program to the path, unless it runs from there.
 placeProgram[Go, Fail<Trouble>](String path) {
-  _file(() -> {
+  Trouble.withFiles(() -> {
     own = Unix.ownPath()
     if own != path {
       File.createFolder(_folderOf(path))
@@ -68,7 +68,7 @@ placeProgram[Go, Fail<Trouble>](String path) {
 /// Writes the unit, enables it and starts it again.
 start[Commands, Go, Fail<Trouble>](String name, String text, Bool isTemporary) {
   folder = if isTemporary { "/run/systemd/system" } else { "/etc/systemd/system" }
-  _file(() -> {
+  Trouble.withFiles(() -> {
     File.createFolder(folder)
     Unix.replace("${folder}/${name}.service", Bytes.fromString(text), 0o644)
   })
@@ -79,7 +79,7 @@ start[Commands, Go, Fail<Trouble>](String name, String text, Bool isTemporary) {
 
 systemctl[Commands, Fail<Trouble>](Array<String> arguments) {
   asked = Command.of("systemctl", arguments)
-  _ = Trouble.orTrouble(try(() -> Command.outputOf(asked)), Command.errorMessage)
+  _ = Trouble.saying(Command.errorMessage, () -> Command.outputOf(asked))
   ()
 }
 
@@ -188,7 +188,7 @@ Option<OwnTunnel> tunnel[Operator, Go, Fail<Trouble>](
 }
 
 PrivateKey _privateKeyIn[Go, Fail<Trouble>](String path) {
-  text = _file(() -> {
+  text = Trouble.withFiles(() -> {
     if File.info(path) == None {
       made = X25519.formatPrivate(X25519.random())
       File.createFolder(_folderOf(path))
@@ -212,8 +212,4 @@ Option<String> _found[Go](String program) {
 String _folderOf(String path) {
   parts = String.split(path, "/")
   String.join(Array.slice(parts, 0, Array.length(parts) - 1), "/")
-}
-
-a _file[Fail<Trouble>, r](a fn[Fail<FileError>, r]() action) {
-  Trouble.orTrouble(try(action), File.errorMessage)
 }

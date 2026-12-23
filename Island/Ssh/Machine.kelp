@@ -44,7 +44,7 @@ type Working = [Commands, Clock, Log, Go]
 
 /// Keeps the certificates until the program is told to stop.
 keep[Working, Async, Fail<Trouble>](Keeping keeping) {
-  _file(() -> {
+  Trouble.withFiles(() -> {
     File.createFolder("${keeping.state}/users")
     // Users read their certificates here, whatever the program's umask is.
     Unix.setMode(keeping.state, 0o755)
@@ -121,14 +121,14 @@ a _asking[Go, Async, Fail<RpcError>, r](
 _makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
   name = ClientFiles.nameOf(user)
   owner = orFail(Unix.userNamed(name), Trouble(words = "this machine has no such user"))
-  isNew = _file(() -> {
+  isNew = Trouble.withFiles(() -> {
     folder = getOr(String.stripSuffix(key, "/id_ed25519"), key)
     File.createFolder(folder)
     Unix.setMode(folder, 0o755)
     File.info(key) == None
   })
   _keygen(() -> Keygen.make(key, "${name}@island"))
-  _file(() -> {
+  Trouble.withFiles(() -> {
     Unix.setMode("${key}.pub", 0o644)
     Unix.setOwner(key, owner)
   })
@@ -165,7 +165,7 @@ _certify[Authority, Commands, Clock, Log, Go, Fail<Trouble>](
     text = Trouble.orTrouble(Authority.certify(request), Rpc.errorMessage).certificate
     match Ssh.parseCertificate(text) {
       Some(certificate) if isFor(certificate) -> {
-        _file(() -> Unix.replace(path, Bytes.fromString("${text}\n"), 0o644))
+        Trouble.withFiles(() -> Unix.replace(path, Bytes.fromString("${text}\n"), 0o644))
         principals = String.join(certificate.principals, ",")
         name = match kind {
           Ssh.Host -> "host",
@@ -185,7 +185,7 @@ _certify[Authority, Commands, Clock, Log, Go, Fail<Trouble>](
 _place[Log, Go, Fail<Trouble>](String path, Bytes bytes) {
   held = try(() -> File.readBytes(path))
   if held != Ok(bytes) {
-    _file(() -> Unix.replace(path, bytes, 0o644))
+    Trouble.withFiles(() -> Unix.replace(path, bytes, 0o644))
     Log.info("${path} changed", [])
   }
 }
@@ -197,10 +197,6 @@ _attempt[Log, r](String complaint, fn[Log, Fail<Trouble>, r]() action) {
   }
 }
 
-a _file[Fail<Trouble>, r](a fn[Fail<FileError>, r]() action) {
-  Trouble.orTrouble(try(action), File.errorMessage)
-}
-
 a _keygen[Fail<Trouble>, r](a fn[Fail<KeygenError>, r]() action) {
-  Trouble.orTrouble(try(action), Keygen.errorMessage)
+  Trouble.saying(Keygen.errorMessage, action)
 }
