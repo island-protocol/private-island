@@ -488,6 +488,12 @@ present form of its state is read. Take a copy of `/var/lib/island` on the edge 
 from a snapshot. Copies hold keys: keep them as you keep the originals. Note the version
 of the roster: `journalctl -u island-agent | grep 'roster version'`.
 
+An island that is years old holds what its older programs wrote. So first start the new
+program on a copy of the host's own state, in a network of its own
+(`unshare --net --mount`, the copy bound over the folder, an interface of the same name):
+it says what it does not read, and nothing live is touched. The first real edge had
+offers of lock keys marked in an older way, which `swap` could not show.
+
 **In the host's configuration** set `services.island.<part>.package` to one package with
 `island`, `island-agent` and `island-coordinator` from here, and switch, one host after
 the other, the next only when the one before is well:
