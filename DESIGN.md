@@ -438,6 +438,17 @@ Each is a recommendation, open to a ruling.
   rejoin, as today: nobody told it where the edge is in public. The keys that the edge
   may hold are tried one after the other instead, three minutes each.
 
+## Limits of the desktop helper
+
+As in the Haskell today, and open to a ruling.
+
+- What it applied is known only while it runs. When it is started again with no app
+  there, the interface stays as it was, with its neighbours and its resolver, until an
+  app applies its configuration. Keeping the configuration on disk would close that, and
+  would put the tunnel's private key there.
+- Any user of the group may replace or take down the tunnel of another, and one that
+  opens 64 connections keeps the others waiting.
+
 ## Questions about the protocol
 
 - **A limited member learns when every other device was last at home.** Home leaves
