@@ -49,8 +49,7 @@ run[Following, Outside](
 _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
   Task.scope(() -> Chan.forEach(begun, (one) -> {
     Work(run, ...) = one
-    _ = Task.spawn(() -> run(give))
-    ()
+    Task.start(() -> run(give))
   }))
 }
 
@@ -65,10 +64,7 @@ _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
   Outcome(home, told, begun = beginning) = Step.step(before, Clock.now(), event)
   Trouble.withFiles(() -> Store.save(config.places, before, home))
   isInLine = Interface.change(config.interface, Peers.between(before, home))
-  Foldable.forEach(beginning, (work) -> {
-    _ = Chan.send(begun, work)
-    ()
-  })
+  Foldable.forEach(beginning, (work) -> Chan.send(begun, work))
   (Interface.honest(told, isInLine), Pairing.placed(before, home, Clock.now()))
 }
 

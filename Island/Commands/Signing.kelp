@@ -86,7 +86,6 @@ SignedRoster countersign[Operator, Go, Fail<Trouble>](SignedRoster signed, Signe
 
 deliver[Rosters, Fail<Trouble>](SignedRoster signed) {
   _ = Trouble.orTrouble(Rosters.deliver(RosterMessage.toWire(signed)), Rpc.errorMessage)
-  ()
 }
 
 String refusalMessage(Refusal refusal) {

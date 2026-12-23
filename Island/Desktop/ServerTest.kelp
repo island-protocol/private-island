@@ -88,7 +88,7 @@ whatDoesNotReadIsRefusedAndTheConnectionGoesOn[Test, Go, Async]() {
 
 aMessageAboveTheLimitEndsTheConnection[Test, Go, Async]() {
   answer = served((path) -> connected(path, (app) -> {
-    _ = LocalSocket.send(app, Bytes.fromArray([0x7F, 0xFF, 0xFF, 0xFF]))
+    LocalSocket.send(app, Bytes.fromArray([0x7F, 0xFF, 0xFF, 0xFF]))
     LocalSocket.receive(app, 1)
   }))
   Test.assertEqual(None, answer)
@@ -99,10 +99,9 @@ anAppThatTakesNoNewsIsLetGo[Test, Go, Async]() {
   refused = TestHelper.applyCallTo("${String.repeat("a", 4000)}.example")
   isLetGo = served((path) -> connected(path, (watcher) -> {
     _ = asked(watcher, "{\"call\":\"watch\"}")
-    connected(path, (app) -> Foldable.forEach(Array.range(0, 500), (_) -> {
-      _ = asked(app, refused)
-      ()
-    }))
+    connected(path, (app) ->
+      Foldable.forEach(Array.range(0, 500), (_) -> { _ = asked(app, refused) })
+    )
     endsWithin(watcher, 450)
   }))
   Test.assert(isLetGo)
@@ -119,7 +118,7 @@ Bool endsWithin[Go, Async](Connection connection, Int messages) {
 // ---------------------------------------------------------------------------
 
 String asked[Go, Async](Connection connection, String request) {
-  _ = LocalSocket.send(connection, Message.framed(Bytes.fromString(request)))
+  LocalSocket.send(connection, Message.framed(Bytes.fromString(request)))
   heard(connection)
 }
 

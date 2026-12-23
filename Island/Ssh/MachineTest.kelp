@@ -140,10 +140,9 @@ machine[Test, Go, Async](
       users = [],
       every = Time.seconds(10)
     )
-    (_, _) = runState(Home(ledger = Empty.empty(), list = None), () ->
+    _ = runState(Home(ledger = Empty.empty(), list = None), () ->
       action(folder, (now, machines) -> round(keeping, "${folder}/ca", now, machines))
     )
-    ()
   }))))
   match outcome {
     Ok(Ok(())) -> (),

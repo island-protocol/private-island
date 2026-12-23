@@ -132,7 +132,6 @@ Array<Told> happens[State<Story>, Go](Int second, Event<Turn, NodeMethod> event)
 /// The device looks at its WireGuard.
 looks[State<Story>, Go](Int second) {
   _ = happens(second, Happened(Step.looked(State.get().peers)))
-  ()
 }
 
 /// It looks once a second, from one time up to another.
@@ -143,23 +142,18 @@ passes[State<Story>, Go](Int from, Int to) {
 /// The system says that it is awake again.
 awakes[State<Story>, Go](Int second) {
   _ = happens(second, Happened(Step.awoke))
-  ()
 }
 
 /// It is on a network with these addresses now.
 comesOnto[State<Story>, Go](Int second, Array<String> addresses) {
   held = Functor.map(addresses, (text) -> TestKeys.found(Ip.parse(text)))
   _ = happens(second, Happened(Step.networkIs(held)))
-  ()
 }
 
 /// Those who are asked by the work with this duty reply. Nothing happens when there is none.
 comesBack[State<Story>, Go, Async](Int second, Duty duty, Reply reply) {
   (_, turns) = _done(duty, reply)
-  Foldable.forEach(turns, (turn) -> {
-    _ = happens(second, Happened(turn))
-    ()
-  })
+  Foldable.forEach(turns, (turn) -> { _ = happens(second, Happened(turn)) })
 }
 
 /// The other end takes the offer that is out for this duty.
@@ -185,68 +179,67 @@ Array<Question> asks[State<Story>, Go, Async](Duty duty) {
   story = State.get()
   given = Chan.make(16)
   work = Monad.flatMap(Map.get(story.node.busy, duty), (number) -> Map.get(story.works, number))
-  (_, questions) = runState([], () -> Foldable.forEach(work, (Work(run)) -> match run((turn) -> {
-    _ = Chan.send(given, turn)
-    ()
-  }) {
-    Outside.watchDirectory(candidates, start, hear) -> {
-      _asked(OfDirectory(candidates, start))
-      match reply {
-        DirectoryCame(signed) -> {
-          hear(signed)
-          abort ()
-        },
-        else -> _said(reply, ())
+  (_, questions) = runState([], () -> Foldable.forEach(work, (Work(run)) ->
+    match run((turn) -> Chan.send(given, turn)) {
+      Outside.watchDirectory(candidates, start, hear) -> {
+        _asked(OfDirectory(candidates, start))
+        match reply {
+          DirectoryCame(signed) -> {
+            hear(signed)
+            abort ()
+          },
+          else -> _said(reply, ())
+        }
+      },
+      Outside.watchMembers(hear) -> {
+        _asked(OfMembers)
+        match reply {
+          MembersCame(message) -> {
+            hear(message)
+            abort ()
+          },
+          else -> _said(reply, ())
+        }
+      },
+      Outside.rejoin(request) -> {
+        _asked(OfRejoin(request))
+        _said(reply, Wire.RejoinResponse)
+      },
+      Outside.rotate(request) -> {
+        _asked(OfEdgeKey)
+        match reply {
+          EdgeKeyCame(number) -> {
+            MlKem.Encapsulated(ciphertext, ...) = MlKem.encapsulate(request.kemPublicKey)
+            Ok(Wire.RotateResponse(kemCiphertext = ciphertext, rotation = number))
+          },
+          else -> _refused(reply)
+        }
+      },
+      Outside.confirm(request) -> {
+        _asked(OfConfirmation(number = request.rotation))
+        _said(reply, Wire.ConfirmResponse)
+      },
+      Outside.pair(offer, route) -> {
+        _asked(OfKey(route))
+        match reply {
+          Agrees(answer) -> Ok(answer(offer)),
+          else -> _refused(reply)
+        }
+      },
+      Outside.answer(request) -> {
+        _asked(OfAnswer(number = request.offer))
+        _said(reply, Wire.AnswerResponse)
+      },
+      Outside.homeHistory(after) -> {
+        _asked(OfHomeHistory(after))
+        _rosters(reply)
+      },
+      Outside.edgeHistory(after) -> {
+        _asked(OfEdgeHistory(after))
+        _rosters(reply)
       }
-    },
-    Outside.watchMembers(hear) -> {
-      _asked(OfMembers)
-      match reply {
-        MembersCame(message) -> {
-          hear(message)
-          abort ()
-        },
-        else -> _said(reply, ())
-      }
-    },
-    Outside.rejoin(request) -> {
-      _asked(OfRejoin(request))
-      _said(reply, Wire.RejoinResponse)
-    },
-    Outside.rotate(request) -> {
-      _asked(OfEdgeKey)
-      match reply {
-        EdgeKeyCame(number) -> {
-          MlKem.Encapsulated(ciphertext, ...) = MlKem.encapsulate(request.kemPublicKey)
-          Ok(Wire.RotateResponse(kemCiphertext = ciphertext, rotation = number))
-        },
-        else -> _refused(reply)
-      }
-    },
-    Outside.confirm(request) -> {
-      _asked(OfConfirmation(number = request.rotation))
-      _said(reply, Wire.ConfirmResponse)
-    },
-    Outside.pair(offer, route) -> {
-      _asked(OfKey(route))
-      match reply {
-        Agrees(answer) -> Ok(answer(offer)),
-        else -> _refused(reply)
-      }
-    },
-    Outside.answer(request) -> {
-      _asked(OfAnswer(number = request.offer))
-      _said(reply, Wire.AnswerResponse)
-    },
-    Outside.homeHistory(after) -> {
-      _asked(OfHomeHistory(after))
-      _rosters(reply)
-    },
-    Outside.edgeHistory(after) -> {
-      _asked(OfEdgeHistory(after))
-      _rosters(reply)
     }
-  }))
+  ))
   Chan.close(given)
   (_, turns) =
     runState([], () -> Chan.forEach(given, (turn) -> State.update((all) -> all ++ [turn])))

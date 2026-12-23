@@ -82,8 +82,8 @@ PARTS = [
     ),
 ]
 
-# The Go inside the apps that is island's own. In the last folder `edge.go` is a link to
-# the one above, and `api-apple.go` is WireGuard's.
+# The Go inside the apps that is island's own. The files that
+# export it to C and Swift stay.
 APPS = [
     "mobile/packages/island_tunnel/go/dns.go",
     "mobile/packages/island_tunnel/go/edge.go",

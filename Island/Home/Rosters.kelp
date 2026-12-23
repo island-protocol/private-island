@@ -51,10 +51,7 @@ fromTheEdge[Deciding](Wire.WatchPeersResponse message) {
   if Home.isLockdown(home) {
     atTheEdge = getOr(Functor.map(message.roster, _versionOf), 0)
     // What an edge that is behind shows was good once, and is no reason to complain.
-    if atTheEdge >= Chain.versionOf(home.approved) {
-      _ = _isInForce(message.roster)
-      ()
-    }
+    if atTheEdge >= Chain.versionOf(home.approved) { _ = _isInForce(message.roster) }
     _handOver(_after(State.get(), atTheEdge), _before(home, message.earliest))
   } else {
     named = Array.filterMap(message.peers, (peer) -> _named(home, peer))
@@ -123,11 +120,9 @@ _handOver[Deciding](Array<Wire.SignedRoster> newer, Array<Wire.SignedRoster> old
       () -> try(() -> {
         Foldable.forEach(newer, (roster) -> {
           _ = orRaise(Outside.sign(Wire.SignRequest(roster = Some(roster))))
-          ()
         })
         Foldable.forEach(older, (roster) -> {
           _ = orRaise(Outside.keep(Wire.KeepRequest(roster = Some(roster))))
-          ()
         })
       }),
       (outcome, _) -> match outcome {

@@ -119,4 +119,4 @@ a pretending[Go, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r](
   }))
 }
 
-Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(5)))
+Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(20)))

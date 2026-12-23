@@ -63,21 +63,17 @@ run[Go, Async, System, Outside, Files, Secrets, Clock, Log, Fail<SocketError>](
   Array<fn[Go, Async, Log](fn[Async](Event))> sources
 ) {
   letters = Chan.make(64)
-  send = (Event event) -> _put(letters, Happened(event))
+  send = (Event event) -> Chan.send(letters, Happened(event))
   _ = runState(0, () -> Task.scope(() -> {
-    _ = Task.spawn(() -> _serve(config, letters))
-    _ = Task.spawn(() -> _keepLooking(letters))
-    Foldable.forEach(sources, (source) -> {
-      _ = Task.spawn(() -> source(send))
-      ()
-    })
+    Task.start(() -> _serve(config, letters))
+    Task.start(() -> _keepLooking(letters))
+    Foldable.forEach(sources, (source) -> Task.start(() -> source(send)))
     _own(letters, _Open(helper = Helper.starting(settings, Clock.now()), mailboxes = Empty.empty()))
   }))
-  ()
 }
 
 _keepLooking[Async](Chan<_Letter> letters) {
-  _put(letters, Happened(event = TimeToLook))
+  Chan.send(letters, Happened(event = TimeToLook))
   Task.sleep(betweenLooks)
   _keepLooking(letters)
 }
@@ -143,11 +139,6 @@ Bool _offer[Async](_Mailbox mailbox, Delivery delivery) {
   ])
 }
 
-_put[Async](Chan<a> channel, a value) {
-  _ = Chan.send(channel, value)
-  ()
-}
-
 // ---------------------------------------------------------------------------
 // Connections
 
@@ -192,8 +183,8 @@ _connected[Go, Async, Outside, State<Int>](
   process = Monad.flatMap(caller.process, (number) -> Outside.process(number))
   line = _Line(connection, ticket, mailbox, user = User(number = caller.user), process)
   using(
-    () -> _put(letters, Opened(ticket, mailbox)),
-    (_) -> _put(letters, Happened(event = Left(ticket))),
+    () -> Chan.send(letters, Opened(ticket, mailbox)),
+    (_) -> Chan.send(letters, Happened(event = Left(ticket))),
     (_) -> _talk(letters, line)
   )
 }
@@ -207,7 +198,7 @@ _talk[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
         if _send(line, Reply.encode(refusal)) { _talk(letters, line) }
       },
       Ok(request) -> {
-        _put(letters, Happened(event = Asked(ticket = line.ticket, user = line.user, request)))
+        Chan.send(letters, Happened(event = Asked(ticket = line.ticket, user = line.user, request)))
         match request {
           Watch -> _passOn(line),
           else -> if _waitForAnswer(letters, line) { _talk(letters, line) }
@@ -221,7 +212,7 @@ _talk[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
 Bool _waitForAnswer[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
   _Line(ticket, mailbox, user, process, ...) = line
   again = (Event event) -> {
-    _put(letters, Happened(event))
+    Chan.send(letters, Happened(event))
     _waitForAnswer(letters, line)
   }
   match Chan.receive(mailbox.deliveries) {
@@ -252,10 +243,7 @@ Result<String, Map<String, Ip>> _locate[Outside](Array<String> hosts) {
 // Sends the news until the app closes the connection, on which it says nothing more, or until the
 // owner lets it go, also when the app has not taken all that was sent before.
 _passOn[Go, Async](_Line line) {
-  untilLetGo = () -> {
-    _ = Chan.receive(line.mailbox.letGo)
-    ()
-  }
+  untilLetGo = () -> { _ = Chan.receive(line.mailbox.letGo) }
   Task.race(untilLetGo, () -> Task.race(() -> _sendNews(line), () -> _untilClosed(line.connection)))
 }
 
@@ -274,5 +262,5 @@ _untilClosed[Go, Async](Connection connection) {
 }
 
 Bool _send[Go, Async](_Line line, Bytes body) {
-  LocalSocket.send(line.connection, Message.framed(body))
+  LocalSocket.offer(line.connection, Message.framed(body))
 }

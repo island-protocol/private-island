@@ -32,6 +32,29 @@ theFilterFollowsTheSetting[Test, Go, Async]() {
   })
 }
 
+/// Today's Go reads these. One address has one spelling here.
+anotherSpellingOfAnAddressIsRefused[Test, Go, Async]() {
+  Tunnel.library(() -> {
+    Test.assert(Tunnel.setEdge("10.20.0.3:7400"))
+    Foldable.forEach(["[10.20.0.3]:7400", "::ffff:10.20.0.3", "[::ffff:10.20.0.3]:7400"], (edge) ->
+      Test.assertEqual((edge, False), (edge, Tunnel.setEdge(edge)))
+    )
+    Test.assert(Tunnel.setDns("10.20.0.1", "192.0.2.53, fe80::1%wlan0"))
+    Foldable.forEach(
+      [
+        ("::ffff:10.20.0.1", "192.0.2.53"),
+        ("10.20.0.1", "fe80::1%"),
+        ("10.20.0.1", "192.0.2.53%wlan0"),
+        ("10.20.0.1", ",")
+      ],
+      ((resolver, servers)) -> Test.assertEqual(
+        (resolver, servers, False),
+        (resolver, servers, Tunnel.setDns(resolver, servers))
+      )
+    )
+  })
+}
+
 /// The reader gets the next packet, and the end of the device as it is.
 whatMayNotLeaveIsPassedOver[Test, Go, Async]() {
   toEdge = EdgeFilterTest.packet(EdgeFilterTest.device, EdgeFilterTest.edge, 1, [8, 0])
@@ -83,10 +106,7 @@ aQuestionIsAnsweredByAnother[Test, Go, Async]() {
 // A device that has these packets for its reader, and gives away what is written to it.
 Device line[Go, Async](Array<Bytes> packets, Chan<Bytes> written) {
   coming = Chan.make(Array.length(packets))
-  Foldable.forEach(packets, (packet) -> {
-    _ = Chan.send(coming, packet)
-    ()
-  })
+  Foldable.forEach(packets, (packet) -> Chan.send(coming, packet))
   Chan.close(coming)
   (
     Read = (buffer, offset) -> match Chan.receive(coming) {
@@ -98,7 +118,7 @@ Device line[Go, Async](Array<Bytes> packets, Chan<Bytes> written) {
     },
     Write = (buffer, offset) -> {
       bytes = Go.toBytes(buffer)
-      _ = Chan.send(written, Bytes.slice(bytes, offset, Bytes.length(bytes)))
+      Chan.send(written, Bytes.slice(bytes, offset, Bytes.length(bytes)))
       Bytes.length(bytes) - offset
     }
   )
@@ -121,7 +141,7 @@ Option<Bytes> afterWriting[Go, Async](Device device, Bytes packet, Chan<Bytes> w
     else size -> if size != Bytes.length(packet) { unreachable("a packet was cut") }
   }
   // Whatever came out is before this.
-  _ = Chan.send(written, Empty.empty())
+  Chan.send(written, Empty.empty())
   match Chan.receive(written) {
     Some(first) if Bytes.length(first) > 0 -> {
       _ = Chan.receive(written)
@@ -137,9 +157,9 @@ answered[Go, Async, r](Bytes answer, fn[r](Udp.Address) action) {
     () -> Net.ListenPacket("udp", "127.0.0.1:0"),
     (server) -> server.Close(),
     (server) -> Task.scope(() -> {
-      _ = Task.spawn(() -> {
+      Task.start(() -> {
         (_, client) = server.ReadFrom(Go.fromBytes(Bytes.fromArray(Array.repeat(0, 512))))
-        server.WriteTo(Go.fromBytes(answer), client)
+        _ = server.WriteTo(Go.fromBytes(answer), client)
       })
       address = Monad.flatMap(Destination.parse(server.LocalAddr().String()), (at) ->
         Udp.address(at.host, at.port)

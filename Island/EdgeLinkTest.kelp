@@ -58,7 +58,6 @@ rejoinsInOneSecondAreAllTaken[Test]() {
     Test.assert(EdgeLink.isAcceptable(rejoin, base, now, last))
     Some(rejoin.issued)
   })
-  ()
 }
 
 Key base = TestKeys.sharedKey(1)

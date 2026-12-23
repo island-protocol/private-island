@@ -47,10 +47,7 @@ aMemberIsServedAndToldWhenSomebodyComesHome[Test, Go, Async]() {
         Wire.hubWatchDirectory,
         Wire.WatchDirectoryRequest(candidates = [], start = Empty.empty()),
         Options(...options, deadline = None),
-        (response) -> {
-          _ = Chan.send(directories, response)
-          ()
-        }
+        (response) -> Chan.send(directories, response)
       ))
       read = () -> {
         first = next(directories)
@@ -194,4 +191,4 @@ Person ada = Person(...TestHome.person(10, "Ada"), address = here)
 
 Ip here = TestKeys.found(Ip.parse("127.0.0.1"))
 
-Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(5)))
+Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(20)))

@@ -44,7 +44,6 @@ _watch[Go, Async, Fail<Trouble>](String island, fn[Async](Turn) give) {
         isNew = State.modify((before) -> (before != Some(others), Some(others)))
         if isNew { give(Step.networkIs(_held(others))) }
       }))
-      ()
     }
   )
 }

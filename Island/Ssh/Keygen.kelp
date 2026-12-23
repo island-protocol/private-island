@@ -98,7 +98,6 @@ Bool _isOrdered(Certificate certificate, Order order, PublicKey signer) {
 
 _run[Commands, Fail<KeygenError>](Array<String> arguments) {
   _ = mapError(NotRun, () -> Command.outputOf(Command.of("ssh-keygen", ["-q"] ++ arguments)))
-  ()
 }
 
 a _file[Fail<KeygenError>, r](a fn[Fail<FileError>, r]() action) {

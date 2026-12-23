@@ -65,5 +65,4 @@ _watchNetwork[Go, Async, Log](String own, fn[Async](Event) send) {
       Err(error) -> Network.errorMessage(error)
     }
   }))
-  ()
 }

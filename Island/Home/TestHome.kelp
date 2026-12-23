@@ -143,10 +143,7 @@ Array<String> goesOn[State<Home>, Go, Async](Int second, Outcome outcome, Others
   Others(isEdgeThere, spoken, addresses) = answering
   given = Chan.make(16)
   (_, asked) = runState([], () -> Foldable.forEach(outcome.begun, (Work(run, ...)) ->
-    match run((turn) -> {
-      _ = Chan.send(given, turn)
-      ()
-    }) {
+    match run((turn) -> Chan.send(given, turn)) {
       Outside.watchPeers(hear) -> {
         Foldable.forEach(spoken, hear)
         _said(isEdgeThere, "watch", ())

@@ -87,10 +87,7 @@ _start[_Kernel, Fail<String>](String name, Tunnel tunnel, Option<Tunnel> running
   match try(() -> _configure(name, tunnel, running)) {
     Ok(()) -> (),
     Err(why) -> {
-      if isNew {
-        _ = Network.remove(name)
-        ()
-      }
+      if isNew { _ = Network.remove(name) }
       fail(why)
     }
   }

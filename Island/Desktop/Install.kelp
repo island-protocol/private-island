@@ -74,5 +74,4 @@ Bool _hidesProcesses(String line) {
 
 _tool[Commands, Fail<Trouble>](String program, Array<String> arguments) {
   _ = Trouble.saying(Command.errorMessage, () -> Command.outputOf(Command.of(program, arguments)))
-  ()
 }

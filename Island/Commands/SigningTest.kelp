@@ -192,7 +192,6 @@ onIsland[Test, Go](
       recovery = "${folder}/recovery"
     )
     _ = runState([], () -> action(island))
-    ()
   })))
   match outcome {
     Ok(Ok(())) -> (),

@@ -139,7 +139,6 @@ invite[Operator, Go, Async, Fail<Trouble>](Inviting inviting) {
 revoke[Go, Async, Fail<Trouble>](Revoking revoking) {
   request = Wire.RevokeRequest(publicKey = revoking.publicKey)
   _ = _ask(revoking.socket, Wire.islandRevoke, request)
-  ()
 }
 
 /// Says a line for each lock key, for a script: the name, the fingerprint and both halves, with tabs

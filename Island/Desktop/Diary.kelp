@@ -32,7 +32,6 @@ fromApp[State<Helper>, Files, Log](
   Instant now
 ) {
   _ = _write(user, "app", category, kind, message, now)
-  ()
 }
 
 /// The whole log of the user, the part that was put aside first.

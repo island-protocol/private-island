@@ -35,18 +35,15 @@ serve[Go, Async, Fail<RpcError>, r](
   _ = runState(0, () -> Task.scope(() -> {
     Foldable.forEach(servers, ((listen, methods)) -> {
       routes = Functor.map(methods, (method) -> _route(letters, method))
-      _ = Task.spawn(() -> Rpc.serve(listen, Rpc.defaults, routes, (_) -> Task.forever()))
-      ()
+      Task.start(() -> Rpc.serve(listen, Rpc.defaults, routes, (_) -> Task.forever()))
     })
-    _ = Task.spawn(() -> _everySecond(() -> _put(letters, _Look)))
+    Task.start(() -> _everySecond(() -> Chan.send(letters, _Look)))
     Foldable.forEach(sources, (source) -> {
-      send = (e event) -> _put(letters, _Letter(event = Happened(event), from = None))
-      _ = Task.spawn(() -> source(send))
-      ()
+      send = (e event) -> Chan.send(letters, _Letter(event = Happened(event), from = None))
+      Task.start(() -> source(send))
     })
     using(() -> letters, Chan.close, (_) -> _own(letters, state, Empty.empty(), follow, look))
   }))
-  ()
 }
 
 _everySecond[Async](fn[Async]() action) {
@@ -82,7 +79,7 @@ _own[Go, Async, r](
         _Look -> look(state)
       }
       Foldable.forEach(told, ((ticket, delivery)) -> match Map.get(open, ticket) {
-        Some(mailbox) -> _put(mailbox, delivery),
+        Some(mailbox) -> Chan.send(mailbox, delivery),
         None -> ()
       })
       _own(letters, after, open, follow, look)
@@ -124,7 +121,7 @@ _passOn[Go, Async, Fail<RpcError>](
   match Chan.receive(mailbox) {
     Some(More(bytes)) -> {
       send(bytes)
-      _put(letters, _Letter(event = Taken(ticket), from = None))
+      Chan.send(letters, _Letter(event = Taken(ticket), from = None))
       _passOn(letters, ticket, mailbox, send)
     },
     Some(Answered(Err(refusal))) -> fail(refusal),
@@ -142,13 +139,8 @@ b _withMailbox[Async, State<Int>, r](
   ticket = Ticket(State.modify((next) -> (next, next + 1)))
   mailbox = Chan.make(2)
   using(
-    () -> _put(letters, _Letter(event = about(ticket), from = Some((ticket, mailbox)))),
-    (_) -> _put(letters, _Letter(event = Left(ticket), from = None)),
+    () -> Chan.send(letters, _Letter(event = about(ticket), from = Some((ticket, mailbox)))),
+    (_) -> Chan.send(letters, _Letter(event = Left(ticket), from = None)),
     (_) -> action(ticket, mailbox)
   )
-}
-
-_put[Async](Chan<a> channel, a value) {
-  _ = Chan.send(channel, value)
-  ()
 }

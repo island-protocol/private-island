@@ -359,7 +359,6 @@ Outcome heardFromTheEdge[State<Home>, Go, Async](Int second, Wire.WatchPeersResp
 takeRoster[State<Home>, Go](Int second, SignedRoster roster) {
   path = Wire.hubDeliver.path
   _ = TestHome.calls(second, TestHome.stranger, 9, path, TestHome.delivering(roster))
-  ()
 }
 
 Wire.CertifyRequest certificateFor = Wire.CertifyRequest(

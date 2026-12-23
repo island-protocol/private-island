@@ -68,21 +68,13 @@ _work[Go, Async, Outside](Chan<_Order> orders, fn[Async](Turn) give) {
     _Begin(number, work = Work(work)) -> {
       end = Chan.make(1)
       State.update((ends) -> Map.insert(ends, number, end))
-      _ = Task.spawn(() -> {
-        Task.race(
-          () -> work(give),
-          () -> {
-            _ = Chan.receive(end)
-            ()
-          }
-        )
+      Task.start(() -> {
+        Task.race(() -> work(give), () -> { _ = Chan.receive(end) })
         State.update((ends) -> Map.remove(ends, number))
       })
-      ()
     },
     _End(number) -> Foldable.forEach(Map.get(State.get(), number), Chan.close)
   })))
-  ()
 }
 
 // WireGuard changes before anybody is called or answered. When it fails, whoever waits is not told
@@ -98,9 +90,9 @@ _work[Go, Async, Outside](Chan<_Order> orders, fn[Async](Turn) give) {
     Jobs.cancel(number) -> State.update((all) -> all ++ [_End(number)])
   })
   isInLine = Interface.change(running.interface, Peers.between(before, after))
-  Foldable.forEach(given, (order) -> _put(running.orders, order))
+  Foldable.forEach(given, (order) -> Chan.send(running.orders, order))
   if before.moved == None {
-    Foldable.forEach(after.moved, (network) -> _put(running.moved, network))
+    Foldable.forEach(after.moved, (network) -> Chan.send(running.moved, network))
   }
   (Interface.honest(told, isInLine), after)
 }
@@ -121,13 +113,7 @@ _leave[WireGuard, Log](String interface, Node node) {
   match WireGuard.read(interface) {
     Ok(device) -> {
       _ = Interface.change(interface, Peers.strangers(Node(...node, peers = device.peers)))
-      ()
     },
     Err(_) -> ()
   }
-}
-
-_put[Async](Chan<a> channel, a value) {
-  _ = Chan.send(channel, value)
-  ()
 }

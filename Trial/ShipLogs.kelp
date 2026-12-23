@@ -52,7 +52,6 @@ _ship[Go, Async, Fail<RpcError>](String home, PrivateKey key, Array<String> line
     Wire.ShipRequest(kemCiphertext = ciphertext, sealed),
     _briefly
   ))
-  ()
 }
 
 Target _at(Address address) {

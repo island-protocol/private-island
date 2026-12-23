@@ -20,7 +20,7 @@ import Island.Ssh.Authority
 import Island.Ssh.Keygen
 import Lib.Command (Commands)
 import Lib.Flags (Argument)
-import Lib.Http (ClientLimits)
+import Lib.Http (ClientOptions)
 import Lib.Ip
 import Lib.Key
 import Lib.MlKem
@@ -116,7 +116,7 @@ _prepareAuthority[Go, Commands, Log](String folder) {
 _watchNetwork[Go, Async, Fail<Trouble>](String interface, fn[Async](Turn) give) {
   settle = Time.seconds(1)
   Trouble.saying(Network.errorMessage, () -> Task.scope(() -> {
-    _ = Task.spawn(() -> Network.watchRoutes(settle, () ->
+    Task.start(() -> Network.watchRoutes(settle, () ->
       give(Turn((now) -> PublicAddress.ask("a network change", now)))
     ))
     Network.watch(settle, (interfaces) ->
@@ -132,4 +132,4 @@ Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
 }
 
 // More than any of the services has to say, and from no other address than the one asked.
-ClientLimits _answerLimit = ClientLimits(body = 1024, redirects = 0)
+ClientOptions _answerLimit = ClientOptions(...Http.clientDefaults, body = 1024, redirects = 0)

@@ -379,7 +379,7 @@ Each step replaces one program and passes the machine tests before the next.
 
 ## Differences in behaviour
 
-Each is a recommendation, open to a ruling.
+Each is a recommendation, open to a ruling, unless it says that it is decided.
 
 - A pin that is not four digits does not count as a wrong guess. It can match
   nothing, and the limit per source still counts it.
@@ -406,8 +406,9 @@ Each is a recommendation, open to a ruling.
   | servers | `192.0.2.53%wlan0`, IPv4 with a zone | nobody: Android writes zones on IPv6 only |
   | servers | `,`, a list of nobody | nobody: the app gives an empty text, which both read as no servers |
 
-  Recommended: refuse them. One spelling for one address is the rule everywhere else
-  here, and no working island has these.
+  Decided: all seven are refused. One spelling for one address is the rule everywhere
+  else here, and no working island has these
+  (`TunnelTest.anotherSpellingOfAnAddressIsRefused`).
 - Home starts the link to the edge on the key it had last, not on the base key. After
   a restart of home alone the link works at once instead of after three minutes; when
   the edge restarted too, it takes those three minutes.

@@ -71,7 +71,6 @@ start[Commands, Go, Fail<Trouble>](String name, String text, Bool isTemporary) {
 systemctl[Commands, Fail<Trouble>](Array<String> arguments) {
   asked = Command.of("systemctl", arguments)
   _ = Trouble.saying(Command.errorMessage, () -> Command.outputOf(asked))
-  ()
 }
 
 /// What a unit of the island may not do.
