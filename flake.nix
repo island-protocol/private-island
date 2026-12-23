@@ -26,6 +26,8 @@
         main = {
           island-coordinator = "Coordinator";
           island-agent = "HomeAgent";
+          # Not a program of the island: a machine test plays an app with it.
+          trial-ship-logs = "Trial.ShipLogs";
           island = "Island";
         };
         testFiles = pkgs: {
