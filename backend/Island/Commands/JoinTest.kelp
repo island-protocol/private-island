@@ -37,46 +37,43 @@ import Std.Time (Clock)
 import Std.UInt16
 
 anInvitationIsEnough[Test, Go, Async]() {
-  withEdge(True, (edge) -> {
-    network = Some("${edge.folder}/network")
-    text = Some(invite(edge).text)
-    first = joined(Joining(...device(11), invite = text, network))
-    Test.assertEqual(
-      Ok((TestKeys.ip(10), 24, "10.20.0.3:7400")),
-      Functor.map(first, (member) -> (member.address, member.prefix, member.coordinator))
-    )
-    // The file is enough for the next one.
-    code = Some(secret(invite(edge).code))
-    second = joined(Joining(...device(12), code, network))
-    Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(second, (member) -> member.address))
-  })
+  with edge = withEdge(True)
+  network = Some("${edge.folder}/network")
+  text = Some(invite(edge).text)
+  first = joined(Joining(...device(11), invite = text, network))
+  Test.assertEqual(
+    Ok((TestKeys.ip(10), 24, "10.20.0.3:7400")),
+    Functor.map(first, (member) -> (member.address, member.prefix, member.coordinator))
+  )
+  // The file is enough for the next one.
+  code = Some(secret(invite(edge).code))
+  second = joined(Joining(...device(12), code, network))
+  Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(second, (member) -> member.address))
 }
 
 anEdgeWithoutTlsIsFoundToo[Test, Go, Async]() {
-  withEdge(False, (edge) -> {
-    invitation = invite(edge)
-    member = joined(Joining(...device(11), invite = Some(invitation.text)))
-    Test.assertEqual(
-      Ok("203.0.113.10:51820"),
-      Functor.map(member, (one) -> "${TestKeys.found(one.edge.endpoint)}")
-    )
-    Destination(host, port) = TestKeys.found(InviteLink.parse(invitation.text)).edge
-    edgeKem = Base64.encode(MlKem.toBytes(MlKem.publicOf(edge.settings.kem)))
-    byHand = Some(ByHand(host, port, edgeKem))
-    told = joined(Joining(...device(12), edge = byHand, pin = Some(secret(invite(edge).pin))))
-    Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(told, (one) -> one.address))
-  })
+  with edge = withEdge(False)
+  invitation = invite(edge)
+  member = joined(Joining(...device(11), invite = Some(invitation.text)))
+  Test.assertEqual(
+    Ok("203.0.113.10:51820"),
+    Functor.map(member, (one) -> "${TestKeys.found(one.edge.endpoint)}")
+  )
+  Destination(host, port) = TestKeys.found(InviteLink.parse(invitation.text)).edge
+  edgeKem = Base64.encode(MlKem.toBytes(MlKem.publicOf(edge.settings.kem)))
+  byHand = Some(ByHand(host, port, edgeKem))
+  told = joined(Joining(...device(12), edge = byHand, pin = Some(secret(invite(edge).pin))))
+  Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(told, (one) -> one.address))
 }
 
 whoeverIsRefusedIsTold[Test, Go, Async]() {
-  withEdge(True, (edge) -> {
-    link = TestKeys.found(InviteLink.parse(invite(edge).text))
-    other = InviteLink.InviteLink(...link, code = TestKeys.found(Code.parse("other")))
-    Test.assertEqual(
-      Some("permission denied: enrolment refused"),
-      troubleOf(joined(Joining(...device(11), invite = Some(InviteLink.format(other)))))
-    )
-  })
+  with edge = withEdge(True)
+  link = TestKeys.found(InviteLink.parse(invite(edge).text))
+  other = InviteLink.InviteLink(...link, code = TestKeys.found(Code.parse("other")))
+  Test.assertEqual(
+    Some("permission denied: enrolment refused"),
+    troubleOf(joined(Joining(...device(11), invite = Some(InviteLink.format(other)))))
+  )
 }
 
 aNetworkThatWasNotNamedIsRefused[Test, Go]() {

@@ -35,87 +35,80 @@ import Std.Time
 // Finding a neighbour
 
 aNeighbourIsDialledByTheLadderOfItsCandidates[Test, Go, Async]() {
-  TestStory.settled([(beta, nearby)], () -> {
-    TestStory.answers(1, NeighbourKey(TestIsland.keyOf(beta)), beta)
-    dialled = Functor.map([(2, 11), (11, 21), (21, 31), (31, 151), (151, 152)], ((from, to)) -> {
-      TestStory.passes(from, to)
-      TestStory.endpoint(beta)
-    })
-    lan = Some(TestIsland.endpoint("192.168.7.22:51820"))
-    public = Some(TestIsland.endpoint("203.0.113.9:4000"))
-    far = Some(TestIsland.endpoint("172.17.0.1:51820"))
-    // Its address on this network, where home sees it, the rest, and a rest where home sees it.
-    Test.assertEqual([lan, public, far, public, lan], dialled)
-    // Each time the link starts afresh, so that a handshake goes there at once.
-    Test.assertEqual([11, 21, 31, 151], TestStory.restartsOf(beta, 2))
+  with TestStory.settled([(beta, nearby)])
+  TestStory.answers(1, NeighbourKey(TestIsland.keyOf(beta)), beta)
+  dialled = Functor.map([(2, 11), (11, 21), (21, 31), (31, 151), (151, 152)], ((from, to)) -> {
+    TestStory.passes(from, to)
+    TestStory.endpoint(beta)
   })
+  lan = Some(TestIsland.endpoint("192.168.7.22:51820"))
+  public = Some(TestIsland.endpoint("203.0.113.9:4000"))
+  far = Some(TestIsland.endpoint("172.17.0.1:51820"))
+  // Its address on this network, where home sees it, the rest, and a rest where home sees it.
+  Test.assertEqual([lan, public, far, public, lan], dialled)
+  // Each time the link starts afresh, so that a handshake goes there at once.
+  Test.assertEqual([11, 21, 31, 151], TestStory.restartsOf(beta, 2))
 }
 
 aNeighbourIsReachedStraightOnlyAfterAHandshake[Test, Go, Async]() {
-  linked(() -> {
-    Test.assert(TestStory.isDirect(beta))
-    // Three minutes without another, and its address is home's again.
-    TestStory.passes(4, 182)
-    Test.assert(TestStory.isDirect(beta))
-    TestStory.passes(182, 185)
-    Test.assert(!TestStory.isDirect(beta))
-  })
+  with linked()
+  Test.assert(TestStory.isDirect(beta))
+  // Three minutes without another, and its address is home's again.
+  TestStory.passes(4, 182)
+  Test.assert(TestStory.isDirect(beta))
+  TestStory.passes(182, 185)
+  Test.assert(!TestStory.isDirect(beta))
 }
 
 aNeighbourThatMovedIsReachedThroughHomeAtOnce[Test, Go, Async]() {
-  linked(() -> {
-    TestStory.homeLists(5, [(beta, TestIsland.at("198.51.100.7:4000", ["192.168.9.8:51820"]))])
-    Test.assert(!TestStory.isDirect(beta))
-    // The handshake of before says nothing, a later one does.
-    TestStory.looks(6)
-    Test.assert(!TestStory.isDirect(beta))
-    TestStory.shakes(6, beta)
-    TestStory.looks(7)
-    Test.assert(TestStory.isDirect(beta))
-  })
+  with linked()
+  TestStory.homeLists(5, [(beta, TestIsland.at("198.51.100.7:4000", ["192.168.9.8:51820"]))])
+  Test.assert(!TestStory.isDirect(beta))
+  // The handshake of before says nothing, a later one does.
+  TestStory.looks(6)
+  Test.assert(!TestStory.isDirect(beta))
+  TestStory.shakes(6, beta)
+  TestStory.looks(7)
+  Test.assert(TestStory.isDirect(beta))
 }
 
 aNeighbourThatStartedAgainIsPairedWithAgain[Test, Go, Async]() {
-  linked(() -> {
-    again = Listing(...nearby, start = Some(Start(Bytes.fromArray([2]))))
-    TestStory.homeLists(5, [(beta, again)])
-    Test.assert(!TestStory.isDirect(beta))
-    Test.assert(TestStory.isBusy(NeighbourKey(TestIsland.keyOf(beta))))
-  })
+  with linked()
+  again = Listing(...nearby, start = Some(Start(Bytes.fromArray([2]))))
+  TestStory.homeLists(5, [(beta, again)])
+  Test.assert(!TestStory.isDirect(beta))
+  Test.assert(TestStory.isBusy(NeighbourKey(TestIsland.keyOf(beta))))
 }
 
 aRoutersAddressIsNoMove[Test, Go, Async]() {
-  linked(() -> {
-    TestStory.homeLists(
-      5,
-      [(beta, Listing(...nearby, seen = TestIsland.endpoint("192.168.7.1:4000")))]
-    )
-    Test.assert(TestStory.isDirect(beta))
-  })
+  with linked()
+  TestStory.homeLists(
+    5,
+    [(beta, Listing(...nearby, seen = TestIsland.endpoint("192.168.7.1:4000")))]
+  )
+  Test.assert(TestStory.isDirect(beta))
 }
 
 whenThisDeviceMovedNoNeighbourIsReachedStraight[Test, Go, Async]() {
-  linked(() -> {
-    own = (String address) -> (10, TestIsland.at("203.0.113.8:4000", [address]))
-    TestStory.homeLists(5, [(beta, nearby), own("192.168.7.21:51820")])
-    Test.assert(TestStory.isDirect(beta))
-    TestStory.homeLists(6, [(beta, nearby), own("192.168.9.4:51820")])
-    Test.assert(!TestStory.isDirect(beta))
-  })
+  with linked()
+  own = (String address) -> (10, TestIsland.at("203.0.113.8:4000", [address]))
+  TestStory.homeLists(5, [(beta, nearby), own("192.168.7.21:51820")])
+  Test.assert(TestStory.isDirect(beta))
+  TestStory.homeLists(6, [(beta, nearby), own("192.168.9.4:51820")])
+  Test.assert(!TestStory.isDirect(beta))
 }
 
 aNeighbourWhomTheRosterRemovesIsGone[Test, Go, Async]() {
-  linked(() -> {
-    first = TestKeys.found(State.get().node.roster).signed
-    second = Roster(
-      ...first.roster,
-      version = 2,
-      members = [TestIsland.admitted(10)],
-      previous = Some(Approval.digestOf(first))
-    )
-    TestStory.comesBack(5, Following(FromEdge), members(Some(TestIsland.signed(second)), []))
-    Test.assert(TestStory.peer(beta) == None)
-  })
+  with linked()
+  first = TestKeys.found(State.get().node.roster).signed
+  second = Roster(
+    ...first.roster,
+    version = 2,
+    members = [TestIsland.admitted(10)],
+    previous = Some(Approval.digestOf(first))
+  )
+  TestStory.comesBack(5, Following(FromEdge), members(Some(TestIsland.signed(second)), []))
+  Test.assert(TestStory.peer(beta) == None)
 }
 
 peersOfAnEarlierRunAreRemovedAndTheHostsKept[Test, Go, Async]() {
@@ -138,127 +131,117 @@ peersOfAnEarlierRunAreRemovedAndTheHostsKept[Test, Go, Async]() {
 
 aFailedPairingWaitsForNewsOrAMinute[Test, Go, Async]() {
   pairing = NeighbourKey(TestIsland.keyOf(beta))
-  TestStory.settled([(beta, nearby)], () -> {
-    TestStory.comesBack(2, pairing, Failed(unavailable))
-    TestStory.passes(3, 62)
-    Test.assert(!TestStory.isBusy(pairing))
-    TestStory.looks(62)
-    Test.assert(TestStory.isBusy(pairing))
-    TestStory.comesBack(63, pairing, Failed(unavailable))
-    // The same again is no news, another address is.
-    TestStory.homeLists(64, [(beta, nearby)])
-    Test.assert(!TestStory.isBusy(pairing))
-    TestStory.homeLists(65, [(beta, TestIsland.at("198.51.100.7:4000", []))])
-    Test.assert(TestStory.isBusy(pairing))
-  })
+  with TestStory.settled([(beta, nearby)])
+  TestStory.comesBack(2, pairing, Failed(unavailable))
+  TestStory.passes(3, 62)
+  Test.assert(!TestStory.isBusy(pairing))
+  TestStory.looks(62)
+  Test.assert(TestStory.isBusy(pairing))
+  TestStory.comesBack(63, pairing, Failed(unavailable))
+  // The same again is no news, another address is.
+  TestStory.homeLists(64, [(beta, nearby)])
+  Test.assert(!TestStory.isBusy(pairing))
+  TestStory.homeLists(65, [(beta, TestIsland.at("198.51.100.7:4000", []))])
+  Test.assert(TestStory.isBusy(pairing))
 }
 
 aNeighboursKeyIsReplacedEveryTwoMinutesWhileTheLinkIsDirect[Test, Go, Async]() {
   pairing = NeighbourKey(TestIsland.keyOf(beta))
-  linked(() -> {
-    TestStory.passes(4, 122)
-    Test.assert(!TestStory.isBusy(pairing))
-    TestStory.passes(122, 124)
-    Test.assert(TestStory.isBusy(pairing))
-    before = TestStory.keyWith(beta)
-    TestStory.answers(124, pairing, beta)
-    // It is set on the live link, which goes on.
-    Test.assert(TestStory.keyWith(beta) != before && TestStory.isDirect(beta))
-    Test.assertEqual([], TestStory.restartsOf(beta, 4))
-  })
+  with linked()
+  TestStory.passes(4, 122)
+  Test.assert(!TestStory.isBusy(pairing))
+  TestStory.passes(122, 124)
+  Test.assert(TestStory.isBusy(pairing))
+  before = TestStory.keyWith(beta)
+  TestStory.answers(124, pairing, beta)
+  // It is set on the live link, which goes on.
+  Test.assert(TestStory.keyWith(beta) != before && TestStory.isDirect(beta))
+  Test.assertEqual([], TestStory.restartsOf(beta, 4))
 }
 
 aHandshakeOfTheMomentOfTheChangeProvesNothing[Test, Go, Async]() {
-  linked(() -> {
-    before = TestStory.keyWith(beta)
-    TestStory.passes(4, 124)
-    TestStory.answers(124, NeighbourKey(TestIsland.keyOf(beta)), beta)
-    after = TestStory.keyWith(beta)
-    // 100 ms after the change it can still be one on the old key, which so stays the way back.
-    TestStory.shakes(124, beta)
-    TestStory.passes(125, 306)
-    Test.assert(after != before && TestStory.keyWith(beta) == before)
-  })
+  with linked()
+  before = TestStory.keyWith(beta)
+  TestStory.passes(4, 124)
+  TestStory.answers(124, NeighbourKey(TestIsland.keyOf(beta)), beta)
+  after = TestStory.keyWith(beta)
+  // 100 ms after the change it can still be one on the old key, which so stays the way back.
+  TestStory.shakes(124, beta)
+  TestStory.passes(125, 306)
+  Test.assert(after != before && TestStory.keyWith(beta) == before)
 }
 
 aLaterHandshakeProvesTheNewKeyOfALiveLink[Test, Go, Async]() {
-  linked(() -> {
-    TestStory.passes(4, 124)
-    TestStory.answers(124, NeighbourKey(TestIsland.keyOf(beta)), beta)
-    after = TestStory.keyWith(beta)
-    TestStory.shakes(125, beta)
-    TestStory.passes(126, 320)
-    Test.assert(TestStory.keyWith(beta) == after)
-  })
+  with linked()
+  TestStory.passes(4, 124)
+  TestStory.answers(124, NeighbourKey(TestIsland.keyOf(beta)), beta)
+  after = TestStory.keyWith(beta)
+  TestStory.shakes(125, beta)
+  TestStory.passes(126, 320)
+  Test.assert(TestStory.keyWith(beta) == after)
 }
 
 theOneWhoseKeyComesFirstMakesTheOffers[Test, Go, Async]() {
-  TestStory.settled([(alpha, nearby)], () -> {
-    Test.assert(!TestStory.isBusy(NeighbourKey(TestIsland.keyOf(alpha))))
-    (offer, message) = offerOf(alpha, 2)
-    TestStory.comesBack(2, Following(FromEdge), members(None, [message]))
-    answering = Answering(TestIsland.keyOf(alpha))
-    Test.assert(TestStory.isBusy(answering) && TestStory.peer(alpha) != None)
-    Test.assertEqual(offer.from, TestIsland.keyOf(alpha))
-    // Shown again, as the edge does until the offer is over, it is not answered again.
-    TestStory.comesBack(3, answering, Done)
-    TestStory.comesBack(3, Following(FromEdge), members(None, [message]))
-    Test.assert(!TestStory.isBusy(answering))
-  })
+  with TestStory.settled([(alpha, nearby)])
+  Test.assert(!TestStory.isBusy(NeighbourKey(TestIsland.keyOf(alpha))))
+  (offer, message) = offerOf(alpha, 2)
+  TestStory.comesBack(2, Following(FromEdge), members(None, [message]))
+  answering = Answering(TestIsland.keyOf(alpha))
+  Test.assert(TestStory.isBusy(answering) && TestStory.peer(alpha) != None)
+  Test.assertEqual(offer.from, TestIsland.keyOf(alpha))
+  // Shown again, as the edge does until the offer is over, it is not answered again.
+  TestStory.comesBack(3, answering, Done)
+  TestStory.comesBack(3, Following(FromEdge), members(None, [message]))
+  Test.assert(!TestStory.isBusy(answering))
 }
 
 anOldOfferOrAForgedOneIsNotTaken[Test, Go, Async]() {
-  TestStory.settled([(alpha, nearby)], () -> {
-    (_, old) = offerOf(alpha, 2)
-    TestStory.comesBack(33, Following(FromEdge), members(None, [old]))
-    (_, good) = offerOf(alpha, 33)
-    forged = Wire.PairOffer(...good, proof = Empty.empty())
-    TestStory.comesBack(33, Following(FromEdge), members(None, [forged]))
-    Test.assert(TestStory.peer(alpha) == None)
-  })
+  with TestStory.settled([(alpha, nearby)])
+  (_, old) = offerOf(alpha, 2)
+  TestStory.comesBack(33, Following(FromEdge), members(None, [old]))
+  (_, good) = offerOf(alpha, 33)
+  forged = Wire.PairOffer(...good, proof = Empty.empty())
+  TestStory.comesBack(33, Following(FromEdge), members(None, [forged]))
+  Test.assert(TestStory.peer(alpha) == None)
 }
 
 anAnswerThatNeverLeftLeavesTheKeyAsItWas[Test, Go, Async]() {
-  TestStory.settled([(alpha, nearby)], () -> {
-    (_, message) = offerOf(alpha, 2)
-    TestStory.comesBack(2, Following(FromEdge), members(None, [message]))
-    TestStory.comesBack(3, Answering(TestIsland.keyOf(alpha)), Failed(unavailable))
-    Test.assert(TestStory.peer(alpha) == None)
-  })
+  with TestStory.settled([(alpha, nearby)])
+  (_, message) = offerOf(alpha, 2)
+  TestStory.comesBack(2, Following(FromEdge), members(None, [message]))
+  TestStory.comesBack(3, Answering(TestIsland.keyOf(alpha)), Failed(unavailable))
+  Test.assert(TestStory.peer(alpha) == None)
 }
 
 aMachineIsOfferedAKeyOnlyWhileHomeListsIt[Test, Go, Async]() {
-  TestStory.settled([], () -> {
-    pairing = NeighbourKey(TestIsland.keyOf(2))
-    Test.assert(!TestStory.isBusy(pairing))
-    TestStory.homeLists(3, [(2, nearby)])
-    // Straight to its address, never through the edge.
-    Test.assertEqual([OfKey(ToMachine(TestKeys.ip(2)))], TestStory.asks(pairing))
-    TestStory.homeLists(4, [])
-    TestStory.answers(4, pairing, 2)
-    Test.assert(TestStory.peer(2) == None)
-  })
+  with TestStory.settled([])
+  pairing = NeighbourKey(TestIsland.keyOf(2))
+  Test.assert(!TestStory.isBusy(pairing))
+  TestStory.homeLists(3, [(2, nearby)])
+  // Straight to its address, never through the edge.
+  Test.assertEqual([OfKey(ToMachine(TestKeys.ip(2)))], TestStory.asks(pairing))
+  TestStory.homeLists(4, [])
+  TestStory.answers(4, pairing, 2)
+  Test.assert(TestStory.peer(2) == None)
 }
 
 // ---------------------------------------------------------------------------
 // The machine
 
 aMachineTakesAMembersOfferAndDialsIt[Test, Go, Async]() {
-  onMachine(TestIsland.machine(), () -> {
-    Test.assertEqual(None, refusal(asks(beta, 2)))
-    TestStory.homeLists(3, [(beta, nearby)])
-    Test.assertEqual(Some(TestIsland.endpoint("192.168.7.22:51820")), TestStory.endpoint(beta))
-  })
+  with onMachine(TestIsland.machine())
+  Test.assertEqual(None, refusal(asks(beta, 2)))
+  TestStory.homeLists(3, [(beta, nearby)])
+  Test.assertEqual(Some(TestIsland.endpoint("192.168.7.22:51820")), TestStory.endpoint(beta))
 }
 
 aMachineLeavesHomesPeerAlone[Test, Go, Async]() {
-  onMachine(TestIsland.machine(), () -> {
-    before = TestStory.peer(TestIsland.home)
-    TestStory.passes(2, 400)
-    Test.assert(!TestStory.isBusy(HomeKey) && !TestStory.isBusy(Following(FromEdge)))
-    Test.assert(TestStory.peer(TestIsland.home) == before)
-    Test.assertEqual([], TestStory.restartsOf(TestIsland.home, 0))
-  })
+  with onMachine(TestIsland.machine())
+  before = TestStory.peer(TestIsland.home)
+  TestStory.passes(2, 400)
+  Test.assert(!TestStory.isBusy(HomeKey) && !TestStory.isBusy(Following(FromEdge)))
+  Test.assert(TestStory.peer(TestIsland.home) == before)
+  Test.assertEqual([], TestStory.restartsOf(TestIsland.home, 0))
 }
 
 aMachineRefusesStrangersAndLimitedMembers[Test, Go, Async]() {
@@ -266,20 +249,18 @@ aMachineRefusesStrangersAndLimitedMembers[Test, Go, Async]() {
     Test.assertEqual(Some(PermissionDenied), refusal(asks(alpha, 2)))
   )
   limited = Settings(...TestIsland.machine(), limited = Set.fromArray([TestKeys.ip(beta)]))
-  onMachine(limited, () -> {
-    Test.assertEqual(Some(PermissionDenied), refusal(asks(beta, 2)))
-    Test.assert(TestStory.peer(beta) == None)
-  })
+  with onMachine(limited)
+  Test.assertEqual(Some(PermissionDenied), refusal(asks(beta, 2)))
+  Test.assert(TestStory.peer(beta) == None)
 }
 
 // The machine of an island whose only member is `beta`.
 onMachine[Go, Async, r](Settings settings, fn[State<Story>, r]() action) {
-  TestStory.of(settings, None, () -> {
-    TestStory.comesOnto(0, ["192.168.7.20"])
-    TestStory.homeLists(1, [])
-    TestStory.comesBack(1, History, HistoryCame([TestIsland.firstRoster([beta])]))
-    action()
-  })
+  with TestStory.of(settings, None)
+  TestStory.comesOnto(0, ["192.168.7.20"])
+  TestStory.homeLists(1, [])
+  TestStory.comesBack(1, History, HistoryCame([TestIsland.firstRoster([beta])]))
+  action()
 }
 
 Array<Told> asks[State<Story>, Go](Int device, Int second) {
@@ -307,25 +288,23 @@ Option<Status> refusal(Array<Told> told) {
 // Rosters and streams
 
 aNewerRosterIsReadTheMomentHomeNamesIt[Test, Go, Async]() {
-  TestStory.settled([], () -> {
-    directory = TestIsland.directory(TestStory.at(3), 2, [])
-    TestStory.comesBack(3, Following(FromHome), DirectoryCame(TestIsland.fromHome(directory)))
-    // Home's, and the edge's when home cannot be reached.
-    Test.assertEqual([OfHomeHistory(after = 1), OfEdgeHistory(after = 1)], TestStory.asks(History))
-  })
+  with TestStory.settled([])
+  directory = TestIsland.directory(TestStory.at(3), 2, [])
+  TestStory.comesBack(3, Following(FromHome), DirectoryCame(TestIsland.fromHome(directory)))
+  // Home's, and the edge's when home cannot be reached.
+  Test.assertEqual([OfHomeHistory(after = 1), OfEdgeHistory(after = 1)], TestStory.asks(History))
 }
 
 aDeviceThatIsAdmittedPairsWithHomeAtOnce[Test, Go, Async]() {
-  TestStory.of(TestIsland.settings(10), Some(TestIsland.pins(10)), () -> {
-    TestStory.comesOnto(0, ["192.168.7.21"])
-    TestStory.comesBack(0, Rejoining, Done)
-    // Home does not know the device yet, so its link stays silent, and the edge refuses its offer.
-    TestStory.looks(1)
-    TestStory.comesBack(1, HomeKey, Failed(unavailable))
-    Test.assert(!TestStory.isBusy(HomeKey))
-    TestStory.comesBack(2, Following(FromEdge), members(Some(TestIsland.firstRoster([10])), []))
-    Test.assert(TestStory.isBusy(HomeKey))
-  })
+  with TestStory.of(TestIsland.settings(10), Some(TestIsland.pins(10)))
+  TestStory.comesOnto(0, ["192.168.7.21"])
+  TestStory.comesBack(0, Rejoining, Done)
+  // Home does not know the device yet, so its link stays silent, and the edge refuses its offer.
+  TestStory.looks(1)
+  TestStory.comesBack(1, HomeKey, Failed(unavailable))
+  Test.assert(!TestStory.isBusy(HomeKey))
+  TestStory.comesBack(2, Following(FromEdge), members(Some(TestIsland.firstRoster([10])), []))
+  Test.assert(TestStory.isBusy(HomeKey))
 }
 
 aRosterThatNamesAnotherDescriptorSaysWhichToFollow[Test, Go, Async]() {
@@ -370,54 +349,51 @@ aRosterThatNamesAnotherDescriptorSaysWhichToFollow[Test, Go, Async]() {
 }
 
 anOlderDirectoryFromTheEdgeSaysNothing[Test, Go, Async]() {
-  linked(() -> {
-    old = TestIsland.directory(TestStory.at(0), 1, [(beta, TestIsland.at("198.51.100.7:4000", []))])
-    held = Wire.WatchMembersResponse(
-      neighbours = [],
-      roster = None,
-      offers = [],
-      directory = Some(TestIsland.fromHome(old))
-    )
-    TestStory.comesBack(5, Following(FromEdge), MembersCame(held))
-    Test.assert(TestStory.isDirect(beta))
-  })
+  with linked()
+  old = TestIsland.directory(TestStory.at(0), 1, [(beta, TestIsland.at("198.51.100.7:4000", []))])
+  held = Wire.WatchMembersResponse(
+    neighbours = [],
+    roster = None,
+    offers = [],
+    directory = Some(TestIsland.fromHome(old))
+  )
+  TestStory.comesBack(5, Following(FromEdge), MembersCame(held))
+  Test.assert(TestStory.isDirect(beta))
 }
 
 aStreamRefusedAtAWakeIsOpenedWithTheFirstHandshake[Test, Go, Async]() {
-  TestStory.settled([], () -> {
-    TestStory.passes(2, 10)
-    TestStory.looks(100)
-    TestStory.comesBack(100, Following(FromHome), Failed(unavailable))
-    Test.assert(!TestStory.isBusy(Following(FromHome)))
-    // The link started over and has its handshake before the next look, so it never seemed silent.
-    TestStory.shakes(100, TestIsland.home)
-    TestStory.looks(101)
-    Test.assert(TestStory.isBusy(Following(FromHome)))
-  })
+  with TestStory.settled([])
+  TestStory.passes(2, 10)
+  TestStory.looks(100)
+  TestStory.comesBack(100, Following(FromHome), Failed(unavailable))
+  Test.assert(!TestStory.isBusy(Following(FromHome)))
+  // The link started over and has its handshake before the next look, so it never seemed silent.
+  TestStory.shakes(100, TestIsland.home)
+  TestStory.looks(101)
+  Test.assert(TestStory.isBusy(Following(FromHome)))
 }
 
 aStreamThatFailsWaitsForTheLinkOrHalfAMinute[Test, Go, Async]() {
-  TestStory.settled([], () -> {
-    TestStory.comesBack(5, Following(FromHome), Failed(unavailable))
-    TestStory.passes(6, 35)
-    Test.assert(!TestStory.isBusy(Following(FromHome)))
-    TestStory.looks(35)
-    Test.assert(TestStory.isBusy(Following(FromHome)))
-    TestStory.comesBack(36, Following(FromHome), Failed(unavailable))
-    // Home came back at another address.
-    State.update((story) -> Story(
-      ...story,
-      peers = Functor.map(story.peers, (peer) ->
-        if peer.publicKey == TestIsland.keyOf(TestIsland.home) {
-          WireGuard.Peer(...peer, endpoint = Some(TestIsland.endpoint("203.0.113.4:51820")))
-        } else {
-          peer
-        }
-      )
-    ))
-    TestStory.looks(37)
-    Test.assert(TestStory.isBusy(Following(FromHome)))
-  })
+  with TestStory.settled([])
+  TestStory.comesBack(5, Following(FromHome), Failed(unavailable))
+  TestStory.passes(6, 35)
+  Test.assert(!TestStory.isBusy(Following(FromHome)))
+  TestStory.looks(35)
+  Test.assert(TestStory.isBusy(Following(FromHome)))
+  TestStory.comesBack(36, Following(FromHome), Failed(unavailable))
+  // Home came back at another address.
+  State.update((story) -> Story(
+    ...story,
+    peers = Functor.map(story.peers, (peer) ->
+      if peer.publicKey == TestIsland.keyOf(TestIsland.home) {
+        WireGuard.Peer(...peer, endpoint = Some(TestIsland.endpoint("203.0.113.4:51820")))
+      } else {
+        peer
+      }
+    )
+  ))
+  TestStory.looks(37)
+  Test.assert(TestStory.isBusy(Following(FromHome)))
 }
 
 // ---------------------------------------------------------------------------
@@ -433,13 +409,12 @@ RpcError unavailable = RpcError(status = Unavailable, message = "nobody is there
 
 // Member 10 with a direct link to `beta`.
 linked[Go, Async, r](fn[State<Story>, r]() action) {
-  TestStory.settled([(beta, nearby)], () -> {
-    TestStory.answers(1, NeighbourKey(TestIsland.keyOf(beta)), beta)
-    TestStory.looks(2)
-    TestStory.shakes(3, beta)
-    TestStory.looks(3)
-    action()
-  })
+  with TestStory.settled([(beta, nearby)])
+  TestStory.answers(1, NeighbourKey(TestIsland.keyOf(beta)), beta)
+  TestStory.looks(2)
+  TestStory.shakes(3, beta)
+  TestStory.looks(3)
+  action()
 }
 
 Reply members(Option<Wire.SignedRoster> roster, Array<Wire.PairOffer> offers) {

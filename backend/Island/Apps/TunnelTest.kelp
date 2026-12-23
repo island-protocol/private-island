@@ -18,53 +18,50 @@ import go "net" as Net
 
 theFilterFollowsTheSetting[Test, Go, Async]() {
   fromEdge = EdgeFilterTest.packet(EdgeFilterTest.edge, EdgeFilterTest.device, 1, [8, 0])
-  Tunnel.library(() -> {
-    written = Chan.make(9)
-    device = Tunnel.guard(line([], written))
-    Test.assertEqual(Some(fromEdge), afterWriting(device, fromEdge, written))
-    Test.assert(Tunnel.setEdge("10.20.0.3"))
-    Test.assertEqual(None, afterWriting(device, fromEdge, written))
-    // What is no address changes nothing.
-    Test.assert(!Tunnel.setEdge("the edge"))
-    Test.assertEqual(None, afterWriting(device, fromEdge, written))
-    Test.assert(Tunnel.setEdge(""))
-    Test.assertEqual(Some(fromEdge), afterWriting(device, fromEdge, written))
-  })
+  with Tunnel.library()
+  written = Chan.make(9)
+  device = Tunnel.guard(line([], written))
+  Test.assertEqual(Some(fromEdge), afterWriting(device, fromEdge, written))
+  Test.assert(Tunnel.setEdge("10.20.0.3"))
+  Test.assertEqual(None, afterWriting(device, fromEdge, written))
+  // What is no address changes nothing.
+  Test.assert(!Tunnel.setEdge("the edge"))
+  Test.assertEqual(None, afterWriting(device, fromEdge, written))
+  Test.assert(Tunnel.setEdge(""))
+  Test.assertEqual(Some(fromEdge), afterWriting(device, fromEdge, written))
 }
 
 /// Today's Go reads these. One address has one spelling here.
 anotherSpellingOfAnAddressIsRefused[Test, Go, Async]() {
-  Tunnel.library(() -> {
-    Test.assert(Tunnel.setEdge("10.20.0.3:7400"))
-    Foldable.forEach(["[10.20.0.3]:7400", "::ffff:10.20.0.3", "[::ffff:10.20.0.3]:7400"], (edge) ->
-      Test.assertEqual((edge, False), (edge, Tunnel.setEdge(edge)))
+  with Tunnel.library()
+  Test.assert(Tunnel.setEdge("10.20.0.3:7400"))
+  Foldable.forEach(["[10.20.0.3]:7400", "::ffff:10.20.0.3", "[::ffff:10.20.0.3]:7400"], (edge) ->
+    Test.assertEqual((edge, False), (edge, Tunnel.setEdge(edge)))
+  )
+  Test.assert(Tunnel.setDns("10.20.0.1", "192.0.2.53, fe80::1%wlan0"))
+  Foldable.forEach(
+    [
+      ("::ffff:10.20.0.1", "192.0.2.53"),
+      ("10.20.0.1", "fe80::1%"),
+      ("10.20.0.1", "192.0.2.53%wlan0"),
+      ("10.20.0.1", ",")
+    ],
+    ((resolver, servers)) -> Test.assertEqual(
+      (resolver, servers, False),
+      (resolver, servers, Tunnel.setDns(resolver, servers))
     )
-    Test.assert(Tunnel.setDns("10.20.0.1", "192.0.2.53, fe80::1%wlan0"))
-    Foldable.forEach(
-      [
-        ("::ffff:10.20.0.1", "192.0.2.53"),
-        ("10.20.0.1", "fe80::1%"),
-        ("10.20.0.1", "192.0.2.53%wlan0"),
-        ("10.20.0.1", ",")
-      ],
-      ((resolver, servers)) -> Test.assertEqual(
-        (resolver, servers, False),
-        (resolver, servers, Tunnel.setDns(resolver, servers))
-      )
-    )
-  })
+  )
 }
 
 /// The reader gets the next packet, and the end of the device as it is.
 whatMayNotLeaveIsPassedOver[Test, Go, Async]() {
   toEdge = EdgeFilterTest.packet(EdgeFilterTest.device, EdgeFilterTest.edge, 1, [8, 0])
   toHome = EdgeFilterTest.packet(EdgeFilterTest.device, EdgeFilterTest.neighbour, 1, [8, 0])
-  Tunnel.library(() -> {
-    Test.assert(Tunnel.setEdge("10.20.0.3"))
-    device = Tunnel.guard(line([toEdge, toHome, toEdge], Chan.make(1)))
-    Test.assertEqual(Ok(toHome), read(device))
-    Test.assertEqual(Err("the end"), read(device))
-  })
+  with Tunnel.library()
+  Test.assert(Tunnel.setEdge("10.20.0.3"))
+  device = Tunnel.guard(line([toEdge, toHome, toEdge], Chan.make(1)))
+  Test.assertEqual(Ok(toHome), read(device))
+  Test.assertEqual(Err("the end"), read(device))
 }
 
 /// The answer comes back into the tunnel, as if from home's resolver.
@@ -81,26 +78,23 @@ aQuestionIsAnsweredByAnother[Test, Go, Async]() {
     ),
     text
   )
-  answered(text ++ Bytes.fromString("!"), (server) -> {
-    diversion = Some(Diversion(resolver = home, servers = [server]))
-    Tunnel.holding(None, () -> Tunnel.holding(diversion, () -> Tunnel.answering(() -> {
-      written = Chan.make(1)
-      device = Tunnel.guarded(line([question], written))
-      Test.assertEqual(Err("the end"), read(device))
-      match Task.timeout(Time.seconds(20), () -> Chan.receive(written)) {
-        Some(Some(packet)) -> {
-          Test.assertEqual(
-            text ++ Bytes.fromString("!"),
-            Bytes.slice(packet, 28, Bytes.length(packet))
-          )
-          Test.assertEqual(Bytes.slice(question, 12, 16), Bytes.slice(packet, 16, 20))
-          Test.assertEqual(Bytes.slice(question, 16, 20), Bytes.slice(packet, 12, 16))
-          Test.assertEqual(0, Resolver.checksum(Bytes.slice(packet, 0, 20)))
-        },
-        else -> unreachable("no answer came")
-      }
-    })))
-  })
+  with server = answered(text ++ Bytes.fromString("!"))
+  diversion = Some(Diversion(resolver = home, servers = [server]))
+  with Tunnel.holding(None)
+  with Tunnel.holding(diversion)
+  with Tunnel.answering()
+  written = Chan.make(1)
+  device = Tunnel.guarded(line([question], written))
+  Test.assertEqual(Err("the end"), read(device))
+  match Task.timeout(Time.seconds(20), () -> Chan.receive(written)) {
+    Some(Some(packet)) -> {
+      Test.assertEqual(text ++ Bytes.fromString("!"), Bytes.slice(packet, 28, Bytes.length(packet)))
+      Test.assertEqual(Bytes.slice(question, 12, 16), Bytes.slice(packet, 16, 20))
+      Test.assertEqual(Bytes.slice(question, 16, 20), Bytes.slice(packet, 12, 16))
+      Test.assertEqual(0, Resolver.checksum(Bytes.slice(packet, 0, 20)))
+    },
+    else -> unreachable("no answer came")
+  }
 }
 
 // A device that has these packets for its reader, and gives away what is written to it.

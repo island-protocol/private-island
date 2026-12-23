@@ -108,7 +108,9 @@ serve[Go, Async](String folder, String socket) {
 }
 
 a pretending[Go, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r]() action) {
-  Time.runClock(() -> Random.run(() -> match action() {
+  with Time.runClock()
+  with Random.run()
+  match action() {
     WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 0, peers = [])),
     WireGuard.change(_, _) -> Ok(()),
     Deployment.configured() -> None,
@@ -116,7 +118,7 @@ a pretending[Go, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, Log, r](
     Secrets.nonce() -> Sealing.random(),
     Secrets.secretFor(key) -> MlKem.encapsulate(key),
     Log.write(_, _, _) -> ()
-  }))
+  }
 }
 
 Options options = Options(...Client.usual, deadline = Some(Time.seconds(20)))

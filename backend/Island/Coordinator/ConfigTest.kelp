@@ -11,35 +11,32 @@ import Std.Map
 import Std.String
 
 theModulesFileIsReadAndTheKeysAreMadeOnce[Test, Go]() {
-  within((folder) -> {
-    first = loaded(folder, written(folder))
-    second = loaded(folder, written(folder))
-    Test.assertEqual((TestKeys.ip(1), 24), (first.settings.hubAddress, first.settings.prefix))
-    Test.assertEqual(
-      [TestKeys.ip(18)],
-      Functor.map(Map.toArray(first.settings.limited), ((_, ip)) -> ip)
-    )
-    Test.assert(MlKem.publicOf(first.settings.kem) == MlKem.publicOf(second.settings.kem))
-    match first.enrolment {
-      Tls(certificateFile, ...) ->
-        Test.assert(Certificate.parse(File.read(certificateFile)) != None),
-      else -> Test.assert(False)
-    }
-  })
+  with folder = within()
+  first = loaded(folder, written(folder))
+  second = loaded(folder, written(folder))
+  Test.assertEqual((TestKeys.ip(1), 24), (first.settings.hubAddress, first.settings.prefix))
+  Test.assertEqual(
+    [TestKeys.ip(18)],
+    Functor.map(Map.toArray(first.settings.limited), ((_, ip)) -> ip)
+  )
+  Test.assert(MlKem.publicOf(first.settings.kem) == MlKem.publicOf(second.settings.kem))
+  match first.enrolment {
+    Tls(certificateFile, ...) -> Test.assert(Certificate.parse(File.read(certificateFile)) != None),
+    else -> Test.assert(False)
+  }
 }
 
 aMistakeIsReportedWithItsPlace[Test, Go]() {
-  within((folder) -> {
-    path = "${folder}/coordinator.json"
-    File.write(path, String.replace(written(folder), "\"10.20.0.1\"", "\"10.20.0.01\""))
-    match try(() -> Config.load(path)) {
-      Err(error) -> Test.assertEqual(
-        "the configuration does not read: hub.address: \"10.20.0.01\" is not a valid Ip",
-        Config.errorMessage(error)
-      ),
-      Ok(_) -> Test.assert(False)
-    }
-  })
+  with folder = within()
+  path = "${folder}/coordinator.json"
+  File.write(path, String.replace(written(folder), "\"10.20.0.1\"", "\"10.20.0.01\""))
+  match try(() -> Config.load(path)) {
+    Err(error) -> Test.assertEqual(
+      "the configuration does not read: hub.address: \"10.20.0.01\" is not a valid Ip",
+      Config.errorMessage(error)
+    ),
+    Ok(_) -> Test.assert(False)
+  }
 }
 
 within[Go, r](fn[Go, Fail<FileError>, r](String) action) {

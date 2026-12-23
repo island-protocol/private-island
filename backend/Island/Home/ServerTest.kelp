@@ -42,30 +42,29 @@ aMemberIsServedAndToldWhenSomebodyComesHome[Test, Go, Async]() {
       Client.call(connection, Wire.hubDeliver, TestHome.delivering(roster), options)
     )
     directories = Chan.make(8)
-    Task.scope(() -> {
-      watching = () -> asked(target, (connection) -> Client.receive(
-        connection,
-        Wire.hubWatchDirectory,
-        Wire.WatchDirectoryRequest(candidates = [], start = Empty.empty()),
-        Options(...options, deadline = None),
-        (response) -> Chan.send(directories, response)
-      ))
-      read = () -> {
-        first = next(directories)
-        // The tunnel of the member comes up.
-        now = Time.runClock(() -> Clock.now())
-        State.update((_) -> [Peer(...TestHome.peer(ada.publicKey, None), handshake = Some(now))])
-        [first, next(directories)]
-      }
-      told = Task.race(read, () -> {
-        watching()
-        unreachable("the stream ended")
-      })
-      (
-        Functor.map(told, (directory) -> directory.hubName),
-        Functor.map(told, (directory) -> Functor.map(directory.seen, (one) -> one.publicKey))
-      )
+    with Task.scope()
+    watching = () -> asked(target, (connection) -> Client.receive(
+      connection,
+      Wire.hubWatchDirectory,
+      Wire.WatchDirectoryRequest(candidates = [], start = Empty.empty()),
+      Options(...options, deadline = None),
+      (response) -> Chan.send(directories, response)
+    ))
+    read = () -> {
+      first = next(directories)
+      // The tunnel of the member comes up.
+      now = Time.runClock(() -> Clock.now())
+      State.update((_) -> [Peer(...TestHome.peer(ada.publicKey, None), handshake = Some(now))])
+      [first, next(directories)]
+    }
+    told = Task.race(read, () -> {
+      watching()
+      unreachable("the stream ended")
     })
+    (
+      Functor.map(told, (directory) -> directory.hubName),
+      Functor.map(told, (directory) -> Functor.map(directory.seen, (one) -> one.publicKey))
+    )
   })
   Test.assertEqual(["gateway", "gateway"], names)
   Test.assertEqual([[], [X25519.format(ada.publicKey)]], seen)
@@ -98,19 +97,19 @@ aMemberPairsOverTheSocketAndTheKeyIsOnDisk[Test, Go, Async]() {
 a visiting[Go, Async](a fn[Go, Async, State<Array<Peer>>](Target, String) action) {
   port = TestKeys.found(UInt16.fromInt(Random.run(() -> Random.between(20000, 60000))))
   target = Target(address = Host(host = "127.0.0.1", port), security = Plaintext, source = AnyPort)
-  readable(() -> File.temporary((folder) -> {
-    (result, _) = runState([], () -> Task.race(
-      () -> {
-        serve(folder, port)
-        unreachable("home stopped by itself")
-      },
-      () -> {
-        TestServer.waitFor(target)
-        action(target, folder)
-      }
-    ))
-    result
-  }))
+  with readable()
+  with folder = File.temporary()
+  (result, _) = runState([], () -> Task.race(
+    () -> {
+      serve(folder, port)
+      unreachable("home stopped by itself")
+    },
+    () -> {
+      TestServer.waitFor(target)
+      action(target, folder)
+    }
+  ))
+  result
 }
 
 serve[Go, Async, State<Array<Peer>>](String folder, UInt16 port) {
@@ -159,14 +158,17 @@ a pretending[Go, Async, State<Array<Peer>>, r](
   edge = EdgeAccess(address = here, port = 1, security = Plaintext, base = TestHome.base)
   others = Others(edge, addressServices = [], sshFolder = "")
   world = () -> Asking.really(others, action)
-  Command.run(() -> Http.run(Http.usual, () -> Time.runClock(() -> match world() {
+  with Command.run()
+  with Http.run(Http.usual)
+  with Time.runClock()
+  match world() {
     WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 51820, peers = State.get())),
     WireGuard.change(_, _) -> Ok(()),
     Secrets.unguessable() -> Key.random(),
     Secrets.secretFor(key) -> MlKem.encapsulate(key),
     Secrets.sign(message) -> Signing.sign(signing, message),
     Log.write(_, _, _) -> ()
-  })))
+  }
 }
 
 a asked[Go, Async, r](Target target, a fn[Go, Async, Fail<RpcError>, r](Connection) question) {
