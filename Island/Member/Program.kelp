@@ -6,29 +6,30 @@ import Island.Approval (Trust)
 import Island.Chain
 import Island.Deployment
 import Island.EdgeCall (EdgeAccess)
+import Island.Interface (KeyedDevice)
 import Island.Listing (Start)
-import Island.Member.Away (Access)
-import Island.Member.Node (EdgeSettings, Home, OwnKeys, Settings)
+import Island.Member.Asking (Access)
+import Island.Member.Beside (Secrets)
+import Island.Member.Node (EdgePins, Settings)
 import Island.Member.Server (Source)
 import Island.Member.Step (NodeMethod)
-import Island.Network (DirectoryKey, Network)
+import Island.Network (DirectoryKey, Hub, Network)
 import Island.Trouble (Trouble)
 import Lib.Ed25519
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.MlDsa
-import Lib.Rpc (Address, Listen, RpcError, Security, SourcePort, Target)
-import Lib.WireGuard (Device, WireGuard, WireGuardError)
+import Lib.Rpc (Address, Listen, Security, SourcePort, Target)
+import Lib.WireGuard (WireGuard)
 import Lib.X25519 (PublicKey)
-import Std.Json
 import Std.Array
 import Std.Bytes (Bytes)
-import Std.File (FileError)
+import Std.File
+import Std.Json
 import Std.Log (Log)
 import Std.Map
 import Std.Random (Random)
 import Std.Set
-import Std.Task
 import Std.Time (Clock, Duration)
 import Std.UInt8
 
@@ -46,14 +47,16 @@ type Pins =
   | Described(String path)
   /// Each pin by itself. The signing folder has home's directory key, and the trust file says where
   /// the chain of rosters starts.
-  | Given(
-    Ip host,
-    UInt16 port,
-    PublicKey hubKey,
-    PublicKey edgeKey,
-    String hubSigning,
-    String trust
-  )
+  | Given(GivenPins)
+
+type GivenPins(
+  Ip host,
+  UInt16 port,
+  PublicKey hubKey,
+  PublicKey edgeKey,
+  String hubSigning,
+  String trust
+)
 
 /// What `island machine` is told.
 type Serving(
@@ -67,37 +70,26 @@ type Serving(
 )
 
 /// What both work with.
-type Working = [Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<Trouble>]
+type Working = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<Trouble>]
+
+type Sources = Array<Source<[Fail<Trouble>]>>
 
 /// Follows home as a member until the program is told to stop.
-follow[Working](Following options, Array<Source<[Fail<Trouble>]>> sources) {
-  device = _device(options.interface)
-  (settings, access) = match options.pins {
-    Described(path) -> _described(options, device, _network(path)),
-    Given(host, port, hubKey, edgeKey, hubSigning, trust) -> {
-      written = _file(() -> File.read(trust))
-      Chain.Pinned(trust = start, hubAddress, hubPort) =
-        Trouble.orTrouble(try(() -> Chain.parse(written)), (error) ->
-          "the trust file does not read: ${Json.errorMessage(error)}"
-        )
-      hub = Home(
-        publicKey = hubKey,
-        address = hubAddress,
-        port = hubPort,
-        directoryKey = _directoryKey(hubSigning)
-      )
-      // A trust file does not say how large the island is: it is a /24, as islands are.
-      pinned = _settings(device, hub, _subnet(hubAddress, 24), start, edgeKey)
-      edge = EdgeAccess(address = host, port, security = Plaintext, base = options.edgeBase)
-      (
-        _asMember(options, pinned, edgeKey, False),
-        Access(home = hubAddress, port = hubPort, edge = Some(edge), enrolment = None)
-      )
-    }
+follow[Working](Following options, Sources sources) {
+  own = Interface.whenKeyed(options.interface)
+  (settings, edge, access) = match options.pins {
+    Described(path) -> _described(own, Deployment.load(path), options.edgeBase),
+    Given(pins) -> _pinned(own, pins, options.edgeBase)
   }
-  match (options.pins, _run(settings, device, access, options.interface, [], sources)) {
-    (Described(path), Some(bytes)) -> {
-      _file(() -> File.writePrivate(path, bytes))
+  start = Server.Start(
+    settings = Settings(...settings, every = options.rotateEvery),
+    edge = Some(edge),
+    interface = options.interface,
+    device = own.device
+  )
+  match (options.pins, _run(start, access, [], sources)) {
+    (Described(path), Some(network)) -> {
+      Trouble.withFiles(() -> File.writePrivate(path, network))
       Log.info("the roster names another network descriptor: following it", [])
       follow(options, sources)
     },
@@ -107,115 +99,108 @@ follow[Working](Following options, Array<Source<[Fail<Trouble>]>> sources) {
 
 /// Takes part as a machine until the program is told to stop. The file of the descriptor stays as
 /// the host wrote it.
-machine[Working](Serving options, Array<Source<[Fail<Trouble>]>> sources) {
-  _machine(options, _network(options.network), sources)
+machine[Working](Serving options, Sources sources) {
+  _machine(options, Deployment.load(options.network), sources)
 }
 
-_machine[Working](Serving options, Network network, Array<Source<[Fail<Trouble>]>> sources) {
-  device = _keyed(options.interface)
-  described = _describedBy(device, network)
-  own = described.publicKey
-  address = match Foldable.find(network.machines, (one) -> one.publicKey == own) {
+_machine[Working](Serving options, Network network, Sources sources) {
+  own = Interface.whenKeyed(options.interface)
+  settings =
+    _settings(own, network.hub, network.edge.publicKey, network.subnet, Chain.trustOf(network))
+  address = match Foldable.find(network.machines, (one) -> one.publicKey == settings.publicKey) {
     Some(found) -> found.address,
     None -> Trouble.trouble("this machine's WireGuard key is not among the network's machines")
   }
   others = Functor.map(network.machines, (one) -> one.publicKey)
-  settings = Settings(
-    ...described,
-    fixed = described.fixed ++ Set.fromArray(others ++ options.keep),
-    limited = Set.fromArray(options.limited)
+  start = Server.Start(
+    settings = Settings(
+      ...settings,
+      network = Some(network),
+      fixed = settings.fixed ++ Set.fromArray(others ++ options.keep),
+      limited = Set.fromArray(options.limited)
+    ),
+    edge = None,
+    interface = options.interface,
+    device = own.device
   )
   port = network.hub.port
   access = Access(home = network.hub.address, port, edge = None, enrolment = None)
-  servers = [(Plain(Endpoint(ip = address, port)), Step.machine)]
   Log.info("taking part in direct links as ${address}, always reachable through the hub", [])
-  match _run(settings, device, access, options.interface, servers, sources) {
-    Some(bytes) -> {
-      Log.info("the roster names another network descriptor: taking part with it", [])
-      _machine(options, _decoded(bytes), sources)
-    },
-    None -> ()
-  }
+  next = _run(start, access, [(Plain(Endpoint(ip = address, port)), Step.machine)], sources)
+  Foldable.forEach(next, (bytes) -> {
+    Log.info("the roster names another network descriptor: taking part with it", [])
+    _machine(options, Trouble.saying(Network.errorMessage, () -> Network.decode(bytes)), sources)
+  })
 }
 
 Option<Bytes> _run[Working](
-  Settings settings,
-  Device device,
+  Server.Start start,
   Access access,
-  String interface,
   Array<(Listen, Array<NodeMethod>)> servers,
-  Array<Source<[Fail<Trouble>]>> sources
+  Sources sources
 ) {
-  mapError(
-    (RpcError error) -> Trouble(words = "it cannot serve: ${Rpc.errorMessage(error)}"),
-    () -> Server.run(settings, device, access, interface, servers, sources)
+  Trouble.saying(
+    (error) -> "it cannot serve: ${Rpc.errorMessage(error)}",
+    () -> Asking.really(access, () -> Server.run(start, servers, sources))
   )
 }
 
 // ---------------------------------------------------------------------------
-// Settings
+// Pins
 
-(Settings, Access) _described[Go, Fail<Trouble>](
-  Following options,
-  Device device,
-  Network network
-) {
-  edge = network.edge
+(Settings, EdgePins, Access) _described[Go](KeyedDevice own, Network network, Key base) {
+  Network(hub, edge, machines, subnet, ...) = network
   security = if Bytes.isEmpty(edge.certificate) { Plaintext } else { Pinned(edge.certificate) }
-  machines = Functor.map(network.machines, (one) -> (one.publicKey, one.address))
   settings = Settings(
-    ..._asMember(options, _describedBy(device, network), edge.publicKey, True),
-    machines = Map.fromArray(machines)
+    ..._settings(own, hub, edge.publicKey, subnet, Chain.trustOf(network)),
+    network = Some(network),
+    machines = Map.fromArray(Functor.map(machines, (one) -> (one.publicKey, one.address)))
   )
   access = Access(
-    home = network.hub.address,
-    port = network.hub.port,
-    edge =
-      Some(EdgeAccess(address = edge.address, port = edge.port, security, base = options.edgeBase)),
+    home = hub.address,
+    port = hub.port,
+    edge = Some(EdgeAccess(address = edge.address, port = edge.port, security, base)),
     enrolment = Some(Target(
       address = Host(host = edge.enrolment.host, port = edge.enrolment.port),
       security,
       source = AnyPort
     ))
   )
-  (settings, access)
+  (settings, EdgePins(publicKey = edge.publicKey, base, canRejoin = True), access)
 }
 
-Settings _asMember(Following options, Settings settings, PublicKey edgeKey, Bool canRejoin) {
-  Settings(
-    ...settings,
-    every = options.rotateEvery,
-    edge = Some(EdgeSettings(publicKey = edgeKey, base = options.edgeBase, canRejoin))
+// Nobody says how large the island is, so it is a /24 as islands are, nor where the edge is in public.
+(Settings, EdgePins, Access) _pinned[Go, Fail<Trouble>](KeyedDevice own, GivenPins pins, Key base) {
+  GivenPins(host, port, hubKey, edgeKey, hubSigning, trust) = pins
+  written = Trouble.withFiles(() -> File.read(trust))
+  Chain.Pinned(trust = start, hubAddress, hubPort) = Trouble.saying(
+    (error) -> "the trust file does not read: ${Json.errorMessage(error)}",
+    () -> Chain.parse(written)
+  )
+  hub = Hub(
+    publicKey = hubKey,
+    address = hubAddress,
+    port = hubPort,
+    directoryKey = _directoryKey(hubSigning)
+  )
+  subnet = orFail(Ip.prefix(hubAddress, 24), Trouble(words = "${hubAddress} has no /24"))
+  edge = EdgeAccess(address = host, port, security = Plaintext, base)
+  (
+    _settings(own, hub, edgeKey, Ip.network(subnet), start),
+    EdgePins(publicKey = edgeKey, base, canRejoin = False),
+    Access(home = hubAddress, port = hubPort, edge = Some(edge), enrolment = None)
   )
 }
 
-Settings _describedBy[Go, Fail<Trouble>](Device device, Network network) {
-  Network.Hub(publicKey, address, port, directoryKey) = network.hub
-  hub = Home(publicKey, address, port, directoryKey)
-  settings = _settings(device, hub, network.subnet, Chain.trustOf(network), network.edge.publicKey)
-  Settings(...settings, network = Some(network))
-}
-
-// What a machine and a member have in common.
-Settings _settings[Go, Fail<Trouble>](
-  Device device,
-  Home hub,
-  Prefix subnet,
-  Trust trust,
-  PublicKey edgeKey
-) {
-  privateKey = match device.privateKey {
-    Some(key) -> key,
-    None -> Trouble.trouble("the WireGuard interface has no private key")
-  }
+Settings _settings[Go](KeyedDevice own, Hub hub, PublicKey edgeKey, Prefix subnet, Trust trust) {
   drawn = Random.run(() ->
     Functor.map(Array.range(0, 16), (_) -> getOr(UInt8.fromInt(Random.between(0, 256)), 0))
   )
   Settings(
-    privateKey,
-    publicKey = X25519.publicOf(privateKey),
+    privateKey = own.privateKey,
+    publicKey = X25519.publicOf(own.privateKey),
     start = Start(Bytes.fromArray(drawn)),
-    listenPort = device.listenPort,
+    listenPort = own.device.listenPort,
     hub,
     subnet,
     trust,
@@ -223,81 +208,14 @@ Settings _settings[Go, Fail<Trouble>](
     machines = Empty.empty(),
     fixed = Set.fromArray([hub.publicKey, edgeKey]),
     limited = Empty.empty(),
-    every = Time.minutes(2),
-    edge = None
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Files and the interface
-
-// As an invitation saved it, or as its operator writes it.
-Network _network[Go, Fail<Trouble>](String path) {
-  bytes = _file(() -> File.readBytes(path))
-  match try(() -> Network.decode(bytes)) {
-    Ok(network) -> network,
-    Err(_) -> {
-      text = _file(() -> File.read(path))
-      Trouble.orTrouble(try(() -> Deployment.parse(text)), (_) ->
-        "${path} is no network descriptor"
-      )
-    }
-  }
-}
-
-Network _decoded[Fail<Trouble>](Bytes bytes) {
-  Trouble.orTrouble(try(() -> Network.decode(bytes)), (_) ->
-    "the new network descriptor does not read"
+    every = Time.minutes(2)
   )
 }
 
 DirectoryKey _directoryKey[Go, Fail<Trouble>](String folder) {
-  ed25519 = Ed25519.parse(_file(() -> File.readBytes("${folder}/ed25519.pub")))
-  mlDsa = MlDsa.parse(_file(() -> File.readBytes("${folder}/ml-dsa.pub")))
-  match (ed25519, mlDsa) {
-    (Some(one), Some(other)) -> DirectoryKey(ed25519 = one, mlDsa = other),
+  half = (String name) -> Trouble.withFiles(() -> File.readBytes("${folder}/${name}.pub"))
+  match (Ed25519.parse(half("ed25519")), MlDsa.parse(half("ml-dsa"))) {
+    (Some(ed25519), Some(mlDsa)) -> DirectoryKey(ed25519, mlDsa),
     else -> Trouble.trouble("${folder} does not hold home's directory key")
   }
-}
-
-Prefix _subnet[Fail<Trouble>](Ip address, Int bits) {
-  match Ip.prefix(address, bits) {
-    Some(prefix) -> Ip.network(prefix),
-    None -> Trouble.trouble("${address} has no /${bits}")
-  }
-}
-
-Device _device[WireGuard, Fail<Trouble>](String interface) {
-  Trouble.orTrouble(WireGuard.read(interface), WireGuard.errorMessage)
-}
-
-// The interface once it is there with its key. The host may still be setting it up, and nothing
-// announces a key.
-Device _keyed[Async, WireGuard, Log](String interface) {
-  match _withKey(WireGuard.read(interface)) {
-    Some(device) -> device,
-    None -> {
-      Log.info("waiting for ${interface} and its key", [])
-      _whenKeyed(interface)
-    }
-  }
-}
-
-Device _whenKeyed[Async, WireGuard](String interface) {
-  Task.sleep(Time.seconds(1))
-  match _withKey(WireGuard.read(interface)) {
-    Some(device) -> device,
-    None -> _whenKeyed(interface)
-  }
-}
-
-Option<Device> _withKey(Result<WireGuardError, Device> read) {
-  match read {
-    Ok(device) -> Functor.map(device.privateKey, (_) -> device),
-    Err(_) -> None
-  }
-}
-
-a _file[Go, Fail<Trouble>](a fn[Go, Fail<FileError>]() action) {
-  mapError((error) -> Trouble(words = File.errorMessage(error)), action)
 }

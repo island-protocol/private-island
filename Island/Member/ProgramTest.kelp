@@ -1,6 +1,6 @@
-import Island.Member.Node (OwnKeys)
+import Island.Member.Beside (Secrets, Turn)
 import Island.Member.Program (Following, Pins, Serving)
-import Island.Member.Step (News)
+import Island.Member.Step
 import Island.Member.TestIsland
 import Island.NetworkTest
 import Island.TestKeys
@@ -31,7 +31,8 @@ aFileThatIsNoDescriptorIsSaidToBeNone[Test, Go, Async]() {
     follows(path)
   })
   match outcome {
-    Err(Trouble(words)) -> Test.assert(String.endsWith(words, " is no network descriptor")),
+    Err(Trouble(words)) ->
+      Test.assert(String.contains(words, "/network: the network descriptor does not read")),
     Ok(()) -> Test.assert(False)
   }
 }
@@ -56,14 +57,14 @@ follows[Program.Working](String path) {
 }
 
 // A device whose networks never change.
-still[Go, Async, Log, Fail<Trouble>](fn[Async](News) send) {
-  send(NetworkChanged([]))
+still[Go, Async, Log, Fail<Trouble>](fn[Async](Turn) give) {
+  give(Step.networkIs([]))
   Task.sleep(Time.hours(1))
 }
 
 // Runs the program with a file that has the descriptor of `NetworkTest`.
 Result<Trouble, ()> withNetwork[Go, Async, r](
-  fn[Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<Trouble>, r](String) program
+  fn[Go, Async, WireGuard, Secrets, Clock, Log, Fail<Trouble>, r](String) program
 ) {
   outcome = try(() -> File.temporary((folder) -> {
     path = "${folder}/network"
@@ -76,12 +77,11 @@ Result<Trouble, ()> withNetwork[Go, Async, r](
   }
 }
 
-a pretending[Go, r](a fn[WireGuard, OwnKeys, Clock, Log, r]() action) {
+a pretending[Go, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(TestIsland.wireGuard(10)),
     WireGuard.change(_, _) -> Ok(()),
-    OwnKeys.oneTime() -> MlKem.oneTime(),
-    OwnKeys.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.secretFor(key) -> MlKem.encapsulate(key),
     Log.write(_, _, _) -> ()
   })
 }

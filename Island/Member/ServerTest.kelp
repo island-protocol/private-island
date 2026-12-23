@@ -2,10 +2,10 @@
 /// that only remembers.
 
 import Island.EdgeCall (EdgeAccess)
-import Island.Member.Away (Access)
-import Island.Member.Node (OwnKeys)
+import Island.Member.Asking (Access)
+import Island.Member.Beside (Secrets, Turn)
 import Island.Member.Server
-import Island.Member.Step (News)
+import Island.Member.Step
 import Island.Member.TestIsland
 import Island.PairMessage
 import Island.TestKeys
@@ -47,15 +47,20 @@ Peer dialled[Go, Async](Ip local, Address address) {
       Some(EdgeAccess(address = local, port, security = Plaintext, base = TestKeys.sharedKey(10))),
     enrolment = Some(Target(address, security = Plaintext, source = AnyPort))
   )
-  networks = (fn[Async](News) send) -> {
-    send(NetworkChanged([TestKeys.found(Ip.parse("192.168.7.21"))]))
+  start = Server.Start(
+    settings = TestIsland.settings(10),
+    edge = Some(TestIsland.pins(10)),
+    interface = "island",
+    device
+  )
+  networks = (fn[Async](Turn) give) -> {
+    give(Step.networkIs([TestKeys.found(Ip.parse("192.168.7.21"))]))
     Task.sleep(Time.hours(1))
   }
   (peer, _) = runState(device.peers, () -> Task.race(
     () -> {
-      outcome = try(() -> pretending(() ->
-        Server.run(TestIsland.member(10), device, access, "island", [], [networks])
-      ))
+      outcome =
+        try(() -> pretending(() -> Asking.really(access, () -> Server.run(start, [], [networks]))))
       unreachable("the member stopped: ${outcome == Ok(None)}")
     },
     () -> newPeer(400)
@@ -75,15 +80,14 @@ Peer newPeer[Async, State<Array<Peer>>](Int tries) {
   }
 }
 
-a pretending[Go, State<Array<Peer>>, r](a fn[WireGuard, OwnKeys, Clock, Log, r]() action) {
+a pretending[Go, State<Array<Peer>>, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(Device(...TestIsland.wireGuard(10), peers = State.get())),
     WireGuard.change(_, change) -> {
       State.update((peers) -> TestWireGuard.changed(peers, change.peers))
       Ok(())
     },
-    OwnKeys.oneTime() -> MlKem.oneTime(),
-    OwnKeys.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.secretFor(key) -> MlKem.encapsulate(key),
     Log.write(_, _, _) -> ()
   })
 }

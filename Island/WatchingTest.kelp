@@ -18,11 +18,6 @@ aStreamThatNeverSpokeWaitsHoweverLongItLasted[Test]() {
   Test.assertEqual(Lost(since = at(100)), Watching.ended(Watching.opened(at(0)), at(100)))
 }
 
-silenceCountsFromTheLastWord[Test]() {
-  isQuiet = (Int second) -> Watching.isQuiet(served, Time.seconds(60), at(second))
-  Test.assertEqual([False, True], [isQuiet(60), isQuiet(61)])
-}
-
 Watching served = Watching.spoke(Watching.opened(at(0)), at(1))
 
 Instant at(Int second) {

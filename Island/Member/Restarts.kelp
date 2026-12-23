@@ -42,3 +42,8 @@ Restarts look(Restarts restarts, Option<Instant> handshake, Instant now) {
     else -> restarts
   }
 }
+
+/// Whether the link was started again once, since the first start had no handshake.
+Bool isSecond(Restarts restarts) {
+  Functor.map(restarts.waiting, (attempt) -> attempt.left) == Some(most - 1)
+}

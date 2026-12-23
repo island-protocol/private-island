@@ -30,7 +30,7 @@ PARTS = [
         "Kernel: netlink, WireGuard, filter",
         "Core/Netlink Core/WireGuard Core/Route Core/EdgeFilter Core/Dump Core/Peers Server/Netlink "
         "Server/Kernel Server/Wg Server/Tunnel Server/NetworkEvents",
-        "EdgeFilter Interface OwnTunnel Linux/OwnInterface Linux/Sources",
+        "EdgeFilter Interface OwnTunnel WantedPeer Linux/OwnInterface Linux/Sources",
     ),
     (
         "Calls, streams, readings, the log",

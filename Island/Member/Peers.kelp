@@ -1,162 +1,65 @@
-/// The links of a device as peers of its WireGuard: what to change there when the device knows
-/// something new.
+/// The links of a device as peers of its WireGuard.
 
 import Island.Ladder
+import Island.Member.Neighbours
 import Island.Member.Node (Node)
-import Lib.Ip (Endpoint, Prefix)
-import Lib.Key (Key)
-import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Island.WantedPeer (Aim, WantedPeer)
+import Lib.Ip
+import Lib.WireGuard (PeerChange)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Map (Map)
 import Std.Set
 import Std.Time (Duration)
 
-// How a peer should be. An endpoint is applied when it changes, or is aimed at once more, and
-// WireGuard moves it as it likes in between. `None` leaves a thing as it is.
-type _Peer(
-  Key key,
-  /// How often the peer was started afresh.
-  Int starts,
-  Option<Endpoint> endpoint,
-  Int aims,
-  Option<Array<Prefix>> allowed,
-  Option<Duration> keepalive
-)
-
 /// How often a neighbour hears from this device, so that routers keep the way open.
 Duration keepalive = Time.seconds(5)
 
 /// What WireGuard needs after the device came from one state to another.
 Array<PeerChange> between(Node before, Node after) {
-  old = _peers(before)
-  new = _peers(after)
-  gone = Array.filter(Map.keys(old), (publicKey) -> !Map.contains(new, publicKey))
-  changes = Monad.flatMap(Map.toArray(new), ((publicKey, peer)) ->
-    _changes(publicKey, Map.get(old, publicKey), peer, after.peers)
-  )
-  Functor.map(gone, (publicKey) -> RemovePeer(publicKey)) ++ changes
+  WantedPeer.between(_wanted(before), _wanted(after), after.peers)
 }
 
 /// The peers that nobody wants: neighbours of an earlier run, whose sessions are over at their end
 /// too.
 Array<PeerChange> strangers(Node node) {
-  wanted = _peers(node)
-  Array.filterMap(node.peers, (peer) -> {
-    isKnown =
-      Map.contains(wanted, peer.publicKey) || Set.contains(node.settings.fixed, peer.publicKey)
-    if isKnown { None } else { Some(RemovePeer(publicKey = peer.publicKey)) }
-  })
+  known = node.settings.fixed ++ Set.fromArray(Map.keys(_wanted(node)))
+  strange = Array.filter(node.peers, (peer) -> !Set.contains(known, peer.publicKey))
+  Functor.map(strange, (peer) -> RemovePeer(publicKey = peer.publicKey))
 }
 
-Map<PublicKey, _Peer> _peers(Node node) {
-  home = match node.home {
-    Some(link) -> [
-      (
-        node.settings.hub.publicKey,
-        _Peer(
-          key = link.keys.key,
-          starts = link.restarts.count,
-          endpoint = link.endpoint,
-          aims = link.aims,
-          allowed = None,
-          keepalive = None
-        )
-      )
-    ],
-    None -> []
-  }
-  edge = match (node.settings.edge, node.edge) {
-    (Some(settings), Some(side)) -> [
-      (
-        settings.publicKey,
-        _Peer(
-          key = side.keys.key,
-          starts = side.restarts.count,
-          endpoint = None,
-          aims = 0,
-          allowed = None,
-          keepalive = None
-        )
-      )
-    ],
-    else -> []
-  }
-  neighbours = Array.filterMap(Map.values(node.neighbours), (one) -> Functor.map(one.keys, (keys) ->
-    (
-      one.publicKey,
-      _Peer(
-        key = keys.key,
-        starts = one.starts,
-        endpoint = Functor.map(one.trial, Ladder.target),
-        aims = 0,
-        allowed = Some(if one.isDirect { [Ip.alone(one.address)] } else { [] }),
-        keepalive = Some(keepalive)
-      )
+// The networks of home and the edge are the host's affair.
+Map<PublicKey, WantedPeer> _wanted(Node node) {
+  home = Functor.map(node.home, (link) -> (
+    node.settings.hub.publicKey,
+    WantedPeer(
+      key = link.keys.key,
+      allowed = None,
+      keepalive = None,
+      aim = link.aim,
+      starts = link.restarts.count
     )
   ))
-  Map.fromArray(home ++ edge ++ neighbours)
-}
-
-Array<PeerChange> _changes(
-  PublicKey publicKey,
-  Option<_Peer> before,
-  _Peer after,
-  Array<Peer> present
-) {
-  match before {
-    None -> [SetPeer(publicKey, settings = _whole(after))],
-    Some(old) if old.starts != after.starts -> {
-      kept = Foldable.find(present, (peer) -> peer.publicKey == publicKey)
-      settings = _whole(after)
-      [
-        RemovePeer(publicKey),
-        SetPeer(
-          publicKey,
-          settings = PeerSettings(
-            ...settings,
-            endpoint = if _isAimed(old, after) {
-              after.endpoint
-            } else {
-              _or(Monad.flatMap(kept, (peer) -> peer.endpoint), after.endpoint)
-            },
-            allowed = _or(settings.allowed, Functor.map(kept, (peer) -> peer.allowed)),
-            keepalive = _or(settings.keepalive, Monad.flatMap(kept, (peer) -> peer.keepalive))
-          )
-        )
-      ]
-    },
-    // Only what changed: addresses that are given again are gone for a moment, and packets with them.
-    Some(old) -> {
-      settings = PeerSettings(
-        presharedKey = if old.key != after.key { Some(after.key) } else { None },
-        endpoint = if _isAimed(old, after) { after.endpoint } else { None },
-        allowed = if old.allowed != after.allowed { after.allowed } else { None },
-        keepalive = None
-      )
-      isSame =
-        settings.presharedKey == None && settings.endpoint == None && settings.allowed == None
-      if isSame { [] } else { [SetPeer(publicKey, settings)] }
-    }
-  }
-}
-
-Bool _isAimed(_Peer old, _Peer after) {
-  after.endpoint != None && (old.endpoint != after.endpoint || old.aims != after.aims)
-}
-
-PeerSettings _whole(_Peer peer) {
-  PeerSettings(
-    presharedKey = Some(peer.key),
-    endpoint = peer.endpoint,
-    allowed = peer.allowed,
-    keepalive = peer.keepalive
-  )
-}
-
-Option<a> _or(Option<a> first, Option<a> second) {
-  match first {
-    Some(_) -> first,
-    None -> second
-  }
+  edge = Functor.map(node.edge, (side) -> (
+    side.pins.publicKey,
+    WantedPeer(
+      key = side.keys.key,
+      allowed = None,
+      keepalive = None,
+      aim = None,
+      starts = side.restarts.count
+    )
+  ))
+  neighbours = Functor.map(Map.values(node.neighbours), (one) -> Functor.map(one.keys, (keys) -> (
+    one.publicKey,
+    WantedPeer(
+      key = keys.key,
+      allowed = Some(if Neighbours.isDirect(node, one) { [Ip.alone(one.address)] } else { [] }),
+      keepalive = Some(keepalive),
+      aim =
+        Functor.map(one.trial, (trial) -> Aim(endpoint = Ladder.target(trial), count = one.starts)),
+      starts = one.starts
+    )
+  )))
+  Map.fromArray(Array.filterMap([home, edge] ++ neighbours, (one) -> one))
 }

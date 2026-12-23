@@ -1,0 +1,85 @@
+/// How a peer of an interface should be, and what brings the interface there.
+
+import Lib.Ip (Endpoint, Prefix)
+import Lib.Key (Key)
+import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Map (Map)
+import Std.Time (Duration)
+
+type WantedPeer(
+  Key key,
+  /// The networks reached through it, and how often to say something. `None` leaves them to the host.
+  Option<Array<Prefix>> allowed,
+  Option<Duration> keepalive,
+  /// Where to look for it. WireGuard moves the endpoint as it likes until this is another one.
+  Option<Aim> aim,
+  /// Whenever this differs, the peer is removed and added again: it has no session left, and its next
+  /// packet begins a handshake.
+  Int starts
+)
+
+/// An endpoint, and how often it was aimed at: the same one again is another aim.
+type Aim(Endpoint endpoint, Int count)
+
+/// What the interface needs after the wanted peers were these and are those. `present` is how it is.
+Array<PeerChange> between(
+  Map<PublicKey, WantedPeer> before,
+  Map<PublicKey, WantedPeer> after,
+  Array<Peer> present
+) {
+  gone = Array.filter(Map.keys(before), (publicKey) -> !Map.contains(after, publicKey))
+  changes = Monad.flatMap(Map.toArray(after), ((publicKey, peer)) -> {
+    old = Map.get(before, publicKey)
+    isAfresh = match old {
+      Some(was) -> was.starts != peer.starts,
+      None -> False
+    }
+    if isAfresh {
+      settings = match Foldable.find(present, (one) -> one.publicKey == publicKey) {
+        Some(there) -> _changed(old, peer, _settingsOf(there)),
+        None -> _changed(None, peer, WireGuard.unchanged)
+      }
+      [
+        RemovePeer(publicKey),
+        SetPeer(publicKey, settings = PeerSettings(...settings, presharedKey = Some(peer.key)))
+      ]
+    } else {
+      settings = _changed(old, peer, WireGuard.unchanged)
+      if settings == WireGuard.unchanged { [] } else { [SetPeer(publicKey, settings)] }
+    }
+  })
+  Functor.map(gone, (publicKey) -> RemovePeer(publicKey)) ++ changes
+}
+
+// Only what changed: addresses that are given again are gone for a moment, and packets with them.
+// What did not is as in `rest`.
+PeerSettings _changed(Option<WantedPeer> old, WantedPeer peer, PeerSettings rest) {
+  aim = if Functor.map(old, (was) -> was.aim) == Some(peer.aim) { None } else { peer.aim }
+  allowed =
+    if Functor.map(old, (was) -> was.allowed) == Some(peer.allowed) { None } else { peer.allowed }
+  isSameKey = Functor.map(old, (was) -> was.key) == Some(peer.key)
+  PeerSettings(
+    presharedKey = if isSameKey { None } else { Some(peer.key) },
+    endpoint = _or(Functor.map(aim, (one) -> one.endpoint), rest.endpoint),
+    allowed = _or(allowed, rest.allowed),
+    keepalive = if old == None { peer.keepalive } else { rest.keepalive }
+  )
+}
+
+PeerSettings _settingsOf(Peer peer) {
+  PeerSettings(
+    presharedKey = None,
+    endpoint = peer.endpoint,
+    allowed = Some(peer.allowed),
+    keepalive = peer.keepalive
+  )
+}
+
+Option<a> _or(Option<a> first, Option<a> second) {
+  match first {
+    Some(_) -> first,
+    None -> second
+  }
+}

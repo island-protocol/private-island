@@ -7,8 +7,8 @@ import Island.DirectoryMessage
 import Island.HomeSignature
 import Island.Listing (Listing, Start)
 import Island.LockKey (Fingerprint)
-import Island.Member.Node (EdgeSettings, Home, Settings)
-import Island.Network (DirectoryKey)
+import Island.Member.Node (EdgePins, Settings)
+import Island.Network (DirectoryKey, Hub)
 import Island.Pair (Offer)
 import Island.PairMessage
 import Island.Pool (Pool)
@@ -52,14 +52,14 @@ Trust trust = Trust(
   pinned = None
 )
 
-/// A member. Its link to the edge began on the shared key of its number.
-Settings member(Int device) {
+/// The settings of a member.
+Settings settings(Int device) {
   Settings(
     privateKey = TestKeys.privateKey(device),
     publicKey = keyOf(device),
     start = Start(Bytes.fromArray([1])),
     listenPort = 51820,
-    hub = Home(
+    hub = Hub(
       publicKey = keyOf(home),
       address = TestKeys.ip(home),
       port = 740,
@@ -71,16 +71,18 @@ Settings member(Int device) {
     machines = Map.fromArray([(keyOf(2), TestKeys.ip(2))]),
     fixed = Set.fromArray([keyOf(home), keyOf(edge)]),
     limited = Empty.empty(),
-    every = Time.minutes(2),
-    edge = Some(
-      EdgeSettings(publicKey = keyOf(edge), base = TestKeys.sharedKey(device), canRejoin = True)
-    )
+    every = Time.minutes(2)
   )
+}
+
+/// The edge for a member, whose link to it began on the shared key of its number.
+EdgePins pins(Int device) {
+  EdgePins(publicKey = keyOf(edge), base = TestKeys.sharedKey(device), canRejoin = True)
 }
 
 /// The machine, device 2.
 Settings machine() {
-  Settings(...member(2), machines = Empty.empty(), edge = None)
+  Settings(...settings(2), machines = Empty.empty())
 }
 
 /// The WireGuard of a device that knows home and the edge, both on its shared key.

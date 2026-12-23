@@ -7,7 +7,7 @@ import Island.Commands.RosterCommand (Change)
 import Island.Commands.Signing (Signers)
 import Island.Desktop.CommandLine as Desktop
 import Island.LockKey (Fingerprint)
-import Island.Member.Program (Following, Pins, Serving)
+import Island.Member.Program (Following, GivenPins, Pins, Serving)
 import Island.Name (Name)
 import Island.Roster (Member)
 import Island.Ssh.ClientFiles (LocalUser)
@@ -82,19 +82,10 @@ Command<Request> _lockKeygen = Flags.command(
 
 type _Follow(
   Option<String> network,
-  Option<_ByHand> pins,
+  Option<GivenPins> pins,
   String interface,
   Secret<String> edgeBase,
   Int rotateEvery
-)
-
-type _ByHand(
-  Ip host,
-  UInt16 port,
-  PublicKey hubKey,
-  PublicKey edgeKey,
-  String hubSigning,
-  String trust
 )
 
 Command<Request> _follow = Flags.command(
@@ -115,7 +106,7 @@ Command<Request> _follow = Flags.command(
   (_Follow(network, pins, interface, edgeBase, rotateEvery)) -> Follow(Following(
     pins = match (network, pins) {
       (Some(path), None) -> Described(path),
-      (None, Some(given)) -> Given(...given),
+      (None, Some(given)) -> Given(given),
       else -> fail(Misuse(reason = "either --network is needed, or --host and the pins with it"))
     },
     interface,
