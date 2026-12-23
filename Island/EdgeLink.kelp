@@ -32,12 +32,11 @@ String callHeader(Key base, String method, Instant now) {
 
 /// Whether the header is the device's, for this method and made within two minutes of now.
 Bool provesCall(Key base, String method, Instant now, String header) {
-  match Monad.flatMap(String.splitOnce(header, "."), _stamped) {
-    Some((made, tag)) ->
-      _isWithin(callWindow, made, now) &&
-      Key.isAuthentic(_callKey(base), _callBytes(method, made), tag),
-    None -> False
-  }
+  stamp = Monad.flatMap(String.splitOnce(header, "."), _stamped)
+  Foldable.any(stamp, ((made, tag)) ->
+    _isWithin(callWindow, made, now) &&
+    Key.isAuthentic(_callKey(base), _callBytes(method, made), tag)
+  )
 }
 
 /// A rejoin to send now. The edge takes one for each second, so one that follows another in the
@@ -54,10 +53,7 @@ Rejoin rejoin(Key base, PublicKey publicKey, Instant now, Option<Instant> lastIs
 /// later than the last one taken from this device.
 Bool isAcceptable(Rejoin rejoin, Key base, Instant now, Option<Instant> lastTaken) {
   Rejoin(publicKey, issued, proof) = rejoin
-  isLater = match lastTaken {
-    Some(last) -> issued > last,
-    None -> True
-  }
+  isLater = Foldable.all(lastTaken, (last) -> issued > last)
   isLater &&
     _isWithin(rejoinWindow, issued, now) &&
     Key.isAuthentic(base, _rejoinBytes(publicKey, issued), proof)

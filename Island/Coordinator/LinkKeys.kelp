@@ -15,7 +15,6 @@ import Std.Log (Log)
 import Std.Map
 import Std.Random (Random)
 import Std.Time (Duration, Instant)
-import Std.UInt64
 
 /// How long an agreed key waits to be confirmed.
 Duration patience = Time.minutes(1)
@@ -29,10 +28,7 @@ Wire.RotateResponse rotate[State<Edge>, Secrets, Random, Fail<RpcError>](
   Wire.RotateRequest request
 ) {
   (peer, base) = _linkOf(State.get(), call)
-  Encapsulated(secret, ciphertext) = match MlKem.parse(request.kemPublicKey) {
-    Some(key) -> Secrets.secretFor(key),
-    None -> Calls.refuse(InvalidArgument, "the key is not an ML-KEM-768 encapsulation key")
-  }
+  Encapsulated(secret, ciphertext) = Secrets.secretFor(request.kemPublicKey)
   number = Num.fromInt(Random.between(1, Bounded.maximum()))
   key = EdgeLink.rotated(base, secret)
   _setRotation(peer, Agreed(number, key, expires = Time.add(call.now, patience)))

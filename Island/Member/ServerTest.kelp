@@ -5,67 +5,57 @@ import Island.EdgeCall (EdgeAccess)
 import Island.Member.Away (Access)
 import Island.Member.Node (OwnKeys)
 import Island.Member.Server
+import Island.Member.Step (News)
 import Island.Member.TestIsland
 import Island.PairMessage
 import Island.TestKeys
 import Island.TestWireGuard
 import Island.Wire
-import Lib.Ip (Endpoint)
+import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem
 import Lib.Rpc (Address, Listen, Route, Security, SourcePort, Target)
 import Lib.WireGuard (Device, Peer, WireGuard)
 import Lib.X25519 (PublicKey)
 import Std.Log (Log)
-import Std.Random (Random)
 import Std.Task
 import Std.Time (Clock)
-import Std.UInt16
 
 aMemberPairsWithHomeAndDialsANeighbour[Test, Go, Async]() {
-  port = Random.run(() -> Random.between(20000, 60000))
-  local = Endpoint(
-    ip = TestKeys.found(Ip.parse("127.0.0.1")),
-    port = TestKeys.found(UInt16.fromInt(port))
-  )
-  neighbour = Task.race(
-    () -> {
-      _ = try(() -> Rpc.serve(Plain(local), Rpc.defaults, played))
-      unreachable("the played island stopped")
-    },
-    () -> dialled(local)
-  )
+  local = TestKeys.found(Ip.parse("127.0.0.1"))
+  listen = Plain(Endpoint(ip = local, port = 0))
+  served = try(() -> Rpc.serve(listen, Rpc.defaults, played, (address) -> dialled(local, address)))
+  neighbour = match served {
+    Ok(peer) -> peer,
+    Err(error) -> unreachable(Rpc.errorMessage(error))
+  }
   Test.assertEqual(Some(TestIsland.endpoint("192.168.7.22:51820")), neighbour.endpoint)
   // Nothing goes there straight before it answered.
   Test.assertEqual([], neighbour.allowed)
 }
 
 // Device 10 on the network 192.168.7.0/24, until its WireGuard has a peer that nobody configured.
-Peer dialled[Go, Async](Endpoint local) {
+Peer dialled[Go, Async](Ip local, Address address) {
+  port = match address {
+    Host(port, ...) -> port,
+    Socket(_) -> unreachable("the played island has a port")
+  }
   device = TestIsland.wireGuard(10)
   access = Access(
-    home = local.ip,
-    port = local.port,
-    edge = Some(EdgeAccess(
-      address = local.ip,
-      port = local.port,
-      security = Plaintext,
-      base = TestKeys.sharedKey(10)
-    )),
-    enrolment = Some(Target(
-      address = Host(host = "127.0.0.1", port = local.port),
-      security = Plaintext,
-      source = AnyPort
-    ))
+    home = local,
+    port,
+    edge =
+      Some(EdgeAccess(address = local, port, security = Plaintext, base = TestKeys.sharedKey(10))),
+    enrolment = Some(Target(address, security = Plaintext, source = AnyPort))
   )
-  networks = (fn[Async](Array<Ip.Ip>) send) -> {
-    send([TestKeys.found(Ip.parse("192.168.7.21"))])
+  networks = (fn[Async](News) send) -> {
+    send(NetworkChanged([TestKeys.found(Ip.parse("192.168.7.21"))]))
     Task.sleep(Time.hours(1))
   }
   (peer, _) = runState(device.peers, () -> Task.race(
     () -> {
-      outcome = try(() ->
-        pretending(() -> Server.run(TestIsland.member(10), device, access, "island", [], networks))
-      )
+      outcome = try(() -> pretending(() ->
+        Server.run(TestIsland.member(10), device, access, "island", [], [networks])
+      ))
       unreachable("the member stopped: ${outcome == Ok(None)}")
     },
     () -> newPeer(400)
@@ -126,7 +116,7 @@ Array<Route<[]>> played = [
 ]
 
 Wire.PairResponse answered[Go](Int device, Wire.PairRequest request) {
-  offer = TestKeys.found(PairMessage.fromRequest(TestIsland.keyOf(10), request))
+  offer = PairMessage.fromRequest(TestIsland.keyOf(10), request)
   (response, _) = TestIsland.answerOf(device, offer)
   response
 }

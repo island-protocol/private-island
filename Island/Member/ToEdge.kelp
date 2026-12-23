@@ -38,6 +38,14 @@ rejoined[State<Node>, Errands, Log](Instant now) {
   Log.info("rejoined the edge on the base key", [])
 }
 
+/// Starts the link afresh on the key it has, unless a rejoin is about to. The edge takes no two
+/// handshakes within a fiftieth of a second, and would drop the second.
+restart[State<Node>](Instant now) {
+  if !Node.isBusy(State.get(), Rejoining) {
+    Node.changeEdge((edge) -> EdgeSide(...edge, restarts = Restarts.restarted(edge.restarts, now)))
+  }
+}
+
 /// What follows from a look at the link. `hasNews` says that it handshook or moved, `wentSilent` that
 /// it just fell silent.
 look[State<Node>, Errands, OwnKeys, Log](Bool hasNews, Bool wentSilent, Instant now) {

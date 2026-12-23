@@ -20,13 +20,26 @@ let
       "run"
       "invite"
       "revoke"
+      "locks"
+      "network"
+      "kem-keygen"
+      "offer-recovery"
+      "install"
     ];
     home.island-agent = [
       "run"
       "drain"
+      "install"
     ];
     member.island = [ "follow" ];
     machine.island = [ "machine" ];
+    commands.island = [
+      "join"
+      "roster"
+      "network"
+      "lock-keygen"
+    ];
+    ssh.island = [ "ssh" ];
     desktop.island = [ "tunneld" ];
   };
 
@@ -39,6 +52,7 @@ let
         "coordinator"
         "home"
         "member"
+        "commands"
       ];
     };
     lan-direct = {
@@ -48,6 +62,7 @@ let
         "coordinator"
         "home"
         "member"
+        "commands"
       ];
     };
     lan-machine = {
@@ -56,7 +71,9 @@ let
       parts = [
         "coordinator"
         "home"
+        "member"
         "machine"
+        "commands"
       ];
     };
     nat-direct = {
@@ -66,12 +83,17 @@ let
         "coordinator"
         "home"
         "member"
+        "commands"
       ];
     };
     ssh = {
       file = "ssh-vm-test.nix";
       check = "island-ssh-vm";
-      parts = [ "home" ];
+      parts = [
+        "home"
+        "ssh"
+        "commands"
+      ];
     };
     tunneld = {
       file = "tunneld-vm-test.nix";
@@ -121,7 +143,16 @@ let
     in
     (checks.content or checks).${test.check};
 in
-lib.concatMapAttrs (
+lib.optionalAttrs
+  (lib.all isThere [
+    "coordinator"
+    "home"
+    "commands"
+  ])
+  {
+    install = import ./install-vm-test.nix { inherit packages pkgs private-island; };
+  }
+// lib.concatMapAttrs (
   name: test:
   let
     there = lib.intersectLists test.parts written;

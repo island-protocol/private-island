@@ -9,7 +9,7 @@ import Lib.Hex
 import Lib.Key (Key)
 import Lib.MlDsa
 import Std.Bytes (Bytes)
-import Std.Json (FromJson, JsonError)
+import Std.Json (FromJson, JsonError, ToJson)
 
 type LockKey(Ed25519.PublicKey ed25519, MlDsa.PublicKey mlDsa, String name, Role role)
 
@@ -83,21 +83,19 @@ Option<Fingerprint> parseFingerprint(String text) {
 }
 
 Wire.LockKey toWire(LockKey key) {
-  Wire.LockKey(
-    ed25519 = Ed25519.toBytes(key.ed25519),
-    mlDsa = MlDsa.toBytes(key.mlDsa),
-    name = key.name,
-    recovery = key.role == Recovery
-  )
+  LockKey(ed25519, mlDsa, name, role) = key
+  Wire.LockKey(ed25519, mlDsa, name, recovery = role == Recovery)
+}
+
+LockKey fromWire(Wire.LockKey wire) {
+  Wire.LockKey(ed25519, mlDsa, name, recovery) = wire
+  LockKey(ed25519, mlDsa, name, role = if recovery { Recovery } else { Device })
 }
 
 /// `None` when a half does not have the length of one.
-Option<LockKey> fromWire(Wire.LockKey wire) {
-  match (Ed25519.parse(wire.ed25519), MlDsa.parse(wire.mlDsa)) {
-    (Some(ed25519), Some(mlDsa)) -> {
-      role = if wire.recovery { Recovery } else { Device }
-      Some(LockKey(ed25519, mlDsa, name = wire.name, role))
-    },
+Option<LockKey> fromHalves(Bytes ed25519, Bytes mlDsa, String name, Role role) {
+  match (Ed25519.parse(ed25519), MlDsa.parse(mlDsa)) {
+    (Some(edKey), Some(dsaKey)) -> Some(LockKey(ed25519 = edKey, mlDsa = dsaKey, name, role)),
     else -> None
   }
 }
@@ -113,13 +111,27 @@ Bool isSigned(LockKey key, Bytes message, Signature signature) {
 type _Written(String name, String ed25519, String mlDsa, Option<Bool> recovery)
 
 /// As configurations write a key, with its halves in base64.
+instance ToJson<LockKey> {
+  toJson(key, options) {
+    ToJson.toJson(
+      _Written(
+        name = key.name,
+        ed25519 = Base64.encode(Ed25519.toBytes(key.ed25519)),
+        mlDsa = Base64.encode(MlDsa.toBytes(key.mlDsa)),
+        recovery = Some(key.role == Recovery)
+      ),
+      options
+    )
+  }
+}
+
 instance FromJson<LockKey> {
   fromJson(value, options) {
     _Written(name, ed25519, mlDsa, recovery) = FromJson.fromJson(value, options)
+    role = if getOr(recovery, False) { Recovery } else { Device }
     key = match (Base64.decode(ed25519), Base64.decode(mlDsa)) {
-      (Some(edBytes), Some(dsaBytes)) -> fromWire(
-        Wire.LockKey(ed25519 = edBytes, mlDsa = dsaBytes, name, recovery = getOr(recovery, False))
-      ),
+      (Some(edBytes), Some(dsaBytes)) -> fromHalves(edBytes, dsaBytes, name, role),
+
       else -> None
     }
     orFail(key, JsonMismatch(path = "", message = "expected a lock key"))

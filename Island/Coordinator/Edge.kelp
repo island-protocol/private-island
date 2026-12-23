@@ -7,11 +7,11 @@
 import Island.Approval (Approved, SignedRoster, Trust)
 import Island.Calls (Callers, Ticket)
 import Island.Code (Code)
+import Island.Digest (NetworkDigest)
 import Island.Invitations (Invitations)
 import Island.LockKey (LockKey)
 import Island.Name (Name)
 import Island.Network (Network)
-import Island.Roster (NetworkDigest)
 import Island.Streams (Streams)
 import Island.Wire
 import Lib.Ip (Endpoint, Ip)
@@ -26,7 +26,6 @@ import Std.Set (Set)
 import Std.SortedMap (SortedMap)
 import Std.Time (Instant)
 
-///
 /// This is the truth, and the database and the edge's WireGuard follow it (`Island.Coordinator.Store`
 /// and `Island.Coordinator.Peers`).
 type Edge(

@@ -1,0 +1,169 @@
+/// The helper over a real socket, with files in a real folder, for a system that only remembers.
+
+import Island.Desktop.Config (Config)
+import Island.Desktop.Folder
+import Island.Desktop.Helper (Files, Secrets, Settings, Tunnel, Work)
+import Island.Desktop.Message
+import Island.Desktop.Unguessable
+import Island.Desktop.Server (Outside, Process, System)
+import Island.Desktop.TestHelper
+import Lib.Ip
+import Lib.LocalSocket (Connection, SocketError)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Log (Log)
+import Std.Map
+import Std.String
+import Std.Task
+import Std.Time (Clock)
+
+aConfigurationIsAppliedAndAWatcherLearnsOfIt[Test, Go, Async]() {
+  (first, applied, news) = served((path) -> connected(path, (watcher) -> {
+    first = [asked(watcher, "{\"call\":\"watch\"}"), heard(watcher)]
+    applied = connected(path, (app) -> asked(app, TestHelper.applyCall))
+    (first, applied, [heard(watcher), heard(watcher)])
+  }))
+  Test.assertEqual(
+    ["{\"reply\":\"watching\"}", "{\"event\":\"state\",\"state\":\"disconnected\"}"],
+    first
+  )
+  Test.assertEqual("{\"reply\":\"applied\",\"started\":true}", applied)
+  Test.assert(Array.contains(news, "{\"event\":\"state\",\"state\":\"connected\"}"))
+  Test.assert(
+    Foldable.any(news, (line) -> String.contains(line, " tunnel tunnel: started: 2 peers"))
+  )
+}
+
+endpointsThatAreNamesAreFoundFirst[Test, Go, Async]() {
+  known =
+    served((path) -> connected(path, (app) -> asked(app, TestHelper.applyCallTo("home.example"))))
+  unknown = served((path) ->
+    connected(path, (app) -> asked(app, TestHelper.applyCallTo("nowhere.example")))
+  )
+  Test.assertEqual("{\"reply\":\"applied\",\"started\":true}", known)
+  Test.assertEqual(
+    "{\"reply\":\"error\",\"code\":\"tunnel\",\"message\":\"nowhere.example has no address\"}",
+    unknown
+  )
+}
+
+aLockKeySignsOnlyWhenItsOwnerConfirms[Test, Go, Async]() {
+  signing = (String reason) ->
+    "{\"call\":\"lockSign\",\"message\":\"AAE=\",\"reason\":\"${reason}\"}"
+  answers = served((path) -> connected(path, (app) -> {
+    before = asked(app, signing("Admit laptop"))
+    made = asked(app, "{\"call\":\"lockCreate\"}")
+    [before, made, asked(app, signing("Admit laptop")), asked(app, signing("Remove phone"))]
+  }))
+  Test.assertEqual(
+    [
+      "\"code\":\"nolock\"",
+      "\"reply\":\"lock\"",
+      "\"reply\":\"signature\"",
+      "\"code\":\"cancelled\""
+    ],
+    Array.filterMap(Array.zip(answers, answers), ((answer, _)) -> Foldable.find(
+      [
+        "\"code\":\"nolock\"",
+        "\"reply\":\"lock\"",
+        "\"reply\":\"signature\"",
+        "\"code\":\"cancelled\""
+      ],
+      (part) -> String.contains(answer, part)
+    ))
+  )
+}
+
+whatDoesNotReadIsRefusedAndTheConnectionGoesOn[Test, Go, Async]() {
+  answers = served((path) -> connected(path, (app) ->
+    [asked(app, "{\"call\":\"format\"}"), asked(app, "{\"call\":\"wanted\"}")]
+  ))
+  Test.assert(match answers {
+    [refused, "{\"reply\":\"wanted\",\"on\":true}"] ->
+      String.contains(refused, "\"code\":\"request\""),
+    else -> False
+  })
+}
+
+aMessageAboveTheLimitEndsTheConnection[Test, Go, Async]() {
+  answer = served((path) -> connected(path, (app) -> {
+    _ = LocalSocket.send(app, Bytes.fromArray([0x7F, 0xFF, 0xFF, 0xFF]))
+    LocalSocket.receive(app, 1)
+  }))
+  Test.assertEqual(None, answer)
+}
+
+// ---------------------------------------------------------------------------
+
+String asked[Go, Async](Connection connection, String request) {
+  _ = LocalSocket.send(connection, Message.framed(Bytes.fromString(request)))
+  heard(connection)
+}
+
+String heard[Go, Async](Connection connection) {
+  match Monad.flatMap(Message.receive(connection), String.fromBytes) {
+    Some(text) -> text,
+    None -> unreachable("the helper closed the connection")
+  }
+}
+
+a connected[Go, Async](String path, a fn[Go, Async](Connection) action) {
+  match try(() -> LocalSocket.connect(path, action)) {
+    Ok(result) -> result,
+    Err(error) -> unreachable(LocalSocket.errorMessage(error))
+  }
+}
+
+// Runs the action with the socket of a helper that has just started.
+a served[Go, Async](a fn[Go, Async](String) action) {
+  done = try(() -> File.temporary((folder) -> {
+    socket = "${folder}/tunnel.sock"
+    Task.race(
+      () -> {
+        config = Config(...Config.usual, socket, group = "no-such-group", state = folder)
+        stopped = try(() -> pretending(folder, () -> Server.run(config, TestHelper.settings, [])))
+        unreachable("the helper stopped: ${stopped}")
+      },
+      () -> {
+        waitFor(socket)
+        action(socket)
+      }
+    )
+  }))
+  match done {
+    Ok(result) -> result,
+    Err(error) -> unreachable(File.errorMessage(error))
+  }
+}
+
+waitFor[Go, Async](String path) {
+  if try(() -> File.info(path)) == Ok(None) {
+    Task.sleep(Time.milliseconds(5))
+    waitFor(path)
+  }
+}
+
+// The interface has the peers of the tunnel that was started last. The owner of the lock key confirms
+// one reason.
+a pretending[Go, r](String folder, a fn[System, Outside, Files, Secrets, Clock, Log, r]() action) {
+  (result, _) = runState(None, () -> Time.runClock(() -> Unguessable.run(() ->
+    Folder.run(folder, () -> match action() {
+      System.interface() -> Ok(State.get()),
+      System.perform(work) -> {
+        match work {
+          Start(tunnel, ...) -> State.update((_) -> Some(TestHelper.interfaceOf(tunnel, None))),
+          Stop(_) -> State.update((_) -> None),
+          NamesToHome(_) | NamesToNetwork(...) -> ()
+        }
+        Ok(())
+      },
+      Outside.process(number) -> Some(Process(number, started = 1)),
+      Outside.confirm(_, _, reason) ->
+        if reason == "Admit laptop" { Ok(()) } else { Err("the owner did not confirm") },
+      Outside.locate(host) -> if host == "home.example" { Ip.parse("192.0.2.1") } else { None },
+      Log.write(_, _, _) -> ()
+    })
+  )))
+  result
+}

@@ -13,7 +13,9 @@ import Island.PairMessage
 import Island.Pool (Pool)
 import Island.Roster (Policy)
 import Island.TestKeys
+import Island.TestServer
 import Island.Wire
+import Lib.Command (CommandError, Commands)
 import Lib.Http (Http, HttpError)
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key
@@ -102,7 +104,7 @@ a visiting[Go, Async](a fn[Go, Async, State<Array<Peer>>](Target, String) action
         unreachable("home stopped by itself")
       },
       () -> {
-        waitFor(target, 200)
+        TestServer.waitFor(target)
         action(target, folder)
       }
     ))
@@ -150,7 +152,7 @@ serve[Go, Async, State<Array<Peer>>](String folder, UInt16 port) {
 
 a pretending[Go, State<Array<Peer>>, r](
   SigningKey signing,
-  a fn[WireGuard, Secrets, Http, Clock, Log, r]() action
+  a fn[WireGuard, Secrets, Http, Commands, Clock, Log, r]() action
 ) {
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 51820, peers = State.get())),
@@ -159,22 +161,9 @@ a pretending[Go, State<Array<Peer>>, r](
     Secrets.secretFor(key) -> MlKem.encapsulate(key),
     Secrets.sign(message) -> Signing.sign(signing, message),
     Http.send(_) -> Err(HttpNoAnswer(message = "no network here")),
+    Commands.run(_) -> Err(CommandNotFound(program = "ssh-keygen")),
     Log.write(_, _, _) -> ()
   })
-}
-
-waitFor[Go, Async](Target target, Int tries) {
-  answered = try(() -> Rpc.connect(target, (connection) ->
-    Rpc.call(connection, Wire.hubCurrent, Wire.CurrentRequest, options)
-  ))
-  match answered {
-    Ok(_) -> (),
-    Err(error) -> {
-      if tries == 0 { unreachable(Rpc.errorMessage(error)) }
-      Task.sleep(Time.milliseconds(20))
-      waitFor(target, tries - 1)
-    }
-  }
 }
 
 a asked[Go, Async, r](Target target, a fn[Go, Async, Fail<RpcError>, r](Connection) question) {
@@ -200,5 +189,4 @@ Person ada = Person(...TestHome.person(10, "Ada"), address = here)
 
 Ip here = TestKeys.found(Ip.parse("127.0.0.1"))
 
-Options options =
-  Options(deadline = Some(Time.seconds(5)), headers = Empty.empty(), message = 1024 * 1024)
+Options options = Options(...Rpc.usual, deadline = Some(Time.seconds(5)))

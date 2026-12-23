@@ -7,6 +7,9 @@ import Island.Home.Home (Job)
 import Island.Home.Step (News)
 import Island.RosterMessage
 import Island.Wire
+import Island.Ssh.Authority
+import Island.Ssh.Keygen (KeygenError)
+import Lib.Command (Commands)
 import Lib.Http (Http)
 import Lib.Ip (Ip)
 import Lib.MlKem
@@ -22,12 +25,13 @@ import Std.Time (Duration)
 Duration silence = Time.seconds(75)
 
 /// How long a service may take to say home's address.
-Duration perService = Time.seconds(10)
+Duration patience = Time.seconds(10)
 
 /// Does a job and sends what comes of it.
-perform[Go, Async, Http, Log](
+perform[Go, Async, Http, Commands, Log](
   EdgeAccess edge,
   Array<String> addressSources,
+  String sshFolder,
   fn[Async](News) send,
   Job job
 ) {
@@ -51,7 +55,15 @@ perform[Go, Async, Http, Log](
         Err(error) -> send(NotPublished(reason = Rpc.errorMessage(error)))
       }
     },
-    AskAddress -> send(AddressAnswered(Task.all(addressSources, 4, _addressFrom)))
+    AskAddress -> send(AddressAnswered(Task.all(addressSources, 4, _addressFrom))),
+    SignCertificate(ticket, order, hosts) -> {
+      outcome = _keygen(() -> Authority.sign(sshFolder, order, hosts))
+      send(CertificateSigned(ticket, id = order.id, outcome))
+    },
+    ListRevoked(ticket, wanted) -> {
+      outcome = _keygen(() -> Authority.list(sshFolder, wanted.serials, wanted.hosts))
+      send(RevokedListed(ticket, wanted, outcome))
+    }
   }
 }
 
@@ -79,7 +91,7 @@ String _untilSilent[Async](Chan<()> spoken) {
 
 News _newKey[Go, Async](EdgeAccess edge) {
   (key, publicKey) = MlKem.oneTime()
-  request = Wire.RotateRequest(kemPublicKey = MlKem.toBytes(publicKey))
+  request = Wire.RotateRequest(kemPublicKey = publicKey)
   match try(() -> EdgeCall.ask(edge, Wire.islandRotate, request)) {
     Ok(response) -> match MlKem.open(key, response.kemCiphertext) {
       Some(agreed) -> KeyAgreed(number = response.rotation, secret = agreed),
@@ -110,7 +122,7 @@ _handOver[Go, Async, Log](EdgeAccess edge, Array<SignedRoster> newer, Array<Sign
     Foldable.forEach(newer, (signed) -> {
       request = Wire.SignRequest(roster = Some(RosterMessage.toWire(signed)))
       _ = EdgeCall.ask(edge, Wire.islandSign, request)
-      Log.info("handed the edge roster version ${signed.roster.version}", [])
+      Log.info("the edge follows roster version ${signed.roster.version} now", [])
     })
     Foldable.forEach(older, (signed) -> {
       request = Wire.KeepRequest(roster = Some(RosterMessage.toWire(signed)))
@@ -121,6 +133,14 @@ _handOver[Go, Async, Log](EdgeAccess edge, Array<SignedRoster> newer, Array<Sign
   match outcome {
     Ok(()) -> (),
     Err(error) -> Log.info("the edge did not take a roster: ${Rpc.errorMessage(error)}", [])
+  }
+}
+
+// What `ssh-keygen` made, or why not, in words for the log.
+Result<String, a> _keygen[r](a fn[Fail<KeygenError>, r]() action) {
+  match try(action) {
+    Ok(made) -> Ok(made),
+    Err(error) -> Err(Keygen.errorMessage(error))
   }
 }
 
@@ -142,7 +162,7 @@ Option<Ip> _addressFrom[Go, Async, Http](String source) {
 
 Option<String> _fetched[Async, Http](String url) {
   request = Http.Request(method = Http.Get, url, headers = Empty.empty(), body = Empty.empty())
-  match Task.timeout(perService, () -> Http.send(request)) {
+  match Task.timeout(patience, () -> Http.send(request)) {
     Some(Ok(response)) if response.status == 200 -> String.fromBytes(response.body),
     else -> None
   }

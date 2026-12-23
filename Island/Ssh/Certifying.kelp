@@ -1,0 +1,67 @@
+/// What home answers when a device or a machine asks for an SSH certificate, or for the list of those
+/// that count no more.
+///
+/// Only the address of the call counts, which its tunnel proves. A machine is shared by its users,
+/// so only root speaks for it: its calls come from a port below 1024.
+
+import Island.Ssh.Ledger (Ledger)
+import Island.SshIdentity (Holder, Issued, Standing)
+import Island.Name
+import Island.Wire (CertificateKind)
+import Lib.Ip (Endpoint)
+import Lib.Ssh (Kind, PublicKey)
+import Std.Time (Instant)
+
+/// A certificate to be signed.
+type Order(
+  UInt64 serial,
+  PublicKey key,
+  Kind kind,
+  Array<String> principals,
+  /// What logs call the certificate: `laptop/12`.
+  String id,
+  Instant validFrom,
+  Instant validUntil
+)
+
+/// Decides about a call of `Hub.Certify`. `None` is a refusal, which reads the same whatever was
+/// wrong. An order is in the ledger before it is signed, so that no two have the same serial and
+/// none is signed that could not be revoked.
+(Option<Order>, Ledger) order(
+  Ledger ledger,
+  Array<Holder> holders,
+  String domain,
+  Endpoint from,
+  Wire.CertifyRequest request,
+  Instant now
+) {
+  match (holderAt(holders, from), _kindOf(request.kind), Ssh.parse(request.publicKey)) {
+    (Some(holder), Some(kind), Some(key)) if holder.standing == Device || from.port < 1024 ->
+      match SshIdentity.principals(holder, kind, domain) {
+        Some(principals) -> {
+          serial = Ledger.nextSerial(ledger)
+          (validFrom, validUntil) = SshIdentity.validity(now)
+          issued = Issued(serial, holder = holder.key, kind, principals, validUntil)
+          id = "${Name.formatLabel(holder.name)}/${serial}"
+          order = Order(serial, key, kind, principals, id, validFrom, validUntil)
+          (Some(order), Ledger.enter(ledger, issued, now))
+        },
+        None -> (None, ledger)
+      },
+    else -> (None, ledger)
+  }
+}
+
+/// Who calls, `None` for whom the island certifies as nobody. Such a caller does not get the
+/// revocation list either.
+Option<Holder> holderAt(Array<Holder> holders, Endpoint from) {
+  Foldable.find(holders, (holder) -> holder.address == from.ip)
+}
+
+Option<Kind> _kindOf(CertificateKind kind) {
+  match kind {
+    CertificateKindUser -> Some(User),
+    CertificateKindHost -> Some(Host),
+    else -> None
+  }
+}

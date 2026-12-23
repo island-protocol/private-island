@@ -1,20 +1,21 @@
 /// Following the chain of rosters: where it starts, and what comes next.
 
 import Island.Approval (Approved, Refusal, SignedRoster, Trust)
+import Island.Digest (RosterDigest)
 import Island.LockKey (LockKey)
 import Island.Network (Network)
 import Island.Pool (Pool)
-import Island.Roster (Policy, RosterDigest)
-import Island.RosterMessage (MessageError)
+import Island.Roster (Policy)
+import Island.RosterMessage
 import Island.Wire
 import Lib.Ip (Ip)
+import Lib.Protobuf (ProtobufError)
 import Lib.X25519 (PublicKey)
-import Std.Bytes
 import Std.Json (JsonError)
 import Std.Set
 
 /// Why a roster does not become the next of the chain.
-type NotTaken = Malformed(MessageError) | Refused(Refusal)
+type NotTaken = Malformed(ProtobufError) | Refused(Refusal)
 
 /// What the operator of a machine without a network descriptor pins, `--trust`.
 type Pinned(Trust trust, Ip hubAddress, UInt16 hubPort)
@@ -68,8 +69,8 @@ Approved take[Fail<NotTaken>](Trust trust, Option<Approved> held, Wire.SignedRos
   match held {
     Some(approved) if approved.signed.bytes == message.roster -> approved,
     else -> {
-      SignedRoster signed = mapError(() -> RosterMessage.fromWire(message), Malformed)
-      mapError(() -> Approval.approve(trust, held, signed), Refused)
+      SignedRoster signed = mapError(Malformed, () -> RosterMessage.fromWire(message))
+      mapError(Refused, () -> Approval.approve(trust, held, signed))
     }
   }
 }

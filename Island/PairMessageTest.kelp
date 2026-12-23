@@ -10,25 +10,18 @@ import Std.Time
 
 anOfferArrivesAsItWasMade[Test, Go]() {
   offer = made()
-  Test.assert(PairMessage.fromRequest(offer.from, PairMessage.toRequest(offer)) == Some(offer))
+  Test.assert(PairMessage.fromRequest(offer.from, PairMessage.toRequest(offer)) == offer)
 }
 
 anOfferArrivesThroughTheEdge[Test, Go]() {
   offer = made()
-  request = PairMessage.toRequest(offer)
-  relayed = Wire.PairOffer(
-    offer = 5,
-    fromKey = X25519.format(offer.from),
-    kemPublicKey = request.kemPublicKey,
-    proof = request.proof,
-    issuedUnix = request.issuedUnix
-  )
-  Test.assert(PairMessage.relayedTo(offer.to, relayed) == Some(offer))
+  Test.assert(PairMessage.relayedTo(offer.to, relayed(offer)) == Some(offer))
 }
 
 anOfferWithoutAKeyIsNone[Test, Go]() {
-  request = Wire.PairRequest(...PairMessage.toRequest(made()), kemPublicKey = Bytes.fromArray([1]))
-  Test.assert(PairMessage.fromRequest(TestKeys.publicKey(10), request) == None)
+  offer = made()
+  short = Wire.PairOffer(...relayed(offer), kemPublicKey = Bytes.fromArray([1]))
+  Test.assert(PairMessage.relayedTo(offer.to, short) == None)
 }
 
 anAnswerArrivesWithHomesSignature[Test]() {
@@ -37,6 +30,16 @@ anAnswerArrivesWithHomesSignature[Test]() {
   Test.assertEqual(
     (answer, signature),
     PairMessage.fromResponse(PairMessage.toResponse(answer, Some(signature)))
+  )
+}
+
+Wire.PairOffer relayed(Offer offer) {
+  Wire.PairOffer(
+    offer = 5,
+    fromKey = X25519.format(offer.from),
+    kemPublicKey = MlKem.toBytes(offer.kem),
+    proof = offer.proof,
+    issuedUnix = Time.toUnix(offer.issued)
   )
 }
 

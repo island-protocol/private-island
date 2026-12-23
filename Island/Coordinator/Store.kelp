@@ -3,10 +3,10 @@
 
 import Island.Approval (Approved, SignedRoster)
 import Island.Coordinator.Edge (Descriptors, Edge, Enrolled, LockKeyOwner, Settings)
+import Island.Digest (NetworkDigest)
 import Island.LockKey (LockKey)
 import Island.Name
-import Island.Roster (NetworkDigest)
-import Island.RosterMessage (MessageError)
+import Island.RosterMessage
 import Island.Wire
 import Lib.Ip
 import Lib.Key (Key)
@@ -188,14 +188,14 @@ Enrolled _enrolled[Fail<StoreError>](_Member row) {
 
 SignedRoster _roster[Fail<StoreError>](Bytes bytes) {
   Wire.SignedRoster wire =
-    mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Damaged(table = "rosters"))
-  mapError(() -> RosterMessage.fromWire(wire), (MessageError _) -> Damaged(table = "rosters"))
+    mapError((ProtobufError _) -> Damaged(table = "rosters"), () -> Protobuf.decode(bytes))
+  mapError((ProtobufError _) -> Damaged(table = "rosters"), () -> RosterMessage.fromWire(wire))
 }
 
 LockKey _lockKey[Fail<StoreError>](Bytes bytes) {
   Wire.LockKey wire =
-    mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Damaged(table = "lock_offers"))
-  _read(LockKey.fromWire(wire), "lock_offers")
+    mapError((ProtobufError _) -> Damaged(table = "lock_offers"), () -> Protobuf.decode(bytes))
+  LockKey.fromWire(wire)
 }
 
 Bytes _ownerBytes(LockKeyOwner owner) {
@@ -218,5 +218,5 @@ a _read[Fail<StoreError>](Option<a> value, String table) {
 }
 
 a _unavailable[Fail<StoreError>, r](a fn[Fail<SqliteError>, r]() action) {
-  mapError(action, Unavailable)
+  mapError(Unavailable, action)
 }

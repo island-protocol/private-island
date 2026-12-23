@@ -1,12 +1,17 @@
 /// The network descriptor as its operator writes it: `deployment.json`, which the app's builds use
 /// too. Keys are base64, digests hexadecimal, and the certificate is a PEM file's text.
 
+import Island.LockKey (LockKey)
 import Island.Network (Network, NetworkError)
+import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
 import Lib.Hex
+import Lib.Ip (Ip)
+import Lib.X25519
 import Std.Array
-import Std.Bytes (Bytes)
+import Std.Bytes (Binary, Bytes)
+import Std.File
 import Std.Json (JsonError)
 import Std.String
 
@@ -14,38 +19,48 @@ type DeploymentError = NotJson(JsonError) | Unusable(NetworkError)
 
 type _Deployment(
   String host,
-  UInt32 port,
+  UInt16 port,
   String certificate,
-  String hubKey,
-  String hubAddress,
-  String edgeKey,
-  String edgeAddress,
+  X25519.PublicKey hubKey,
+  Ip hubAddress,
+  X25519.PublicKey edgeKey,
+  Ip edgeAddress,
   Option<String> edgeName,
-  UInt32 edgePort,
+  UInt16 edgePort,
   UInt32 prefix,
-  UInt32 coordinatorPort,
+  UInt16 coordinatorPort,
   String edgeKem,
   _Signing hubSigning,
-  String poolFirst,
-  String poolLast,
+  Ip poolFirst,
+  Ip poolLast,
   Option<Array<_Machine>> machines,
-  Option<Array<_LockKey>> lockKeys,
+  Option<Array<LockKey>> lockKeys,
   Option<UInt64> minRosterVersion,
-  Option<UInt32> deliverPort,
+  Option<UInt16> deliverPort,
   Option<String> rosterDigest,
   Option<String> previous
 )
 
 type _Signing(String ed25519, String mlDsa)
 
-type _Machine(Option<String> name, String address, String publicKey)
-
-type _LockKey(String name, String ed25519, String mlDsa, Option<Bool> recovery)
+type _Machine(Option<String> name, Ip address, X25519.PublicKey publicKey)
 
 /// The network that a `deployment.json` describes.
 Network parse[Fail<DeploymentError>](String text) {
-  _Deployment deployment = mapError(() -> Json.decode(text), NotJson)
-  mapError(() -> Network.fromWire(_toWire(deployment)), Unusable)
+  _Deployment deployment = mapError(NotJson, () -> Json.decode(text))
+  mapError(Unusable, () -> Network.fromWire(_toWire(deployment)))
+}
+
+/// The network in a file, as its operator writes it or as `island join` saves it.
+Network load[Go, Fail<Trouble>](String path) {
+  bytes = Trouble.withFiles(() -> File.readBytes(path))
+  match try(() -> Network.decode(bytes)) {
+    Ok(network) -> network,
+    Err(_) -> {
+      text = orFail(String.fromBytes(bytes), Trouble(words = "${path} is no network descriptor"))
+      Trouble.saying((error) -> "${path}: ${errorMessage(error)}", () -> parse(text))
+    }
+  }
 }
 
 String errorMessage(DeploymentError error) {
@@ -70,23 +85,18 @@ Wire.Network _toWire[Fail<NetworkError>](_Deployment deployment) {
     prefix = deployment.prefix,
     coordinatorPort = deployment.coordinatorPort,
     edgeKem = _base64(deployment.edgeKem, "edgeKem"),
-    hubEd25519 = _base64(deployment.hubSigning.ed25519, "hubSigning.ed25519"),
-    hubMlDsa = _base64(deployment.hubSigning.mlDsa, "hubSigning.mlDsa"),
+    hubEd25519 = _halfOf(deployment.hubSigning.ed25519, "hubSigning.ed25519"),
+    hubMlDsa = _halfOf(deployment.hubSigning.mlDsa, "hubSigning.mlDsa"),
     poolFirst = deployment.poolFirst,
     poolLast = deployment.poolLast,
     machines = Functor.map(getOr(deployment.machines, []), (machine) ->
       Wire.NetworkMachine(...machine, name = getOr(machine.name, ""))
     ),
-    lockKeys = Functor.map(getOr(deployment.lockKeys, []), (key) -> Wire.LockKey(
-      ed25519 = _base64(key.ed25519, "lockKeys"),
-      mlDsa = _base64(key.mlDsa, "lockKeys"),
-      name = key.name,
-      recovery = getOr(key.recovery, False)
-    )),
+    lockKeys = Functor.map(getOr(deployment.lockKeys, []), LockKey.toWire),
     minRosterVersion = getOr(deployment.minRosterVersion, 0),
     deliverPort = getOr(deployment.deliverPort, 740),
-    rosterDigest = _hex(deployment.rosterDigest, "rosterDigest"),
-    previous = _hex(deployment.previous, "previous")
+    rosterDigest = _digest(deployment.rosterDigest, "rosterDigest"),
+    previous = _digest(deployment.previous, "previous")
   )
 }
 
@@ -94,8 +104,18 @@ Bytes _base64[Fail<NetworkError>](String text, String field) {
   orFail(Base64.decode(text), Malformed(field))
 }
 
-Bytes _hex[Fail<NetworkError>](Option<String> text, String field) {
-  orFail(Hex.decode(getOr(text, "")), Malformed(field))
+a _halfOf[Binary<a>, Fail<NetworkError>](String text, String field) {
+  orFail(Binary.fromBytes(_base64(text, field)), Malformed(field))
+}
+
+// An operator may leave a digest out or empty.
+Option<a> _digest[Binary<a>, Fail<NetworkError>](Option<String> text, String field) {
+  match text {
+    None | Some("") -> None,
+    Some(digits) -> Some(
+      orFail(Monad.flatMap(Hex.decode(String.toLower(digits)), Binary.fromBytes), Malformed(field))
+    )
+  }
 }
 
 // The base64 between the lines of dashes, in one piece.

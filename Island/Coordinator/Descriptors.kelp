@@ -9,9 +9,9 @@ import Island.Approval (CarriedNetwork)
 import Island.Calls
 import Island.Coordinator.Edge (Deployment, Descriptors, Edge, Settings)
 import Island.Deployment (DeploymentError)
+import Island.Digest (NetworkDigest)
 import Island.Network (Network)
 import Island.NetworkChange
-import Island.Roster (NetworkDigest)
 import Island.Wire (OfferNetworkRequest, OfferNetworkResponse)
 import Lib.Hex
 import Lib.MlKem
@@ -73,10 +73,7 @@ OfferNetworkResponse offer[State<Edge>, Deployment, Log, Fail<RpcError>](
     Some(network) if Bytes.length(bytes) <= _largest -> network,
     else -> Calls.refuse(InvalidArgument, "not a network descriptor")
   }
-  isKnown = match inForce() {
-    Some(current) -> _saysTheSame(current, network),
-    None -> False
-  }
+  isKnown = Foldable.any(inForce(), (current) -> _saysTheSame(current, network))
   if !isKnown {
     _change((descriptors) -> {
       others = Array.filter(descriptors.offered, (other) -> other != bytes)
@@ -152,10 +149,7 @@ Option<Bytes> _configuredOffer[State<Edge>, Deployment, Log]() {
 }
 
 Bool _saysTheSame(Bytes bytes, Network network) {
-  match read(bytes) {
-    Some(current) -> NetworkChange.isSame(current, network),
-    None -> False
-  }
+  Foldable.any(read(bytes), (current) -> NetworkChange.isSame(current, network))
 }
 
 /// The network in the bytes, `None` when they are none.

@@ -69,10 +69,7 @@ Option<Standing> standingOf(Links links, PublicKey peer) {
 
 /// Whether a handshake is recent enough to carry traffic.
 Bool isFresh(Option<Instant> handshake, Instant now) {
-  match handshake {
-    Some(at) -> now < Time.add(at, silence),
-    None -> False
-  }
+  Foldable.any(handshake, (at) -> now < Time.add(at, silence))
 }
 
 /// Whether a call over the link that failed before could succeed now.

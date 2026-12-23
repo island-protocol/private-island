@@ -1,0 +1,44 @@
+/// The island's WireGuard interface as a server's owner keeps it: in line with its state, and what
+/// the callers are told in line with the interface.
+
+import Island.Calls (Delivery, Told)
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Device, DeviceChange, PeerChange, WireGuard)
+import Std.Array
+import Std.Log (Log)
+
+/// The interface as it is now, `None` and a line in the log when it does not read.
+Option<Device> read[WireGuard, Log](String interface) {
+  match WireGuard.read(interface) {
+    Ok(device) -> Some(device),
+    Err(error) -> {
+      Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
+      None
+    }
+  }
+}
+
+/// Makes the changes. `False` when the kernel refused, which the next look puts right.
+Bool change[WireGuard, Log](String interface, Array<PeerChange> peers) {
+  if Array.isEmpty(peers) {
+    True
+  } else {
+    match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
+      Ok(()) -> True,
+      Err(error) -> {
+        Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
+        False
+      }
+    }
+  }
+}
+
+/// What the callers may be told: no call was a success when the interface is not in line.
+Array<Told> honest(Array<Told> told, Bool isInLine) {
+  Functor.map(told, ((ticket, delivery)) -> match delivery {
+    Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
+    else -> (ticket, delivery)
+  })
+}
+
+RpcError _notInLine = RpcError(status = Internal, message = "WireGuard did not take the change")

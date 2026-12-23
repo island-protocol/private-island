@@ -9,7 +9,7 @@ import Island.EdgeCall (EdgeAccess)
 import Island.Listing (Start)
 import Island.Member.Away (Access)
 import Island.Member.Node (EdgeSettings, Home, OwnKeys, Settings)
-import Island.Member.Server (Networks)
+import Island.Member.Server (Source)
 import Island.Member.Step (NodeMethod)
 import Island.Network (DirectoryKey, Network)
 import Island.Trouble (Trouble)
@@ -70,7 +70,7 @@ type Serving(
 type Working = [Go, Async, WireGuard, OwnKeys, Clock, Log, Fail<Trouble>]
 
 /// Follows home as a member until the program is told to stop.
-follow[Working](Following options, Networks<[Fail<Trouble>]> networks) {
+follow[Working](Following options, Array<Source<[Fail<Trouble>]>> sources) {
   device = _device(options.interface)
   (settings, access) = match options.pins {
     Described(path) -> _described(options, device, _network(path)),
@@ -95,11 +95,11 @@ follow[Working](Following options, Networks<[Fail<Trouble>]> networks) {
       )
     }
   }
-  match (options.pins, _run(settings, device, access, options.interface, [], networks)) {
+  match (options.pins, _run(settings, device, access, options.interface, [], sources)) {
     (Described(path), Some(bytes)) -> {
       _file(() -> File.writePrivate(path, bytes))
       Log.info("the roster names another network descriptor: following it", [])
-      follow(options, networks)
+      follow(options, sources)
     },
     else -> ()
   }
@@ -107,11 +107,11 @@ follow[Working](Following options, Networks<[Fail<Trouble>]> networks) {
 
 /// Takes part as a machine until the program is told to stop. The file of the descriptor stays as
 /// the host wrote it.
-machine[Working](Serving options, Networks<[Fail<Trouble>]> networks) {
-  _machine(options, _network(options.network), networks)
+machine[Working](Serving options, Array<Source<[Fail<Trouble>]>> sources) {
+  _machine(options, _network(options.network), sources)
 }
 
-_machine[Working](Serving options, Network network, Networks<[Fail<Trouble>]> networks) {
+_machine[Working](Serving options, Network network, Array<Source<[Fail<Trouble>]>> sources) {
   device = _keyed(options.interface)
   described = _describedBy(device, network)
   own = described.publicKey
@@ -129,10 +129,10 @@ _machine[Working](Serving options, Network network, Networks<[Fail<Trouble>]> ne
   access = Access(home = network.hub.address, port, edge = None, enrolment = None)
   servers = [(Plain(Endpoint(ip = address, port)), Step.machine)]
   Log.info("taking part in direct links as ${address}, always reachable through the hub", [])
-  match _run(settings, device, access, options.interface, servers, networks) {
+  match _run(settings, device, access, options.interface, servers, sources) {
     Some(bytes) -> {
       Log.info("the roster names another network descriptor: taking part with it", [])
-      _machine(options, _decoded(bytes), networks)
+      _machine(options, _decoded(bytes), sources)
     },
     None -> ()
   }
@@ -144,11 +144,11 @@ Option<Bytes> _run[Working](
   Access access,
   String interface,
   Array<(Listen, Array<NodeMethod>)> servers,
-  Networks<[Fail<Trouble>]> networks
+  Array<Source<[Fail<Trouble>]>> sources
 ) {
   mapError(
-    () -> Server.run(settings, device, access, interface, servers, networks),
-    (RpcError error) -> Trouble(words = "it cannot serve: ${Rpc.errorMessage(error)}")
+    (RpcError error) -> Trouble(words = "it cannot serve: ${Rpc.errorMessage(error)}"),
+    () -> Server.run(settings, device, access, interface, servers, sources)
   )
 }
 
@@ -299,5 +299,5 @@ Option<Device> _withKey(Result<WireGuardError, Device> read) {
 }
 
 a _file[Go, Fail<Trouble>](a fn[Go, Fail<FileError>]() action) {
-  mapError(action, (error) -> Trouble(words = File.errorMessage(error)))
+  mapError((error) -> Trouble(words = File.errorMessage(error)), action)
 }

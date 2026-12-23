@@ -42,11 +42,16 @@ a of[Go, r](Settings settings, a fn[State<Story>, r]() action) {
 /// and has read the roster and the directory.
 a settled[Go, r](Array<(Int, Listing)> others, a fn[State<Story>, r]() action) {
   of(TestIsland.member(10), () -> {
-    comesOnto(0, ["192.168.7.21"])
-    comesBack(0, Rejoining, Done)
+    // Its links have settled when the story begins.
+    comesOnto(-6, ["192.168.7.21"])
+    comesBack(-6, Rejoining, Done)
+    shakes(-6, TestIsland.home)
+    shakes(-6, TestIsland.edge)
+    looks(-5)
+    looks(-1)
     answers(0, HomeKey, TestIsland.home)
-    shakes(1, TestIsland.home)
-    shakes(1, TestIsland.edge)
+    shakes(0, TestIsland.home)
+    shakes(0, TestIsland.edge)
     looks(1)
     members = [10] ++ Functor.map(others, ((device, _)) -> device)
     comesBack(
@@ -96,6 +101,12 @@ looks[State<Story>, Go](Int second) {
 /// It looks once a second, from one time up to another.
 passes[State<Story>, Go](Int from, Int to) {
   Foldable.forEach(Array.range(from, to), looks)
+}
+
+/// The system says that it is awake again.
+awakes[State<Story>, Go](Int second) {
+  _ = happens(second, Happened(Awoke))
+  ()
 }
 
 /// It is on a network with these addresses now.

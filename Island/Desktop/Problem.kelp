@@ -1,0 +1,12 @@
+/// Why the helper does not do what it is asked, as the app tells the cases apart.
+
+type Problem =
+  | Tunnel
+  | Kem
+  | Lock
+  /// This device has no lock key.
+  | Nolock
+  /// The owner did not confirm.
+  | Cancelled
+  /// The request does not read.
+  | Request

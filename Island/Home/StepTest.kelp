@@ -2,6 +2,7 @@
 
 import Island.Home.Directories
 import Island.Home.Home (Home, Job, PairKeys)
+import Island.Home.Pairing
 import Island.Home.Peers
 import Island.Home.Step (News, Outcome)
 import Island.Home.TestHome (Person)
@@ -9,7 +10,7 @@ import Island.Pair
 import Island.PairMessage
 import Island.RosterMessage
 import Island.TestKeys
-import Island.Wire
+import Island.Wire (CertificateKind)
 import Lib.Ip
 import Lib.Key (Key)
 import Lib.MlKem
@@ -19,6 +20,7 @@ import Lib.X25519
 import Std.Array
 import Std.Map
 import Std.SortedMap
+import Std.Time
 
 aRosterMakesMembersAndTheNextOneRemovesThem[Test, Go]() {
   (before, after) = TestHome.with([ada, bob], () -> {
@@ -91,21 +93,18 @@ aKeyThatNoHandshakeFollowsGoesBackAfterThreeMinutes[Test, Go]() {
   Test.assert(late == before)
 }
 
-aHandshakeProvesTheNewKeyUnlessItMayBeOnTheOldOne[Test, Go]() {
-  (first, later) = TestHome.with([ada], () -> {
+aHandshakeProvesTheNewKeyUnlessItWasMadeBeforeTheKernelHadIt[Test, Go]() {
+  (early, later) = TestHome.with([ada], () -> {
     (request, _) = offerOf(ada, 5)
     _ = TestHome.calls(5, ada.address, 2, Wire.hubPair.path, request)
-    look = (Int at, Int handshake) -> {
-      peers = [TestHome.peer(ada.publicKey, Some(handshake))]
-      _ = TestHome.happens(at, TestHome.looked(peers))
-      TestHome.keysOf(ada)
-    }
-    // The kernel may have had the old key when this one was made.
-    first = look(7, 6)
-    _ = look(8, 6)
-    (first, look(127, 126))
+    peersAt = (Int handshake) -> [TestHome.peer(ada.publicKey, Some(handshake))]
+    State.update((home) -> Pairing.placed(home, peersAt(6)))
+    _ = TestHome.happens(7, TestHome.looked(peersAt(6)))
+    early = TestHome.keysOf(ada)
+    _ = TestHome.happens(8, TestHome.looked(peersAt(7)))
+    (early, TestHome.keysOf(ada))
   })
-  Test.assert(first.trial != None && first.proven == None)
+  Test.assert(early.trial != None && early.proven == None)
   Test.assert(later.trial == None && later.proven == Some(later.current))
 }
 
@@ -118,9 +117,9 @@ anOfferThroughTheEdgeStartsThePeerAfresh[Test, Go]() {
     offer = Wire.PairOffer(
       offer = 7,
       fromKey = X25519.format(ada.publicKey),
-      kemPublicKey = made.kemPublicKey,
+      kemPublicKey = MlKem.toBytes(made.kemPublicKey),
       proof = made.proof,
-      issuedUnix = made.issuedUnix
+      issuedUnix = Time.toUnix(made.issuedUnix)
     )
     spoken =
       Wire.WatchPeersResponse(peers = [], roster = None, offers = [offer], earliest = 0, hub = None)
@@ -194,6 +193,58 @@ theEdgeLearnsNoLocalAddressAndNoLastHandshake[Test, Go]() {
   Test.assertEqual("gateway", own.hubName)
   Test.assertEqual([[]], Functor.map(published.seen, (one) -> one.listing.candidates))
   Test.assertEqual(([], [], []), (published.heard, published.homeCandidates, published.services))
+}
+
+onlyRootSpeaksForAMachineAndNobodyForAStranger[Test, Go]() {
+  key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK"
+  request = Wire.CertifyRequest(publicKey = key, kind = CertificateKindUser)
+  path = Wire.hubCertify.path
+  (orders, refusals, serials) = TestHome.with([ada], () -> {
+    edge = TestHome.settings.edge.address
+    asked = [
+      TestHome.callsFrom(1, ada.address, 40000, 1, path, request),
+      TestHome.callsFrom(1, edge, 40000, 2, path, request),
+      TestHome.callsFrom(1, edge, 1023, 3, path, request),
+      TestHome.callsFrom(1, TestHome.stranger, 1023, 4, path, request)
+    ]
+    orders = Monad.flatMap(asked, (outcome) -> Array.filterMap(outcome.jobs, (job) -> match job {
+      SignCertificate(order, ...) -> Some(order),
+      else -> None
+    }))
+    refused = Functor.map(Array.indexed(asked), ((index, outcome)) ->
+      TestHome.refusal(outcome, index + 1) != None
+    )
+    (
+      Functor.map(orders, (order) -> order.principals),
+      refused,
+      Functor.map(orders, (order) -> order.serial)
+    )
+  })
+  Test.assertEqual([["ada"], ["edge"]], orders)
+  Test.assertEqual([False, True, False, True], refusals)
+  Test.assertEqual([1, 2], serials)
+}
+
+aRemovedMembersCertificateIsRevoked[Test, Go]() {
+  key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK"
+  request = Wire.CertifyRequest(publicKey = key, kind = CertificateKindUser)
+  lists = TestHome.with([ada, bob], () -> {
+    ask = (Int second) -> {
+      outcome =
+        TestHome.calls(second, bob.address, second, Wire.hubRevoked.path, Wire.RevokedRequest)
+      Array.filterMap(outcome.jobs, (job) -> match job {
+        ListRevoked(wanted, ...) -> Some(wanted.serials),
+        else -> None
+      })
+    }
+    _ = TestHome.calls(1, ada.address, 1, Wire.hubCertify.path, request)
+    before = ask(2)
+    roster = TestHome.nextRoster(TestKeys.found(State.get().approved).signed, [bob])
+    path = Wire.hubDeliver.path
+    _ = TestHome.calls(3, TestHome.stranger, 3, path, TestHome.delivering(roster))
+    [before, ask(4)]
+  })
+  Test.assertEqual([[[]], [[1]]], lists)
 }
 
 aLimitedMemberIsToldOfItsServicesAndOfNobody[Test, Go]() {

@@ -1,0 +1,146 @@
+/// `island-coordinator install`: the coordinator on a machine without NixOS.
+
+import Island.Commands.Install (Unit)
+import Island.Commands.LockFolder
+import Island.Commands.Operator (Operator)
+import Island.Commands.Options (KeyOption, MachineOption, PeerOption)
+import Island.Coordinator.Config (Written, WrittenEnrolment, WrittenMachine)
+import Island.LockKey (Role)
+import Island.Pool (Pool)
+import Island.Trouble (Trouble)
+import Lib.Command (Commands)
+import Lib.Flags (Detail)
+import Lib.Ip (Ip, Prefix)
+import Lib.X25519
+import Std.Json
+
+type Installing(
+  String interface,
+  Option<Ip> hubAddress,
+  Option<KeyOption> hubKey,
+  Option<Ip> edgeAddress,
+  Option<KeyOption> edgeKey,
+  Option<String> edgeHost,
+  UInt16 edgePort,
+  Array<MachineOption> machine,
+  Int prefix,
+  Option<Ip> poolFirst,
+  Option<Ip> poolLast,
+  Option<String> dns,
+  UInt16 listen,
+  UInt16 agentListen,
+  Option<String> hubPskFile,
+  Ip enrolmentHost,
+  UInt16 enrolmentPort,
+  Bool noTls,
+  Array<String> lockKey,
+  UInt64 minRosterVersion,
+  Option<String> recoveryKey,
+  Option<String> rosterDigest,
+  Option<String> network,
+  Option<Prefix> tunnelAddress,
+  UInt16 listenPort,
+  String privateKeyFile,
+  Array<PeerOption> peer,
+  Bool runtime
+)
+
+Array<Detail> details =
+  Options.installDetails ++
+  [
+    Flags.withDefault("interface", "island", "The WireGuard interface"),
+    Flags.about("hub-address", "The hub's island address"),
+    Flags.about("hub-key", "The hub's WireGuard public key"),
+    Flags.about("edge-address", "This machine's island address"),
+    Flags.about("edge-key", "This machine's WireGuard public key"),
+    Flags.about("edge-host", "This machine's public address, where members reach its WireGuard"),
+    Flags.withDefault("edge-port", "51820", "Its public WireGuard port"),
+    Flags.withDefault("prefix", "24", "How many `BITS` the island's addresses share"),
+    Flags.about("pool-first", "The first address given to devices"),
+    Flags.about("pool-last", "The last address given to devices"),
+    Flags.about("dns", "The resolver that members use while connected"),
+    Flags.withDefault("listen", "7400", "The port for members"),
+    Flags.withDefault("agent-listen", "7401", "The port for the hub's agent"),
+    Flags.about("hub-psk-file", "The `FILE` with the pre-shared key of the hub's peer"),
+    Flags.withDefault("enrolment-host", "0.0.0.0", "Where devices enrol, in public"),
+    Flags.withDefault("enrolment-port", "7443", "The port for that"),
+    Flags.about("no-tls", "Serve enrolment without TLS"),
+    Flags.about("network", "The network `FILE`, in the app's form, for devices with an invitation"),
+    Flags.withDefault("private-key-file", "/etc/island/coordinator.key", "Made when it is missing")
+  ]
+
+Unit unit = Unit(
+  name = "island-coordinator",
+  description = "The island's coordinator",
+  binary = "/usr/local/bin/island-coordinator",
+  config = "/etc/island/coordinator.json",
+  stateFolders = ["island"],
+  sharedFolders = [],
+  runtimeFolder = "island",
+  keepsRuntime = False,
+  capabilities = ["CAP_NET_ADMIN"],
+  memoryMax = None
+)
+
+run[Operator, Commands, Go, Fail<Trouble>](Installing installing) {
+  written = configuration(installing)
+  Install.requireRoot()
+  Install.install(unit, Json.encode(written), installing.runtime)
+}
+
+/// The configuration that the options say, with what is missing asked of the operator.
+Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
+  ip = (String option, Option<Ip> given) -> Install.needed(option, given, Ip.parse)
+  key = (String option, Option<KeyOption> given) -> {
+    KeyOption(publicKey) =
+      Install.needed(option, given, (text) -> Functor.map(X25519.parse(text), KeyOption))
+    publicKey
+  }
+  text = (String option, Option<String> given) -> Install.needed(option, given, Some)
+  hub = WrittenMachine(
+    address = ip("hub-address", installing.hubAddress),
+    publicKey = key("hub-key", installing.hubKey)
+  )
+  edge = WrittenMachine(
+    address = ip("edge-address", installing.edgeAddress),
+    publicKey = key("edge-key", installing.edgeKey)
+  )
+  secured = (String path) -> if installing.noTls { None } else { Some(path) }
+  Written(
+    interface = installing.interface,
+    hub,
+    edge,
+    edgeHost = text("edge-host", installing.edgeHost),
+    edgePort = installing.edgePort,
+    machines = Functor.map(installing.machine, (one) -> WrittenMachine(...one)),
+    prefix = installing.prefix,
+    pool = Pool(
+      first = ip("pool-first", installing.poolFirst),
+      last = ip("pool-last", installing.poolLast)
+    ),
+    dns = text("dns", installing.dns),
+    listen = installing.listen,
+    enrolment = WrittenEnrolment(
+      host = installing.enrolmentHost,
+      port = installing.enrolmentPort,
+      certificate = secured("/var/lib/island/enrolment.crt"),
+      key = secured("/var/lib/island/enrolment.key")
+    ),
+    database = "/var/lib/island/members.db",
+    hubKeyFile = installing.hubPskFile,
+    agentListen = installing.agentListen,
+    adminSocket = "/run/island/admin.sock",
+    lockKeys = Functor.map(installing.lockKey, (folder) -> LockFolder.read(folder, Device)),
+    enrolmentKem = "/var/lib/island/enrolment-kem",
+    minRosterVersion = Some(installing.minRosterVersion),
+    rosterDigest = Options.digest(installing.rosterDigest),
+    tunnel = Install.tunnel(
+      installing.tunnelAddress,
+      installing.listenPort,
+      installing.privateKeyFile,
+      Functor.map(installing.peer, Options.peerOf)
+    ),
+    network = installing.network,
+    limited = None
+  )
+}

@@ -1,0 +1,158 @@
+/// What changes on the interface when the configuration does.
+
+import Island.Desktop.Helper (Tunnel)
+import Island.Desktop.Peers
+import Island.Desktop.TestHelper
+import Island.Destination (Destination)
+import Island.EdgeFilter (EdgeService)
+import Island.TestKeys
+import Island.TunnelConfig (TunnelConfig, TunnelPeer)
+import Lib.Ip (Endpoint)
+import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Std.Array
+import Std.Map
+import Std.Time
+
+aNewPeerIsAddedWhole[Test]() {
+  Test.assertEqual([added(home)], Peers.between([], None, tunnel([home])))
+}
+
+whatIsAsItShouldBeIsLeftAlone[Test]() {
+  Test.assertEqual([], Peers.between([present(home)], Some(config([home])), tunnel([home])))
+}
+
+// WireGuard has followed the peer to where it is now.
+aPeerThatRoamedKeepsItsPlace[Test]() {
+  rekeyed = TunnelPeer(...home, presharedKey = Some(TestKeys.sharedKey(9)))
+  roamed = Peer(...present(home), endpoint = Some(at("198.51.100.7")))
+  Test.assertEqual(
+    [
+      SetPeer(
+        publicKey = home.publicKey,
+        settings = PeerSettings(
+          presharedKey = Some(TestKeys.sharedKey(9)),
+          endpoint = None,
+          allowed = Some(home.allowed),
+          keepalive = Some(Time.seconds(25))
+        )
+      )
+    ],
+    Peers.between([roamed], Some(config([home])), tunnel([rekeyed]))
+  )
+}
+
+aPeerAtANewPlaceStartsOver[Test]() {
+  moved = TunnelPeer(...home, endpoint = Some(Destination(host = "198.51.100.7", port = 51820)))
+  Test.assertEqual(
+    [RemovePeer(publicKey = home.publicKey), added(moved)],
+    Peers.between([present(home)], Some(config([home])), tunnel([moved]))
+  )
+}
+
+aPeerThatIsNotNamedGoes[Test]() {
+  Test.assertEqual(
+    [RemovePeer(publicKey = neighbour.publicKey)],
+    Peers.between(
+      [present(home), present(neighbour)],
+      Some(config([home, neighbour])),
+      tunnel([home])
+    )
+  )
+}
+
+// A key cannot be taken from a peer, only the peer with it.
+aPeerWithoutItsKeyIsAddedAgainWhereItIs[Test]() {
+  keyless = TunnelPeer(...home, presharedKey = None)
+  roamed = Peer(...present(home), endpoint = Some(at("198.51.100.7")))
+  Test.assertEqual(
+    [
+      RemovePeer(publicKey = home.publicKey),
+      SetPeer(
+        publicKey = home.publicKey,
+        settings = PeerSettings(
+          presharedKey = None,
+          endpoint = Some(at("198.51.100.7")),
+          allowed = Some(home.allowed),
+          keepalive = Some(Time.seconds(25))
+        )
+      )
+    ],
+    Peers.between([roamed], Some(config([home])), tunnel([keyless]))
+  )
+}
+
+aNameIsReplacedByItsAddress[Test]() {
+  named = TunnelPeer(...home, endpoint = Some(Destination(host = "home.example", port = 51820)))
+  wanted = Tunnel(...tunnel([named]), places = Map.fromArray([("home.example", TestKeys.ip(99))]))
+  Test.assertEqual(
+    [Some(Some(at("10.20.0.99")))],
+    Functor.map(Peers.between([], None, wanted), (change) -> match change {
+      SetPeer(settings, ...) -> Some(settings.endpoint),
+      RemovePeer(...) -> None
+    })
+  )
+}
+
+// ---------------------------------------------------------------------------
+
+TunnelPeer home = TunnelPeer(
+  publicKey = TestKeys.publicKey(1),
+  presharedKey = Some(TestKeys.sharedKey(1)),
+  allowed = [TestKeys.found(Ip.parsePrefix("10.20.0.0/24"))],
+  endpoint = Some(Destination(host = "192.0.2.1", port = 51820)),
+  keepalive = Some(25)
+)
+
+TunnelPeer neighbour =
+  TunnelPeer(...home, publicKey = TestKeys.publicKey(11), allowed = [Ip.alone(TestKeys.ip(11))])
+
+TunnelConfig config(Array<TunnelPeer> peers) {
+  TunnelConfig(
+    privateKey = TestKeys.privateKey(10),
+    addresses = [],
+    resolvers = [],
+    listenPort = None,
+    peers
+  )
+}
+
+Tunnel tunnel(Array<TunnelPeer> peers) {
+  Tunnel(
+    config = config(peers),
+    digest = "",
+    edge = EdgeService(address = TestKeys.ip(3), port = 7400),
+    places = Empty.empty(),
+    owner = TestHelper.alice,
+    isTrimmed = False
+  )
+}
+
+PeerChange added(TunnelPeer peer) {
+  SetPeer(
+    publicKey = peer.publicKey,
+    settings = PeerSettings(
+      presharedKey = peer.presharedKey,
+      endpoint = Functor.map(peer.endpoint, (place) -> at(place.host)),
+      allowed = Some(peer.allowed),
+      keepalive = Some(Time.seconds(25))
+    )
+  )
+}
+
+// The peer as the interface has it.
+Peer present(TunnelPeer peer) {
+  Peer(
+    publicKey = peer.publicKey,
+    presharedKey = peer.presharedKey,
+    endpoint = Functor.map(peer.endpoint, (place) -> at(place.host)),
+    handshake = None,
+    received = 0,
+    sent = 0,
+    allowed = peer.allowed,
+    keepalive = Some(Time.seconds(25))
+  )
+}
+
+Endpoint at(String address) {
+  Endpoint(ip = TestKeys.found(Ip.parse(address)), port = 51820)
+}

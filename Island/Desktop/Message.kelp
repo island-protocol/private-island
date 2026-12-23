@@ -1,0 +1,72 @@
+/// How the desktop app and its helper write to each other: JSON objects, each after its length in
+/// four bytes. One field says what an object is and the others belong to that. The app is written in
+/// Dart and stays as it is, so the names in `Request`, `Reply`, `News` and `Problem` are its names.
+
+import Lib.Base64
+import Lib.LocalSocket (Connection)
+import Std.Bits (Bits)
+import Std.Bytes (Bytes)
+import Std.Char
+import Std.Int
+import Std.Json (FromJson, Json, JsonError, JsonOptions, JsonVariants, ToJson)
+import Std.String
+
+/// Bytes that are base64 in the message.
+type Binary(Bytes)
+
+/// No message is longer, 8 MiB.
+Int limit = 8 * 1024 * 1024
+
+/// The bytes before a message.
+Int headerLength = 4
+
+Bytes framed(Bytes body) {
+  length = Bytes.length(body)
+  header =
+    Functor.map([24, 16, 8, 0], (places) -> Num.fromInt(length / Bits.shiftLeft(1, places) % 256))
+  Bytes.fromArray(header) ++ body
+}
+
+/// The length that a header states, `None` when it is above the limit.
+Option<Int> lengthIn(Bytes header) {
+  length = Foldable.fold(Bytes.toArray(header), 0, (sum, byte) -> sum * 256 + Int.fromUInt8(byte))
+  if length <= limit { Some(length) } else { None }
+}
+
+/// The next message on the connection, `None` when the other side is gone or announces one above the
+/// limit.
+Option<Bytes> receive[Go, Async](Connection connection) {
+  match Monad.flatMap(LocalSocket.receive(connection, headerLength), lengthIn) {
+    Some(count) -> LocalSocket.receive(connection, count),
+    None -> None
+  }
+}
+
+/// Writes and reads variants with their name in this field, in camel case like all the others.
+JsonOptions options(String field) {
+  JsonOptions(
+    ...Json.defaults,
+    variants = VariantAsField(name = field),
+    naming = (name) -> match String.toArray(name) {
+      [first, ...rest] -> String.fromArray([Char.toLower(first)] ++ rest),
+      [] -> name
+    }
+  )
+}
+
+instance ToJson<Binary> {
+  toJson(value, options) {
+    Binary(bytes) = value
+    JsonString(Base64.encode(bytes))
+  }
+}
+
+instance FromJson<Binary> {
+  fromJson(value, options) {
+    read = match value {
+      JsonString(text) -> Functor.map(Base64.decode(text), Binary),
+      else -> None
+    }
+    orFail(read, JsonMismatch(path = "", message = "expected base64"))
+  }
+}

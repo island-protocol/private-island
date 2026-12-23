@@ -1,0 +1,36 @@
+/// The digests that rosters and network descriptors are known by, SHA-256 each.
+
+import Lib.Hex
+import Std.Bytes (Binary, Bytes)
+
+/// The digest of a roster's bytes.
+type RosterDigest(Bytes)
+
+/// The digest of a network descriptor.
+type NetworkDigest(Bytes)
+
+instance Binary<RosterDigest> {
+  fromBytes(bytes) { Functor.map(_sized(bytes), RosterDigest) },
+  toBytes(digest) {
+    RosterDigest(bytes) = digest
+    bytes
+  }
+}
+
+/// 64 hexadecimal digits, as configurations and commands write it.
+instance Textual<RosterDigest> {
+  parse(text) { Monad.flatMap(Hex.decode(text), Binary.fromBytes) },
+  format(digest) { Hex.encode(Binary.toBytes(digest)) }
+}
+
+instance Binary<NetworkDigest> {
+  fromBytes(bytes) { Functor.map(_sized(bytes), NetworkDigest) },
+  toBytes(digest) {
+    NetworkDigest(bytes) = digest
+    bytes
+  }
+}
+
+Option<Bytes> _sized(Bytes bytes) {
+  if Bytes.length(bytes) == 32 { Some(bytes) } else { None }
+}

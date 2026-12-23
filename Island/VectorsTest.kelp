@@ -2,12 +2,12 @@
 
 import Island.Code (Token)
 import Island.Deployment
+import Island.Digest (NetworkDigest)
 import Island.EdgeLink
 import Island.InviteLink (InviteLink)
 import Island.Network
 import Island.Pair
 import Island.Recovery
-import Island.Roster (NetworkDigest)
 import Island.Sealed (Purpose)
 import Island.Statement
 import Island.TestKeys

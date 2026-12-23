@@ -14,6 +14,7 @@ import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem (StoredKey)
 import Lib.Protobuf
 import Lib.Rpc (Listen, RpcError, Status)
+import Lib.Unix
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -55,13 +56,13 @@ Duration patience = Time.seconds(30)
 
 /// Takes batches until the program is told to stop.
 run[Go, Async, Http, Clock, Log, Fail<DrainError>](String path) {
-  text = mapError(() -> File.read(path), Unreadable)
-  Config config = mapError(() -> Json.decode(text), NotJson)
+  text = mapError(Unreadable, () -> File.read(path))
+  Config config = mapError(NotJson, () -> Json.decode(text))
   keys = loadKeys(config.keys)
   Log.info("the log drain listens on ${config.host}:${config.port}", [])
   listen = Plain(Endpoint(ip = config.host, port = config.port))
   route = Rpc.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
-  mapError(() -> Rpc.serve(listen, Rpc.defaults, [route]), NotServed)
+  mapError(NotServed, () -> Rpc.serve(listen, Rpc.defaults, [route], (_) -> Task.forever()))
 }
 
 /// Opens a batch and hands its lines to the log store.
@@ -111,26 +112,23 @@ Array<Sender> sendersIn(String text) {
 }
 
 /// Reads the drain's keys, and makes them at the first start. The agent reads the public halves and
-/// signs them into the directory.
+/// signs them into the directory, so they are for everybody to read.
 Keys loadKeys[Go, Fail<DrainError>](String folder) {
   (x25519File, kemFile) = ("${folder}/x25519.key", "${folder}/kem.key")
-  mapError(
-    () -> {
-      if File.info(x25519File) == None {
-        made = X25519.random()
-        File.writeBytes("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)))
-        raw = getOr(Base64.decode(expose(X25519.formatPrivate(made))), Empty.empty())
-        File.writePrivate(x25519File, raw)
-      }
-      if File.info(kemFile) == None {
-        made = MlKem.stored()
-        File.writeBytes("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)))
-        File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
-      }
-    },
-    Unreadable
-  )
-  bytes = (String path) -> mapError(() -> File.readBytes(path), Unreadable)
+  mapError(Unreadable, () -> {
+    if File.info(x25519File) == None {
+      made = X25519.random()
+      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), 0o644)
+      raw = getOr(Base64.decode(expose(X25519.formatPrivate(made))), Empty.empty())
+      File.writePrivate(x25519File, raw)
+    }
+    if File.info(kemFile) == None {
+      made = MlKem.stored()
+      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), 0o644)
+      File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
+    }
+  })
+  bytes = (String path) -> mapError(Unreadable, () -> File.readBytes(path))
   x25519 = X25519.parsePrivate(secret(Base64.encode(bytes(x25519File))))
   Keys(
     x25519 = orFail(x25519, NoKey(path = x25519File)),

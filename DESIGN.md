@@ -28,8 +28,11 @@ is the machine the protocol calls the hub.
    `State.modify` takes: `(result, next)`.
 7. **An effect is small and named for the domain.** Its handler is the only place
    that touches the world.
-8. **Say it plainly.** No idiom a newcomer must decode: a `match` on an `Option`
-   rather than `Foldable.any` over it. Compare what identifies a thing, not the
+8. **Say it plainly.** Match on an `Option` when both cases say something. When
+   `None` means nothing, `None`, a default, a failure or `False`, use
+   `Foldable.forEach`, `Functor.map` or `Monad.flatMap`, `getOr`, `orFail`,
+   `Foldable.any`. Where that would need a lambda inside a lambda, match, and so
+   does a function that calls itself for `Some`. Compare what identifies a thing, not the
    whole of it. Several values that belong together are a record.
 9. **No layer that only passes on**, no option nobody uses.
 10. **Tests are the rules, one each**, named as sentences, through the public
@@ -76,6 +79,23 @@ are, and how the disk and the kernel follow the state.
 Nothing else is shared, so there are no locks, no retry loops and no "changed"
 flags. Tests send events and compare states; time is an argument.
 
+## Commands
+
+A command is a function around the pure rules, and a line of the program's own. What
+it does to the world goes through small effects: `Operator` says and asks, `Rosters`
+and `Enrolment` are the calls to home and to the edge, `Commands` runs `ssh-keygen` and
+`systemctl`. So a test plays the operator with a list of answers, and home with the
+real rules.
+
+- **The command line is a type** (`Lib.Flags`). Reading it gives a value,
+  `CommandLine.Request`, and nothing happens before the whole line is understood.
+- **`install` writes the type that `run` reads** (`Config.Written`), so the two cannot
+  drift apart.
+- **SSH is in two halves.** Home's owner decides about a certificate and enters it in
+  the ledger (`Island.Ssh.Certifying`, pure); a worker has `ssh-keygen` sign it
+  (`Island.Ssh.Authority`). A machine keeps its own certificates in rounds
+  (`Island.Ssh.Machine`).
+
 ## Programs
 
 | Program | State | Events | What follows |
@@ -83,7 +103,7 @@ flags. Tests send events and compare states; time is an argument.
 | `island-coordinator`, on the edge | members and their link keys, invitations, rosters, proposal, offers, rotations, attempts per source, last readings, open streams | a call, a WireGuard reading, a stream closed | store, set or remove a peer, send, reply, log |
 | `island-agent`, on the hub | roster history, members, pair keys (confirmed, pending), reported candidates, public address, edge link, open streams, SSH ledger | a call, a message or the end of `WatchPeers`, a reading, a network change, an address answer, drain keys changed | save, set, remove or restart a peer, call the edge, ask the address services, sign and send, reply, log |
 | `island follow`, `island machine` | roster, neighbours (key, ladder, trial), links to home and the edge, streams | a directory, a members message, a reading, a network change, a wake, a call answered or failed | set a peer, route or endpoint, open a stream, pair, rotate, rejoin, log |
-| `island tunneld`, the desktop helper | wanted and applied configuration, watchers, last error | a request, a reading, a network change, a wake, a line logged | configure, filter, DNS, push, reply, log |
+| `island tunneld`, the desktop helper | the tunnel as last applied, its interface and links, whose resolvers are used, the work under way, watchers, last error | a request, some seconds passed, a network change, a wake, an endpoint found, a confirmation, work done | configure, filter, DNS, reply, news, log |
 | `island` commands | none | none | read, sign, deliver, print |
 
 `follow` and `machine` are one core with two configurations: a machine has no
@@ -91,7 +111,7 @@ link to the edge, and its link to home is its operator's.
 
 **Effects:** `Kernel` (WireGuard, addresses, routes, filter), `Store` (the
 coordinator's database), `Files` (state on disk, with modes), `Peers` (calls to
-other machines), `Tools` (`ssh-keygen`, `resolvectl`, `pkcheck`, `systemctl`),
+other machines), `Tools` (`ssh-keygen`, `systemctl`),
 and `Clock`, `Random` and `Log` from the library.
 
 ## The chains of events
@@ -114,16 +134,27 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 A member that slept is whole again within five seconds: its links to the edge and to
 home have a handshake, and home answers.
 
-- **What a wake is.** The device looks at its WireGuard once a second. A look that
-  comes more than ten seconds after the one before, or before it, says that the
-  device slept or that its clock was set. Nothing asks logind, so it works the same in
-  a container, in a machine that was paused, and without the system bus. It costs up
-  to a second. A clock that is set by more than ten seconds starts the chain too,
-  which does no harm.
+- **What a wake is.** logind says so on the system bus. Where there is none, as in a
+  container or a machine that was paused, the device sees it by itself: it looks at its
+  WireGuard once a second, and a look that comes more than ten seconds after the one
+  before, or before it, says that the device slept or that its clock was set. That
+  costs up to a second. A clock that is set by more than ten seconds starts the chain
+  too, which does no harm.
+- **Both at once.** Two signs within five seconds are one wake. When the look came first,
+  logind's word starts the two links once more and leaves the calls alone. A machine
+  test was whole only after 6.4 s without it: the look saw the wake before the
+  kernel had finished going to sleep. Linux then ended the new sessions, and begins no
+  handshake within five seconds of the last.
 - **The chain.** At once: the link to home starts afresh on its key, or on the one
-  before when no handshake ever followed that key; the edge is asked to rejoin; home
-  is asked for a new key; home's directory is opened. The edge's stream waits for the
-  rejoin, since it comes over that link.
+  before when no handshake ever followed that key; the edge is asked to rejoin; home's
+  directory is opened. The edge's stream waits for the rejoin, since it comes over that
+  link.
+- **A new key comes last.** Home is asked for one five seconds later, when the link has
+  settled. The Haskell asks at once. An offer that home takes while the link starts once
+  more loses its answer: then home is on the new key and the member on the old one, and
+  no handshake succeeds. It happened in two machine tests out of six, for more than five
+  seconds. A link that has no handshake after a second may be in that state, so it is
+  paired through the edge right then.
 - **A lost packet.** WireGuard repeats a handshake that got lost after five seconds,
   which alone breaks the promise. So a link that was started afresh and has no
   handshake a second later is started again, three times at the most, and is
@@ -131,45 +162,66 @@ home have a handshake, and home answers.
   device whole in time (`aMemberThatSleptIsWholeWithinFiveSeconds`). The price: on a
   network where a handshake takes longer than a second, the first three are wasted.
 
+## Who may ask the desktop helper what
+
+`island tunneld` is the one program of a desktop that may change its network, and it
+holds the keys. What it is asked is judged by who asks, and the kernel says who that
+is, for each connection.
+
+| Rule | Where it is kept | What tests it |
+|---|---|---|
+| Only root and the group `island` reach it | the socket, `0660` and root's, moved to its place when it has both; its folder, `0750` | the machine test; `Lib.LocalSocket`'s |
+| Whose request it is comes from the kernel, never from the request | `Server._connected` | the machine test |
+| One user's keys, secrets, log, links and choice are nobody else's | every file and exchange has the user's number in its name | `StepTest`: secrets, exchanges, links and log, choice |
+| Its files are root's alone | `Folder`, `0600` and `0700` | `FolderTest`, the machine test |
+| No key of the app's leads out of its folder | the file's name is the key in digits | `StepTest.noKeyLeadsOutOfItsUsersFolder` |
+| A lock key never leaves it, and signs only what its owner confirmed for the reason shown, each time | `Keys.sign` asks, `Keys.signConfirmed` signs; polkit's `auth_self`, for the process that connected | `StepTest`, `ServerTest`, `InstallTest`, the machine test |
+| A recovery phrase signs without a question: the words are the authority | `Keys.signWith` | `StepTest`, the machine test |
+| No default route, and no tunnel without the filter against the edge | `TunnelConfig`, `Tunnels.apply`; the filter is in place before the interface | `StepTest`, the machine test |
+| Off means off, for that user and across a restart | `Tunnels.start`, `Tunnels.proceed`; a choice that does not read counts as off | `StepTest`, the machine test |
+| A message has 8 MiB at most, and 64 connections are open at once | `Message.lengthIn`, `Lib.LocalSocket` | `MessageTest`, `ServerTest` |
+| It may change the network and nothing else | the unit: `CAP_NET_ADMIN` alone, no new privileges | `InstallTest` |
+
+The tunnel itself is the machine's: any user of the group may replace it, take it down
+and read its state, the age of its handshakes and why it did not start, as today.
+
 ## Modules and size
 
-Lines of code without imports, comments, blanks, tests and generated code. The
-Haskell is counted. "Written" is counted too, and "Kelp" is what a part comes to:
-its real size where it is written, and otherwise the Haskell's times 1.11, the ratio
-of the coordinator, without what a library takes over.
+A line counts unless it is an import, a comment, blank, or holds only closing
+brackets, commas and semicolons: the formatter gives those lines of their own, and the
+Haskell does not. Characters are those of the same lines, without the indentation.
+Tests and generated code do not count, nor do the wrappers in Kelp's own `lib/`, which
+every Kelp program shares. Both sides are counted by `tools/count.py`, which puts
+every file into one part, so that a row compares the same work:
 
-| Part | Haskell | Written | Kelp | What goes |
-|---|---|---|---|---|
-| Rules: addresses, invitations, rosters, network | 803 | 918 | 930 | nothing |
-| Routes, sampler, news | 385 | 293 | 430 | nothing |
-| Phrases and words | 177 | 6 | 10 | a library has BIP39 and its words |
-| Keys and crypto, with its C | 520 | 118 | 130 | OpenSSL bindings; Go has the algorithms |
-| Kernel: netlink, WireGuard, filter | 1,020 | 51 | 120 | the wire encoding of netlink and nftables |
-| Coordinator | 1,335 | 1,478 | 1,480 | shared variables, generation counters |
-| Agent and log drain | 1,039 | 1,755 | 1,830 | the same, and the lock around WireGuard |
-| Member and machine | 994 | 1,692 | 1,690 | |
-| What home and a member share | in the two above | 408 | 410 | |
-| SSH | 439 | 92 | 420 | the certificate parser |
-| Desktop helper | 1,090 | 163 | 1,210 | JSON written by hand, for as many lines elsewhere |
-| Configuration, commands, install | 1,027 | 263 | 1,140 | |
-| **Backend** | **8,829** | **7,237** | **9,800** | |
-| Go inside the apps | 369 | 0 | 200 | one packet reader for the filter and the resolver |
+    python3 tools/count.py PRIVATE-ISLAND
 
-The wrappers in Kelp's own `lib/` are not counted: every Kelp program shares them.
+| Part | Haskell, lines | Kelp, lines | Haskell, characters | Kelp, characters | Kelp : Haskell |
+|---|---|---|---|---|---|
+| Rosters, network descriptors, invitations | 788 | 731 | 33,013 | 28,976 | 0.88 |
+| Keys, seals and signatures | 598 | 172 | 36,686 | 8,447 | 0.23 |
+| Kernel: netlink, WireGuard, filter | 1,115 | 154 | 48,709 | 6,282 | 0.13 |
+| Calls, streams, readings, the log | 301 | 365 | 11,315 | 13,527 | 1.20 |
+| Coordinator | 1,247 | 992 | 58,749 | 42,017 | 0.72 |
+| Home and its log drain | 1,148 | 1,283 | 53,155 | 54,049 | 1.02 |
+| Member and machine | 721 | 1,343 | 35,118 | 51,781 | 1.47 |
+| What home and a member share | 343 | 275 | 14,313 | 11,828 | 0.83 |
+| SSH | 506 | 440 | 22,813 | 18,271 | 0.80 |
+| Desktop helper | 1,414 | 1,452 | 58,381 | 58,142 | 1.00 |
+| Configuration, commands, install | 1,181 | 1,738 | 52,744 | 69,558 | 1.32 |
+| **Backend** | 9,362 | 8,945 | 424,996 | 362,878 | 0.85 |
+| Go inside the apps | 326 | not begun | 10,870 | | |
 
-**So the backend comes to about 11 % more lines, not to 40 % fewer** as the
-first estimate had it, and what goes is what libraries do. The member, the machine and
-home came to more than one and a half times the Haskell's lines: each call to another machine is a value with
-its report here, where the Haskell just calls. The coordinator, the first
-server, has 1,478 lines against 1,335 for the same work in Haskell; by characters,
-with its configuration, it was 7 % less. The difference:
+Everything of the backend is written. What goes is what libraries do: OpenSSL's
+bindings and the list of words for phrases, and the encoding of netlink, WireGuard and
+nftables. Without those two rows the Kelp has 13 % more lines and 2 % more characters
+than the Haskell. The coordinator is smaller by its own design. **The member and the machine,
+and the commands, are larger than the Haskell**: each call to another machine is a
+value with its report there, where the Haskell just calls, and each option is declared
+with its type and its help.
 
-- More than a fifth of the lines hold nothing but closing brackets, against 38 lines
-  of the Haskell. The formatter ends a line at 100 characters and gives each argument
-  its own when they do not fit; 143 lines of the Haskell are longer, up to 250.
-- Here an address, a key, a name and a time are types of their own. The Haskell
-  passes them as text, and checks them where somebody thought of it. Reading and
-  writing them at the edges of the program is code. `FINDINGS.md` has the count.
+An address, a key, a name and a time are types of their own here. The Haskell passes
+them as text, and checks them where somebody thought of it.
 
 Designing the coordinator a second time took out a tenth: a change had been written
 three times, for the state, the disk and WireGuard, and a call named four times.
@@ -194,7 +246,9 @@ Each is wrapped once as `Lib.*`, with Kelp types only.
 | `Bip39` | `cosmos/go-bip39` | `tyler-smith/go-bip39` | the original repository is gone |
 | `Ssh` | `x/crypto/ssh` | our parser | reads keys and certificates; `ssh-keygen` still signs, as the protocol says |
 | `Flags` | `spf13/pflag` | `kong`, `cobra` | needs no struct tags |
-| `DBus`, `Watch`, `Qr` | `godbus/dbus`, `fsnotify`, `rsc.io/qr` | `busctl`, polling, `skip2/go-qrcode` | small |
+| `DBus` | `godbus/dbus` | `busctl`, `resolvectl`, `pkcheck` | the desktop helper asks resolved and polkit, and hears logind |
+| `LocalSocket` | `tailscale/peercred` | `Lib.Rpc` | the desktop app speaks JSON, and the kernel says who it is |
+| `Qr` | `rsc.io/qr` | `skip2/go-qrcode` | small |
 
 **Old key files.** OpenSSL wrote the edge's ML-KEM key (2,400 bytes) and the
 ML-DSA signing keys (4,032 bytes) in expanded form. Go's packages take only
@@ -311,6 +365,8 @@ Each is a recommendation, open to a ruling.
   and with a roster on disk that does not read, since it would accept an older one.
 - Home puts back within a second what somebody else changed on a member's peer or on
   the key of the link to the edge.
+- An SSH serial never comes back: the newest certificate stays in the ledger when it has
+  expired. The Haskell starts again at 1 when all have.
 - A device has at most four open streams of the directory; a fifth ends the first.
 - Home counts a stream from the edge as lost after 75 s without a word. The Haskell
   waits for as long as the connection stands.
@@ -331,10 +387,30 @@ Each is a recommendation, open to a ruling.
 - A member rejoins when its link to the edge falls silent, as private island's
   `docs/reactive.md` says.
 
-## Missing in home
-
-- `Certify` and `Revoked`, which wait for `Island/Ssh`.
-- The command `install`.
+- The commands ask their questions on standard error, a line for each, so that standard
+  output has only the answer. The Haskell writes them to standard output.
+- A certificate is in the ledger before it is signed, not after. One that was never
+  signed then takes a serial, which harms nobody; one that was signed and not entered
+  could not be revoked.
+- A ledger that does not read stops home. The Haskell takes it for an empty one, and
+  would use serials again and revoke nobody.
+- The units of `install` get no core dumps and no swap. `--recovery-key` is still
+  taken there and has no effect; the Haskell checks its form and uses it no further.
+- `island roster show` needs no lock key.
+- The operator's commands wait up to 5 s for the socket of a coordinator that is just
+  starting, since systemd calls it started before it serves.
+- The desktop helper takes the shapes of the Haskell one's messages, with the kind of an
+  object as its first field; the Haskell sorts all fields by name.
+- It puts the filter against the edge in place before it brings the interface up, and
+  takes a new interface away again when configuring it fails.
+- It looks up the names of endpoints when a configuration is applied. An interface that
+  it makes again later gets the same addresses; the Haskell looks them up again.
+- A resolver that did not switch is asked again after a minute or a network change, not
+  every five seconds.
+- An app that does not take its news has its connection closed after 256 messages. The
+  Haskell keeps them in memory for as long as it takes.
+- The log says that a peer is silent also when it never answered.
+- `--pkcheck` is read and ignored: polkit is asked over D-Bus.
 
 ## Missing in the member and the machine
 
@@ -344,11 +420,6 @@ Each is a recommendation, open to a ruling.
 - `island follow` with single pins (`--host` and the rest, no descriptor) cannot
   rejoin, as today: nobody told it where the edge is in public. The keys that the edge
   may hold are tried one after the other instead, three minutes each.
-
-## Missing in the coordinator
-
-- The commands `install`, `locks`, `network`, `kem-keygen` and `offer-recovery`, the
-  QR code of an invitation, and options in any order.
 
 ## Questions about the protocol
 

@@ -1,21 +1,23 @@
 /// The running agent: what `Step` decides, brought to the disk and to WireGuard before anybody is
 /// answered, and the jobs that it starts.
 
-import Island.Calls (Delivery, Told)
+import Island.Calls (Told)
 import Island.Directory (LogDrain)
 import Island.EdgeCall (EdgeAccess)
 import Island.Home.Config (Config, Drain)
 import Island.Home.Home (Home, Job, Secrets)
+import Island.Home.Pairing
 import Island.Home.Peers
 import Island.Home.Served (HomeMethod)
 import Island.Home.Step (News, Outcome)
 import Island.Home.Store
 import Island.Home.Workers
+import Island.Interface
 import Island.Serving (Event)
+import Lib.Command (Commands)
 import Lib.Http (Http)
-import Lib.Rpc (Listen, RpcError, Security, Status)
-import Lib.WireGuard (DeviceChange, PeerChange, WireGuard)
-import Std.Array
+import Lib.Rpc (Listen, RpcError, Security)
+import Lib.WireGuard (WireGuard)
 import Std.Bytes
 import Std.Chan (Chan)
 import Std.File (FileError)
@@ -26,9 +28,6 @@ import Std.Time (Clock, Instant)
 /// Why the agent cannot go on.
 type ServerError = NotStored(FileError) | NotServed(RpcError)
 
-/// What the owner's sources send.
-type Signal = TimeToLook | Heard(News)
-
 /// What stays the same while the agent runs.
 type Running(Config config, Instant started, Chan<Job> jobs)
 
@@ -37,9 +36,9 @@ type Following = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<ServerError>]
 
 /// Serves the island until the program is told to stop. `network` says what changes in the machine's
 /// own network.
-run[Following, Http](Config config, Home home, fn[Go, Async](fn[Async](News)) network) {
+run[Following, Http, Commands](Config config, Home home, fn[Go, Async](fn[Async](News)) network) {
   running = Running(config, started = Clock.now(), jobs = Chan.make(64))
-  mapError(() -> Store.tell(config.places, home), NotStored)
+  mapError(NotStored, () -> Store.tell(config.places, home))
   (_, begun) = _follow(running, home, Happened(Started))
   edge = EdgeAccess(
     address = config.edge.ip,
@@ -48,30 +47,22 @@ run[Following, Http](Config config, Home home, fn[Go, Async](fn[Async](News)) ne
     base = config.edgeBase
   )
   sources = [
-    // WireGuard announces nothing about handshakes, so its interface is read once a second.
-    Serving.every(Time.seconds(1), TimeToLook),
-    (send) -> network((news) -> send(Heard(news))),
+    (send) -> network(send),
     (send) -> _work(running.jobs, (job) ->
-      Workers.perform(edge, config.addressSources, (news) -> send(Heard(news)), job)
+      Workers.perform(edge, config.addressSources, Store.sshFolder(config.places), send, job)
     ),
     (send) -> match config.drain {
-      Some(drain) -> _watchDrain(drain, None, (news) -> send(Heard(news))),
+      Some(drain) -> _watchDrain(drain, None, send),
       None -> ()
     }
   ]
-  mapError(
-    () -> Serving.serve([(Plain(config.serving), Served.hub)], sources, begun, (before, event) ->
-      match event {
-        Called(ticket, origin, method, request) ->
-          _follow(running, before, Called(ticket, origin, method, request)),
-        Taken(ticket) -> _follow(running, before, Taken(ticket)),
-        Left(ticket) -> _follow(running, before, Left(ticket)),
-        Happened(Heard(news)) -> _follow(running, before, Happened(news)),
-        Happened(TimeToLook) -> _look(running, before)
-      }
-    ),
-    NotServed
-  )
+  mapError(NotServed, () -> Serving.serve(
+    [(Plain(config.serving), Served.hub)],
+    sources,
+    begun,
+    (before, event) -> _follow(running, before, event),
+    (before) -> _look(running, before)
+  ))
 }
 
 String errorMessage(ServerError error) {
@@ -115,48 +106,32 @@ Option<LogDrain> _drainKeys[Go](Drain drain) {
 ) {
   Running(config, started, jobs) = running
   Outcome(home, told, jobs = wanted) = Step.step(before, started, Clock.now(), event)
-  mapError(() -> Store.save(config.places, before, home), NotStored)
-  isInLine = _change(config.interface, Peers.between(before, home))
+  mapError(NotStored, () -> Store.save(config.places, before, home))
+  isInLine = Interface.change(config.interface, Peers.between(before, home))
+  settled = if isInLine && Pairing.isPlacing(home) { _placed(config.interface, home) } else { home }
   Foldable.forEach(wanted, (job) -> {
     _ = Chan.send(jobs, job)
     ()
   })
-  honest = Functor.map(told, ((ticket, delivery)) -> match delivery {
-    Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
-    else -> (ticket, delivery)
-  })
-  (honest, home)
+  (Interface.honest(told, isInLine), settled)
+}
+
+// Nobody is told of a new key before this has read the interface.
+Home _placed[WireGuard](String interface, Home home) {
+  match WireGuard.read(interface) {
+    Ok(device) -> Pairing.placed(home, device.peers),
+    // The next event tries again.
+    Err(_) -> home
+  }
 }
 
 (Array<Told>, Home) _look[Following](Running running, Home before) {
   interface = running.config.interface
-  match WireGuard.read(interface) {
-    Ok(device) -> {
-      _ = _change(interface, Peers.repairs(before, device.peers))
+  match Interface.read(interface) {
+    Some(device) -> {
+      _ = Interface.change(interface, Peers.repairs(before, device.peers))
       _follow(running, before, Happened(Looked(device)))
     },
-    Err(error) -> {
-      Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
-      ([], before)
-    }
+    None -> ([], before)
   }
 }
-
-Bool _change[WireGuard, Log](String interface, Array<PeerChange> peers) {
-  if Array.isEmpty(peers) {
-    True
-  } else {
-    match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
-      Ok(()) -> {
-        Log.info("changed ${Array.length(peers)} peers of ${interface}", [])
-        True
-      },
-      Err(error) -> {
-        Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
-        False
-      }
-    }
-  }
-}
-
-RpcError _notInLine = RpcError(status = Internal, message = "home could not change its WireGuard")

@@ -1,18 +1,18 @@
 /// The running coordinator: what `Step` decides, brought to the disk and to WireGuard before anybody
 /// is answered.
 
-import Island.Calls (Delivery, Told)
+import Island.Calls (Told)
 import Island.Coordinator.Config (Config)
 import Island.Coordinator.Edge (Deployment, Edge, Secrets)
 import Island.Coordinator.Peers
 import Island.Coordinator.Served (EdgeMethod)
 import Island.Coordinator.Step (News)
 import Island.Coordinator.Store
+import Island.Interface
 import Island.Serving (Event)
-import Lib.Rpc (RpcError, Status)
+import Lib.Rpc (RpcError)
 import Lib.Sqlite (Sqlite, SqliteError)
-import Lib.WireGuard (DeviceChange, PeerChange, WireGuard)
-import Std.Array
+import Lib.WireGuard (WireGuard)
 import Std.Log (Log)
 import Std.Random (Random)
 import Std.Time (Clock)
@@ -32,18 +32,13 @@ run[Go, Async, Sqlite, WireGuard, Deployment, Secrets, Clock, Random, Log, Fail<
     (config.enrolment, Served.enrolment)
   ]
   (_, started) = _follow(config.interface, edge, Happened(Started))
-  // WireGuard announces nothing about handshakes, so its interface is read once a second.
-  looks = Serving.every(Time.seconds(1), ())
-  mapError(
-    () -> Serving.serve(servers, [looks], started, (before, event) -> match event {
-      Called(ticket, origin, method, request) ->
-        _follow(config.interface, before, Called(ticket, origin, method, request)),
-      Taken(ticket) -> _follow(config.interface, before, Taken(ticket)),
-      Left(ticket) -> _follow(config.interface, before, Left(ticket)),
-      Happened(()) -> _look(config.interface, before)
-    }),
-    NotServed
-  )
+  mapError(NotServed, () -> Serving.serve(
+    servers,
+    [],
+    started,
+    (before, event) -> _follow(config.interface, before, event),
+    (before) -> _look(config.interface, before)
+  ))
 }
 
 String errorMessage(ServerError error) {
@@ -66,13 +61,9 @@ String errorMessage(ServerError error) {
   Fail<ServerError>
 ](String interface, Edge before, Event<News, EdgeMethod> event) {
   (told, after) = Step.step(before, Clock.now(), event)
-  mapError(() -> Store.save(before, after), NotStored)
-  isInLine = _change(interface, Peers.between(before, after))
-  honest = Functor.map(told, ((ticket, delivery)) -> match delivery {
-    Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
-    else -> (ticket, delivery)
-  })
-  (honest, after)
+  mapError(NotStored, () -> Store.save(before, after))
+  isInLine = Interface.change(interface, Peers.between(before, after))
+  (Interface.honest(told, isInLine), after)
 }
 
 (Array<Told>, Edge) _look[
@@ -85,34 +76,11 @@ String errorMessage(ServerError error) {
   Log,
   Fail<ServerError>
 ](String interface, Edge before) {
-  match WireGuard.read(interface) {
-    Ok(device) -> {
-      _ = _change(interface, Peers.repairs(before, device.peers))
+  match Interface.read(interface) {
+    Some(device) -> {
+      _ = Interface.change(interface, Peers.repairs(before, device.peers))
       _follow(interface, before, Happened(Looked(device.peers)))
     },
-    Err(error) -> {
-      Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
-      ([], before)
-    }
+    None -> ([], before)
   }
 }
-
-Bool _change[WireGuard, Log](String interface, Array<PeerChange> peers) {
-  if Array.isEmpty(peers) {
-    True
-  } else {
-    match WireGuard.change(interface, DeviceChange(privateKey = None, listenPort = None, peers)) {
-      Ok(()) -> {
-        Log.info("changed ${Array.length(peers)} peers of ${interface}", [])
-        True
-      },
-      Err(error) -> {
-        Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
-        False
-      }
-    }
-  }
-}
-
-RpcError _notInLine =
-  RpcError(status = Internal, message = "the edge could not change its WireGuard")

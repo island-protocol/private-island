@@ -1,0 +1,33 @@
+/// What a Linux machine tells its long-running programs by itself.
+
+import Lib.DBus (Member, Value)
+import Std.Log (Log)
+import Std.Task
+import Std.Time
+
+/// Runs the action each time the machine is awake again after a sleep. Never returns.
+whenAwake[Go, Async, Log, r](fn[r]() action) {
+  signal = Member(
+    service = "org.freedesktop.login1",
+    object = "/org/freedesktop/login1",
+    interface = "org.freedesktop.login1.Manager",
+    name = "PrepareForSleep"
+  )
+  // It says `True` before the sleep.
+  forever("logind's sleep signals", () -> {
+    ended = try(() -> DBus.watch(signal, (values) -> if values == [OfBool(False)] { action() }))
+    match ended {
+      Ok(()) -> "they ended",
+      Err(error) -> DBus.errorMessage(error)
+    }
+  })
+}
+
+/// Watches something for good. `watch` returns only when that failed, and says why. A program does
+/// its work without one of its sources too, a little later.
+forever[Async, Log, r](String what, String fn[r]() watch) {
+  why = watch()
+  Log.warning("${what} are not watched, trying again in a minute: ${why}", [])
+  Task.sleep(Time.minutes(1))
+  forever(what, watch)
+}

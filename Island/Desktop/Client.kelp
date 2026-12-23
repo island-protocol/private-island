@@ -1,0 +1,76 @@
+/// Asking the helper from a command line, for tests and for whoever looks for a fault.
+
+import Island.Desktop.Message
+import Island.Trouble (Trouble)
+import Lib.LocalSocket (Connection, SocketError)
+import Std.Bytes (Bytes)
+import Std.Json (JsonError)
+import Std.Process
+import Std.String
+
+/// Sends the request in standard input, prints the answer, and fails when it is a refusal.
+call[Go, Async, Fail<Trouble>](String socket) {
+  request = Process.readAll()
+  answer = _connected(socket, (helper) -> {
+    _ask(helper, request)
+    _heard(helper)
+  })
+  match answer {
+    Some(reply) -> {
+      Process.print(reply)
+      if _kindOf(reply) == Some("error") { Trouble.trouble("the helper refused") }
+    },
+    None -> Trouble.trouble("the helper closed the connection")
+  }
+}
+
+/// Prints each piece of news as a line, until the helper closes the connection.
+watch[Go, Async, Fail<Trouble>](String socket) {
+  _connected(socket, (helper) -> {
+    _ask(helper, "{\"call\":\"watch\"}")
+    match _heard(helper) {
+      Some(reply) if _kindOf(reply) == Some("watching") -> _printAll(helper),
+      Some(reply) -> Trouble.trouble(reply),
+      None -> Trouble.trouble("the helper closed the connection")
+    }
+  })
+}
+
+_printAll[Go, Async](Connection helper) {
+  match _heard(helper) {
+    Some(news) -> {
+      Process.print(news)
+      _printAll(helper)
+    },
+    None -> ()
+  }
+}
+
+a _connected[Go, Async, Fail<Trouble>](
+  String socket,
+  a fn[Go, Async, Fail<Trouble>](Connection) action
+) {
+  outcome = try(() -> LocalSocket.connect(socket, (helper) -> try(() -> action(helper))))
+  match Trouble.orTrouble(outcome, LocalSocket.errorMessage) {
+    Ok(result) -> result,
+    Err(Trouble(words)) -> Trouble.trouble(words)
+  }
+}
+
+// When the helper is gone, there is no answer either.
+_ask[Go, Async](Connection helper, String request) {
+  _ = LocalSocket.send(helper, Message.framed(Bytes.fromString(request)))
+  ()
+}
+
+Option<String> _heard[Go, Async](Connection helper) {
+  Monad.flatMap(Message.receive(helper), String.fromBytes)
+}
+
+Option<String> _kindOf(String reply) {
+  Result<JsonError, (String reply)> read = try(() -> Json.decode(reply))
+  match read {
+    Ok(found) -> Some(found.reply),
+    Err(_) -> None
+  }
+}

@@ -9,7 +9,6 @@ import Island.Member.Errand (Errand, Report, Way)
 import Island.PairMessage
 import Island.Wire
 import Lib.Ip (Ip)
-import Lib.MlKem
 import Lib.Protobuf (Message)
 import Lib.Rpc (Address, Options, RpcError, Security, SourcePort, Status, Target, Unary)
 import Lib.X25519
@@ -108,7 +107,7 @@ Report _report[Go, Async, Fail<RpcError>](Access access, Errand errand, fn[Async
       Done
     },
     AskEdgeKey(kem, ...) -> {
-      request = Wire.RotateRequest(kemPublicKey = MlKem.toBytes(kem))
+      request = Wire.RotateRequest(kemPublicKey = kem)
       EdgeKeyCame(EdgeCall.ask(_edge(access), Wire.islandRotate, request))
     },
     ConfirmEdgeKey(number) -> {
@@ -161,7 +160,7 @@ Target _island(Ip address, UInt16 port) {
 }
 
 Options _within(Option<Duration> deadline) {
-  Options(deadline, headers = Empty.empty(), message = 1024 * 1024)
+  Options(...Rpc.usual, deadline)
 }
 
 EdgeAccess _edge[Fail<RpcError>](Access access) {

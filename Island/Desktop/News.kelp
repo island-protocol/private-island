@@ -1,0 +1,19 @@
+/// What a watching connection is told.
+
+import Island.Desktop.Message
+import Island.Desktop.Reply (TunnelState)
+import Std.Bytes (Bytes)
+import Std.Json
+
+type News =
+  | State(TunnelState state)
+  /// The last handshake with a peer in seconds since 1970, 0 when there was none.
+  | Link(Int handshake, String key)
+  /// The machine woke up, or its network changed.
+  | Wake
+  /// A line that the helper wrote to the user's log.
+  | Log(String line)
+
+Bytes encode(News news) {
+  Bytes.fromString(Json.encodeWith(news, Message.options("event")))
+}

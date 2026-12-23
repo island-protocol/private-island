@@ -34,7 +34,7 @@ aMistakeIsReportedWithItsPlace[Test, Go]() {
     File.write(path, String.replace(written(folder), "\"10.20.0.1\"", "\"10.20.0.01\""))
     match try(() -> Config.load(path)) {
       Err(error) -> Test.assertEqual(
-        "the configuration does not read: hub.address: expected an IP address",
+        "the configuration does not read: hub.address: \"10.20.0.01\" is not a valid Ip",
         Config.errorMessage(error)
       ),
       Ok(_) -> Test.assert(False)

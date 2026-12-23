@@ -75,8 +75,7 @@ Bool _accept[State<Home>, Secrets, Log](Wire.SignedRoster roster) {
   match try(() -> Chain.take(home.settings.trust, home.approved, roster)) {
     Err(Malformed(error)) -> _refused("${error}"),
     // The word is private island's, which its operators look for.
-    Err(Refused(NeedsSecondSignature)) ->
-      _refused("Incomplete: one more trusted key has to sign"),
+    Err(Refused(NeedsSecondSignature)) -> _refused("Incomplete: one more trusted key has to sign"),
     Err(Refused(refusal)) -> _refused("${refusal}"),
     Ok(approved) -> {
       version = approved.signed.roster.version

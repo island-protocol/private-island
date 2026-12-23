@@ -1,8 +1,9 @@
-/// `island-agent`: home's side of the island, and its log drain.
-///
-///     island-agent run <configuration>
-///     island-agent drain <configuration>
+/// `island-agent`: home's side of the island, and its log drain. `Island.Commands.HomeCommands` has
+/// its command line.
 
+import Island.Commands.HomeCommands
+import Island.Commands.HomeInstall
+import Island.Commands.Operator
 import Island.Home.Config (Config)
 import Island.Home.Home (Secrets)
 import Island.Home.LogDrain
@@ -12,6 +13,10 @@ import Island.Home.Step (News)
 import Island.Home.Store
 import Island.Journal
 import Island.Trouble (Trouble)
+import Island.Ssh.Authority
+import Island.Ssh.Keygen
+import Lib.Command (Commands)
+import Lib.Flags
 import Lib.Http
 import Lib.Ip
 import Lib.Key
@@ -22,26 +27,24 @@ import Lib.X25519 (PrivateKey)
 import Linux.OwnInterface
 import Std.Array
 import Std.Log (Log)
-import Std.Process
 import Std.Task
 import Std.Time (Clock)
 
 main[Go, Async]() {
-  Trouble.runProgram(() -> match Process.arguments() {
-    ["run", path] -> _run(path),
-    ["drain", path] -> _drain(path),
-    else -> Trouble.trouble("usage: island-agent run <configuration> | drain <configuration>")
+  request = Flags.run(HomeCommands.commandLine)
+  Trouble.runProgram(() -> match request {
+    HomeCommands.Run(configuration) -> _run(configuration),
+    HomeCommands.Drain(configuration) -> _drain(configuration),
+    HomeCommands.Install(installing) ->
+      Operator.run(() -> Command.run(() -> HomeInstall.run(installing)))
   })
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
-  config = Trouble.orTrouble(try(() -> Config.load(path)), Config.errorMessage)
+  config = Trouble.saying(Config.errorMessage, () -> Config.load(path))
   match config.tunnel {
-    Some(tunnel) -> Trouble.orTrouble(
-      try(() ->
-        Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
-      ),
-      OwnInterface.errorMessage
+    Some(tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
+      Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
     ),
     None -> ()
   }
@@ -52,8 +55,9 @@ _run[Go, Async, Fail<Trouble>](String path) {
     inUse = Monad.flatMap(edge, (peer) -> peer.presharedKey)
     loaded = try(() -> Store.load(config.places, settings, config.edgeBase, inUse, Clock.now()))
     home = Trouble.orTrouble(loaded, Store.errorMessage)
+    _prepareAuthority(Store.sshFolder(config.places))
     network = (send) -> _watchNetwork(config.interface, send)
-    Trouble.orTrouble(try(() -> Server.run(config, home, network)), Server.errorMessage)
+    Trouble.saying(Server.errorMessage, () -> Server.run(config, home, network))
   })
 }
 
@@ -67,15 +71,24 @@ _drain[Go, Async, Fail<Trouble>](String path) {
 // The real world behind the server's effects.
 a _handled[Go, Async, r](
   SigningKey signing,
-  a fn[Secrets, WireGuard, Http.Http, Clock, Log, r]() action
+  a fn[Secrets, WireGuard, Http.Http, Commands, Clock, Log, r]() action
 ) {
-  Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> Http.run(_answerLimit, () ->
-    match action() {
+  Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> Command.run(() ->
+    Http.run(_answerLimit, () -> match action() {
       Secrets.unguessable() -> Key.random(),
       Secrets.secretFor(key) -> MlKem.encapsulate(key),
       Secrets.sign(message) -> Signing.sign(signing, message)
-    }
+    })
   ))))
+}
+
+// Home does without certificates when `ssh-keygen` does not run, and says so.
+_prepareAuthority[Go, Commands, Log](String folder) {
+  match try(() -> Authority.prepare(folder)) {
+    Ok(_) -> (),
+    Err(error) ->
+      Log.error("the SSH certificate authority is not ready: ${Keygen.errorMessage(error)}", [])
+  }
 }
 
 // The host may still be making the interface when the agent starts.

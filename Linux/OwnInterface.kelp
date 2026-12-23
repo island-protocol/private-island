@@ -82,7 +82,7 @@ Endpoint _resolved[Network, Fail<InterfaceError>](Destination destination) {
 }
 
 a _key[Go, Fail<InterfaceError>](String path, Option<a> fn(Secret<String>) parse) {
-  text = mapError(() -> File.read(path), NotReadable)
+  text = mapError(NotReadable, () -> File.read(path))
   orFail(parse(secret(String.trim(text))), NoKey(path))
 }
 

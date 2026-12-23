@@ -31,6 +31,21 @@ Wished for in `Std.Go`: `a Go.sure[r](String reason, a fn[Fail<Go.Error>, r]() a
 without importing `Std.Array` is told "Array is a type, not a module: write
 filterMap", which does not compile either. Wished for: "import Std.Array first".
 
+**A variant cannot state its name in JSON.** `String id as "user_id"` names a field, and
+a variant has no such thing. The desktop app's protocol has a call, an answer and a piece
+of news named `state`, and two types of one module cannot both have a `State`. Each got a
+module of its own, which reads well: `Reply.State`, `News.State`. The code `nolock` had
+to become a variant `Nolock`. With `VariantAsField`, the three hundred lines of JSON of
+the Haskell helper became the types themselves.
+
+**Asking whether something is there needs it to be comparable.** `helper.tunnel != None`
+is refused when the tunnel holds a private key, which has no `Eq`. The question is not
+about the key. A `match` with two arms does it.
+
+**A name that two imported types share is ambiguous even where the type is known.**
+`match request { Handshakes -> ... }` is refused when another imported type has a
+`Handshakes` too, although `request` can only be of one of them.
+
 **An import list cannot go on in the next line.** Five names from one module make a
 line too long, and a line break inside the parentheses is a syntax error, "unclosed
 (". The module had to be written before each name instead.
@@ -95,18 +110,42 @@ is `toJson(value, _)`, while a lambda takes `(_, request)`.
 through `testFiles` and the variable `KELP_TEST_FILES`, which outside the project's
 shell has to be set by hand.
 
+**A test cannot have a program beside it.** The tests of SSH run `ssh-keygen`, which
+Nix does not have in its sandbox. It comes as one of the `testFiles` now, and the test
+puts its path in the place of the name. Wished for: `testPrograms`, on the tests'
+search path.
+
 **A guard cannot use a function that was passed in.** With `byteAt` of type
 `Option<Byte> fn[r](Int)`, `Some(b) if isEnd(byteAt) -> ...` is refused, since a
 guard must be pure and `r` could be anything. That is right, and the note says what
 to do, but every reader that is given to a function meets it.
+
+**Whether an `Option` has a value cannot be asked of every value.** `key != None` needs
+`Eq` of what is inside, which a secret and a type holding one do not have, though the
+question never looks inside. `Island/Member` has three functions of four lines each for
+it. Wished for: `Option.isSome`, or a test of a pattern as an expression.
+
+**A task cannot be told to stop.** A member that wakes ends the calls it made before the
+sleep. `Task` has no `cancel`, so each call races with a channel of its own that is
+closed to end it, and a map of those channels has to be kept (`Island.Member.Away`).
+Wished for: `Task.cancel(task)`.
+
+**An array of functions takes only functions of one type.** A function that performs
+less fits wherever one that performs more is expected, but an array of them does not:
+`[network, (send) -> work(send)]` and `[calls] ++ others` are refused, until each is
+wrapped in `(send) -> network(send)`. Arrays never change, so it would be safe.
+
+**An import that nothing uses stays unnoticed.** After one change of types 23 of them
+were left, found by a script that removed each and checked again. Wished for: a
+warning, and `kelp fmt` or a fix that removes them.
 
 ## Compiler bugs
 
 **A constant takes the value of its namesake.** Under Nix, where each module is
 compiled by itself, a constant has the value of one with the same name in a module
 that is imported. `kelp test` is right, so only CI showed it: home waited a minute,
-the `retry` of another module, where its own said 30 seconds. Two of home's
-constants have longer names because of it.
+the `retry` of another module, where its own said 30 seconds. Mended in Kelp
+the same day.
 
 **A private variant type breaks builds one module at a time.** A type such as
 `type _Letter = _Happened(Event event) | _TimeToLook` compiles with `kelp build` and

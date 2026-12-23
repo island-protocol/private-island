@@ -21,9 +21,9 @@ type SigningError =
 /// Reads the key in the folder, and makes one there when there is none and none is pinned.
 SigningKey load[Go, Fail<SigningError>](String folder, Bool isPinned) {
   (edFile, dsaFile) = ("${folder}/ed25519.key", "${folder}/ml-dsa.key")
-  if mapError(() -> File.info(dsaFile), Unreadable) == None {
+  if mapError(Unreadable, () -> File.info(dsaFile)) == None {
     if isPinned { fail(Lost(path = dsaFile)) }
-    mapError(() -> _make(folder), Unreadable)
+    mapError(Unreadable, () -> _make(folder))
   }
   seed = orFail(Key.fromBytes(secret(_bytes(edFile))), NoKey(path = edFile))
   mlDsa = orFail(MlDsa.parsePrivate(secret(_bytes(dsaFile))), NoKey(path = dsaFile))
@@ -57,5 +57,5 @@ _make[Go, Fail<FileError>](String folder) {
 }
 
 Bytes _bytes[Go, Fail<SigningError>](String path) {
-  mapError(() -> File.readBytes(path), Unreadable)
+  mapError(Unreadable, () -> File.readBytes(path))
 }

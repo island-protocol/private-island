@@ -5,9 +5,9 @@
 /// when the digest is one it trusts, from an invitation or from a roster.
 
 import Island.Destination (Destination)
+import Island.Digest (NetworkDigest, RosterDigest)
 import Island.LockKey (LockKey, Role)
 import Island.Pool (Pool)
-import Island.Roster (NetworkDigest, RosterDigest)
 import Island.Statement
 import Island.Wire
 import Lib.Ed25519
@@ -16,10 +16,8 @@ import Lib.Ip (Ip, Prefix)
 import Lib.MlDsa
 import Lib.Protobuf (ProtobufError)
 import Lib.X25519 (PublicKey)
-import Std.Array
 import Std.Bytes (Bytes)
 import Std.Int
-import Std.UInt16
 
 type Network(
   Hub hub,
@@ -67,7 +65,7 @@ type Edge(
 type Machine(String name, Ip address, PublicKey publicKey)
 
 type NetworkError =
-  | Unreadable
+  | Unreadable(ProtobufError)
   | UnknownVersion(UInt32 version)
   /// The field does not hold what it should.
   | Malformed(String field)
@@ -76,7 +74,7 @@ type NetworkError =
 
 String errorMessage(NetworkError error) {
   match error {
-    Unreadable -> "not a network descriptor",
+    Unreadable(reason) -> "not a network descriptor: ${Protobuf.errorMessage(reason)}",
     UnknownVersion(version) ->
       "the network descriptor has version ${version}, which is not known here",
     Malformed(field) -> "the network descriptor's ${field} does not read",
@@ -86,7 +84,7 @@ String errorMessage(NetworkError error) {
 
 /// Reads a descriptor in its one encoding.
 Network decode[Fail<NetworkError>](Bytes bytes) {
-  Wire.Network wire = mapError(() -> Protobuf.decode(bytes), (ProtobufError _) -> Unreadable)
+  Wire.Network wire = mapError(Unreadable, () -> Protobuf.decode(bytes))
   network = fromWire(wire)
   if encode(network) != bytes { fail(NotCanonical) }
   network
@@ -108,106 +106,65 @@ Wire.Network _toWire(Network network) {
   Wire.Network(
     version,
     host = edge.enrolment.host,
-    port = _wide(edge.enrolment.port),
+    port = edge.enrolment.port,
     certificate = edge.certificate,
-    hubKey = X25519.format(hub.publicKey),
-    hubAddress = Ip.format(hub.address),
-    edgeKey = X25519.format(edge.publicKey),
-    edgeAddress = Ip.format(edge.address),
+    hubKey = hub.publicKey,
+    hubAddress = hub.address,
+    edgeKey = edge.publicKey,
+    edgeAddress = edge.address,
     edgeName = edge.name,
-    edgePort = _wide(edge.wireGuardPort),
+    edgePort = edge.wireGuardPort,
     prefix = Num.fromInt(Ip.bits(subnet)),
-    coordinatorPort = _wide(edge.port),
+    coordinatorPort = edge.port,
     edgeKem = edge.kem,
-    hubEd25519 = Ed25519.toBytes(hub.directoryKey.ed25519),
-    hubMlDsa = MlDsa.toBytes(hub.directoryKey.mlDsa),
-    poolFirst = Ip.format(pool.first),
-    poolLast = Ip.format(pool.last),
+    hubEd25519 = hub.directoryKey.ed25519,
+    hubMlDsa = hub.directoryKey.mlDsa,
+    poolFirst = pool.first,
+    poolLast = pool.last,
     machines = Functor.map(machines, (machine) -> Wire.NetworkMachine(
       name = machine.name,
-      address = Ip.format(machine.address),
-      publicKey = X25519.format(machine.publicKey)
+      address = machine.address,
+      publicKey = machine.publicKey
     )),
     lockKeys = Functor.map(lockKeys, LockKey.toWire),
     minRosterVersion = floor,
-    deliverPort = _wide(hub.port),
-    rosterDigest = match firstRoster {
-      Some(RosterDigest(digest)) -> digest,
-      None -> Empty.empty()
-    },
-    previous = match previous {
-      Some(NetworkDigest(digest)) -> digest,
-      None -> Empty.empty()
-    }
+    deliverPort = hub.port,
+    rosterDigest = firstRoster,
+    previous
   )
 }
 
 /// The descriptor in a message, however the message came about.
 Network fromWire[Fail<NetworkError>](Wire.Network wire) {
   if wire.version != version { fail(UnknownVersion(version = wire.version)) }
-  hubAddress = _read(Ip.parse(wire.hubAddress), "hubAddress")
-  directoryKey = DirectoryKey(
-    ed25519 = _read(Ed25519.parse(wire.hubEd25519), "hubEd25519"),
-    mlDsa = _read(MlDsa.parse(wire.hubMlDsa), "hubMlDsa")
-  )
-  hub = Hub(
-    publicKey = _read(X25519.parse(wire.hubKey), "hubKey"),
-    address = hubAddress,
-    port = _port(wire.deliverPort, "deliverPort"),
-    directoryKey
-  )
-  edge = Edge(
-    publicKey = _read(X25519.parse(wire.edgeKey), "edgeKey"),
-    address = _read(Ip.parse(wire.edgeAddress), "edgeAddress"),
-    name = wire.edgeName,
-    wireGuardPort = _port(wire.edgePort, "edgePort"),
-    port = _port(wire.coordinatorPort, "coordinatorPort"),
-    enrolment = Destination(host = wire.host, port = _port(wire.port, "port")),
-    certificate = wire.certificate,
-    kem = _sized(wire.edgeKem, 1184, "edgeKem")
-  )
-  first = _read(Ip.parse(wire.poolFirst), "poolFirst")
-  last = _read(Ip.parse(wire.poolLast), "poolLast")
+  subnet =
+    orFail(Ip.prefix(wire.hubAddress, Int.fromUInt32(wire.prefix)), Malformed(field = "prefix"))
+  if Bytes.length(wire.edgeKem) != 1184 { fail(Malformed(field = "edgeKem")) }
   Network(
-    hub,
-    edge,
-    machines = Functor.map(wire.machines, _machine),
-    subnet = Ip.network(_read(Ip.prefix(hubAddress, Int.fromUInt32(wire.prefix)), "prefix")),
-    pool = Pool(first, last),
-    lockKeys = Functor.map(wire.lockKeys, (key) -> _read(LockKey.fromWire(key), "lockKeys")),
+    hub = Hub(
+      publicKey = wire.hubKey,
+      address = wire.hubAddress,
+      port = wire.deliverPort,
+      directoryKey = DirectoryKey(ed25519 = wire.hubEd25519, mlDsa = wire.hubMlDsa)
+    ),
+    edge = Edge(
+      publicKey = wire.edgeKey,
+      address = wire.edgeAddress,
+      name = wire.edgeName,
+      wireGuardPort = wire.edgePort,
+      port = wire.coordinatorPort,
+      enrolment = Destination(host = wire.host, port = wire.port),
+      certificate = wire.certificate,
+      kem = wire.edgeKem
+    ),
+    machines = Functor.map(wire.machines, (machine) ->
+      Machine(name = machine.name, address = machine.address, publicKey = machine.publicKey)
+    ),
+    subnet = Ip.network(subnet),
+    pool = Pool(first = wire.poolFirst, last = wire.poolLast),
+    lockKeys = Functor.map(wire.lockKeys, LockKey.fromWire),
     floor = wire.minRosterVersion,
-    firstRoster = Functor.map(_digest(wire.rosterDigest, "rosterDigest"), RosterDigest),
-    previous = Functor.map(_digest(wire.previous, "previous"), NetworkDigest)
+    firstRoster = wire.rosterDigest,
+    previous = wire.previous
   )
-}
-
-Machine _machine[Fail<NetworkError>](Wire.NetworkMachine wire) {
-  Machine(
-    name = wire.name,
-    address = _read(Ip.parse(wire.address), "machines"),
-    publicKey = _read(X25519.parse(wire.publicKey), "machines")
-  )
-}
-
-a _read[Fail<NetworkError>](Option<a> value, String field) {
-  orFail(value, Malformed(field))
-}
-
-Bytes _sized[Fail<NetworkError>](Bytes bytes, Int length, String field) {
-  if Bytes.length(bytes) != length { fail(Malformed(field)) }
-  bytes
-}
-
-// Empty when there is none.
-Option<Bytes> _digest[Fail<NetworkError>](Bytes bytes, String field) {
-  if Bytes.isEmpty(bytes) { None } else { Some(_sized(bytes, 32, field)) }
-}
-
-UInt16 _port[Fail<NetworkError>](UInt32 number, String field) {
-  _read(UInt16.fromInt(Int.fromUInt32(number)), field)
-}
-
-// The wire has no numbers of two bytes.
-UInt32 _wide(UInt16 number) {
-  Num.fromInt(Int.fromUInt16(number))
 }

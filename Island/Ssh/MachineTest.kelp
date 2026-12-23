@@ -1,0 +1,183 @@
+/// A machine that keeps its certificates, with home played by the real authority.
+
+import Island.Name
+import Island.Ssh.Authority as Ca
+import Island.Ssh.AuthorityTest
+import Island.Ssh.Certifying
+import Island.Ssh.ClientFiles
+import Island.Ssh.Keygen (KeygenError)
+import Island.Ssh.Ledger (Ledger)
+import Island.Ssh.Machine (Authority, Keeping)
+import Island.SshIdentity (Holder, NamedMachine)
+import Island.TestKeys
+import Lib.Command (Commands)
+import Lib.Ip (Endpoint)
+import Lib.Rpc (RpcError, Status)
+import Lib.Ssh (Certificate)
+import Lib.Unix
+import Std.Array
+import Std.File (FileError)
+import Std.Log (Log)
+import Std.String
+import Std.Time (Clock, Instant)
+
+aRoundCertifiesTheHostAndTellsSshWhomToBelieve[Test, Go, Async]() {
+  machine((folder, look) -> {
+    lines = look(start, [server])
+    certificate = hostCertificate(folder)
+    Test.assertEqual(["server", "server.island", "10.20.0.2"], certificate.principals)
+    Test.assertEqual(
+      ["${folder}/state/revoked.krl", "${folder}/state/authority.pub"],
+      Functor.map(Array.slice(lines, 0, 2), (line) ->
+        getOr(String.stripSuffix(line, " changed"), "")
+      )
+    )
+    Test.assertEqual(
+      "@cert-authority server,server.island,10.20.0.2 ${certificate.authority}\n",
+      File.read("${folder}/state/known_hosts")
+    )
+    Test.assertEqual(0o644, Unix.mode("${folder}/state/host-cert.pub"))
+    // Nothing is due in the next round, and so nothing is said.
+    Test.assertEqual([], look(Time.add(start, Time.seconds(10)), [server]))
+  })
+}
+
+aCertificateIsRenewedInTime[Test, Go, Async]() {
+  machine((folder, look) -> {
+    _ = look(start, [server])
+    Test.assertEqual([], look(Time.add(start, Time.hours(3 * 24)), [server]))
+    _ = look(Time.add(start, Time.hours(4 * 24)), [server])
+    Test.assertEqual(2, hostCertificate(folder).serial)
+  })
+}
+
+aRevokedCertificateIsReplacedAtOnce[Test, Go, Async]() {
+  machine((folder, look) -> {
+    _ = look(start, [server])
+    renamed = NamedMachine(...server, name = TestKeys.found(Name.parseLabel("builder")))
+    _ = look(Time.add(start, Time.seconds(10)), [renamed])
+    Test.assertEqual(Some("builder"), Array.get(hostCertificate(folder).principals, 0))
+  })
+}
+
+aRefusalLeavesWhatIsThere[Test, Go, Async]() {
+  machine((folder, look) -> {
+    _ = look(start, [server])
+    before = hostCertificate(folder)
+    lines = look(Time.add(start, Time.seconds(10)), [])
+    Test.assertEqual(
+      Some(
+        "the host certificate was not renewed: permission denied: the hub does not certify this"
+      ),
+      Array.last(lines)
+    )
+    Test.assertEqual(before.serial, hostCertificate(folder).serial)
+  })
+}
+
+onlyTheIslandsHostsAreConfigured[Test]() {
+  alice = TestKeys.found(ClientFiles.parseUser("alice"))
+  Test.assertEqual("", ClientFiles.clientConfig("/s", [], [alice]))
+  Test.assertEqual(
+    """
+      Match host a,b
+        GlobalKnownHostsFile /etc/ssh/ssh_known_hosts /s/known_hosts
+        RevokedHostKeys /s/revoked.krl
+      Match localuser alice host a,b
+        IdentityFile /s/users/alice/id_ed25519
+        CertificateFile /s/users/alice/id_ed25519-cert.pub
+      Match all
+      """ ++
+      "\n",
+    ClientFiles.clientConfig("/s", ["a", "b"], [alice])
+  )
+}
+
+aUsersNameIsAPlainWord[Test]() {
+  read = (String text) -> Functor.map(ClientFiles.parseUser(text), ClientFiles.nameOf)
+  Test.assertEqual([Some("alice"), Some("_x-1")], Functor.map(["alice", "_x-1"], read))
+  refused = ["", "Alice", "1a", "-a", "a b", "a/b", "..", "é", String.repeat("a", 33)]
+  Test.assertEqual([], Array.filterMap(refused, read))
+}
+
+// ---------------------------------------------------------------------------
+
+Instant start = Time.fromUnix(1_798_000_000)
+
+NamedMachine server = NamedMachine(
+  key = TestKeys.publicKey(2),
+  name = TestKeys.found(Name.parseLabel("server")),
+  address = TestKeys.ip(2)
+)
+
+Certificate hostCertificate[Go, Fail<FileError>](String folder) {
+  TestKeys.found(Ssh.parseCertificate(File.read("${folder}/state/host-cert.pub")))
+}
+
+// Gives the action a folder and a round of the machine at a time, in which home knows the machines.
+// The round gives the lines of the log.
+machine[Test, Go, Async](
+  fn[Test, Go, Async, Commands, State<Ledger>, Fail<FileError>, Fail<KeygenError>](
+    String,
+    Array<String> fn[Go, Commands, State<Ledger>, Fail<FileError>, Fail<KeygenError>](
+      Instant,
+      Array<NamedMachine>
+    )
+  ) action
+) {
+  outcome = try(() -> try(() -> AuthorityTest.withKeygen(() -> File.temporary((folder) -> {
+    File.createFolder("${folder}/state")
+    Keygen.make("${folder}/host", "host")
+    keeping = Keeping(
+      home = Endpoint(ip = TestKeys.ip(1), port = 740),
+      state = "${folder}/state",
+      hostKey = Some("${folder}/host"),
+      users = [],
+      every = Time.seconds(10)
+    )
+    (_, _) = runState(Empty.empty(), () ->
+      action(folder, (now, machines) -> round(keeping, "${folder}/ca", now, machines))
+    )
+    ()
+  }))))
+  match outcome {
+    Ok(Ok(())) -> (),
+    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Err(error) -> unreachable(Keygen.errorMessage(error))
+  }
+}
+
+Array<String> round[Go, Commands, State<Ledger>, Fail<KeygenError>](
+  Keeping keeping,
+  String ca,
+  Instant now,
+  Array<NamedMachine> machines
+) {
+  holders = SshIdentity.holders(machines, [])
+  hosts = SshIdentity.hosts(holders, "island")
+  from = Endpoint(ip = TestKeys.ip(2), port = 1000)
+  refusal = RpcError(status = PermissionDenied, message = "the hub does not certify this")
+  (outcome, lines) = logged(() -> try(() -> match Machine.refresh(keeping) {
+    Clock.now() -> now,
+    Authority.revoked() ->
+      Ok(Ca.list(ca, Ledger.revoked(State.get(), holders, "island", now), hosts)),
+    Authority.certify(request) -> {
+      ordered =
+        State.modify((ledger) -> Certifying.order(ledger, holders, "island", from, request, now))
+      match ordered {
+        Some(order) -> Ok(Ca.sign(ca, order, hosts)),
+        None -> Err(refusal)
+      }
+    }
+  }))
+  match outcome {
+    Ok(()) -> lines,
+    Err(error) -> [Rpc.errorMessage(error)]
+  }
+}
+
+(a, Array<String>) logged[r](a fn[Log, r]() action) {
+  runState([], () -> match action() {
+    Log.write(_, message, _) -> State.update((lines) -> lines ++ [message])
+  })
+}

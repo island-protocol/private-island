@@ -1,0 +1,33 @@
+/// The person who runs a command.
+
+import Lib.Terminal
+import Std.Process
+
+effect Operator {
+  say(String line),
+  /// The next line of the input, `None` at its end.
+  Option<String> ask(String question),
+  /// The same, without showing what is typed.
+  Option<Secret<String>> askSecret(String question),
+  /// The same as `ask`, but only of somebody at a terminal, never of a file or a pipe.
+  Option<String> askPerson(String question)
+}
+
+/// Handles `Operator` with the program's own input and output.
+a run[Go, Async, r](a fn[Operator, r]() action) {
+  match action() {
+    Operator.say(line) -> Process.print(line),
+    Operator.ask(question) -> _ask(question),
+    Operator.askSecret(question) -> {
+      Process.printError(question)
+      Terminal.readSecret()
+    },
+    Operator.askPerson(question) -> if Terminal.isThere() { _ask(question) } else { None }
+  }
+}
+
+// Whoever reads the output of a command does not need the questions.
+Option<String> _ask[Go, Async](String question) {
+  Process.printError(question)
+  Process.readLine()
+}

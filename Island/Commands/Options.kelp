@@ -1,0 +1,108 @@
+/// Values that several commands take as one text each, and the options that both servers' `install`
+/// read alike.
+
+import Island.Destination
+import Island.Digest (RosterDigest)
+import Island.OwnTunnel (OwnPeer)
+import Island.Trouble (Trouble)
+import Lib.Flags (Detail, FromFlag)
+import Lib.Ip (Ip)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Int
+import Std.String
+
+/// A public key.
+type KeyOption(PublicKey)
+
+/// A peer of the tunnel: `key=K,allowed=A/P[,endpoint=H:P][,psk=FILE][,keepalive=S]`.
+type PeerOption(OwnPeer)
+
+/// A machine that the host declares: `ADDRESS=PUBLICKEY`.
+type MachineOption(Ip address, PublicKey publicKey)
+
+instance FromFlag<KeyOption> {
+  reading() { Flags.one("KEY", (text) -> Functor.map(X25519.parse(text), KeyOption)) }
+}
+
+instance FromFlag<PeerOption> {
+  reading() {
+    Flags.one("key=K,allowed=A/P[,endpoint=H:P][,psk=FILE][,keepalive=S]", (text) ->
+      Functor.map(parsePeer(text), PeerOption)
+    )
+  }
+}
+
+instance FromFlag<MachineOption> {
+  reading() {
+    Flags.one("ADDRESS=PUBLICKEY", (text) -> match String.splitOnce(text, "=") {
+      Some((address, key)) -> match (Ip.parse(address), X25519.parse(key)) {
+        (Some(ip), Some(publicKey)) -> Some(MachineOption(address = ip, publicKey)),
+        else -> None
+      },
+      None -> None
+    })
+  }
+}
+
+/// `None` when a part is unknown, does not read, or is there twice; only `allowed` may be.
+Option<OwnPeer> parsePeer(String text) {
+  parts = Traversable.traverse(String.split(text, ","), (part) -> String.splitOnce(part, "="))
+  known = ["key", "allowed", "endpoint", "psk", "keepalive"]
+  Monad.flatMap(parts, (given) -> {
+    all = (String name) ->
+      Array.filterMap(given, ((label, value)) -> if label == name { Some(value) } else { None })
+    isKnown = Foldable.all(given, ((label, _)) -> Array.contains(known, label))
+    allowed = Traversable.traverse(all("allowed"), Ip.parsePrefix)
+    match (all("key"), allowed, _atMostOne(all("endpoint"), Destination.parse)) {
+      ([key], Some(allowedIps), Some(endpoint)) if isKnown -> match (
+        X25519.parse(key),
+        _atMostOne(all("psk"), Some),
+        _atMostOne(all("keepalive"), Int.parse)
+      ) {
+        (Some(publicKey), Some(presharedKeyFile), Some(persistentKeepalive)) ->
+          Some(OwnPeer(publicKey, allowedIps, endpoint, presharedKeyFile, persistentKeepalive)),
+        else -> None
+      },
+      else -> None
+    }
+  })
+}
+
+// `None` when the value does not read, or there are two.
+Option<Option<a>> _atMostOne(Array<String> values, Option<a> fn(String) parse) {
+  match values {
+    [] -> Some(None),
+    [only] -> Functor.map(parse(only), Some),
+    else -> None
+  }
+}
+
+OwnPeer peerOf(PeerOption option) {
+  PeerOption(peer) = option
+  peer
+}
+
+/// The digest of `--roster-digest`.
+Option<RosterDigest> digest[Fail<Trouble>](Option<String> given) {
+  Functor.map(given, (text) -> orFail(
+    Textual.parse(String.toLower(text)),
+    Trouble(words = "--roster-digest takes 64 hexadecimal digits")
+  ))
+}
+
+/// What help says about the options of every `install`.
+Array<Detail> installDetails = [
+  Flags.about("machine", "A peer the host declares, which island never removes"),
+  Flags.about("lock-key", "A trusted lock key, from the `FOLDER` that lock-keygen made"),
+  Flags.withDefault("min-roster-version", "0", "The lowest version of a roster to accept"),
+  Flags.about("recovery-key", "The recovery key's `FINGERPRINT`. The roster says which key it is"),
+  Flags.about("roster-digest", "The SHA-256 of the first roster to accept, in hexadecimal"),
+  Flags.about(
+    "tunnel-address",
+    "Bring up the WireGuard interface with this address; without it the host does"
+  ),
+  Flags.withDefault("listen-port", "51820", "The interface's WireGuard port"),
+  Flags.about("peer", "A peer the host declares, set when the interface lacks it"),
+  Flags.about("runtime", "Install until the next boot only")
+]

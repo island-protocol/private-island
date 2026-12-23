@@ -1,0 +1,213 @@
+/// What the operator of the edge asks of `island-coordinator`, besides to run: invitations and
+/// recovery through the socket of the one that runs, and the files that it starts from.
+
+import Island.Commands.EdgeInstall (Installing)
+import Island.Commands.LockFolder
+import Island.Commands.Operator (Operator)
+import Island.Commands.Options (KeyOption)
+import Island.Coordinator.Config
+import Island.Deployment
+import Island.Digest (NetworkDigest)
+import Island.LockKey (LockKey, Role)
+import Island.Network
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Base64
+import Lib.Ed25519
+import Lib.Flags (Argument, Command)
+import Lib.Ip (Ip)
+import Lib.MlDsa
+import Lib.MlKem
+import Lib.Qr
+import Lib.Rpc (Address, Connection, Options, RpcError, Security, SourcePort, Target)
+import Lib.X25519 (PublicKey)
+import Std.Bytes
+import Std.File
+import Std.String
+import Std.Task
+import Std.Time (Duration)
+
+type Request =
+  /// Serves, by the configuration in this file.
+  | Run(String configuration)
+  | Ask(String socket, Question question)
+  | KemKeygen(String folder)
+  | DescribeNetwork(String path)
+  | Install(Installing)
+
+/// For the coordinator that runs.
+type Question =
+  | Invite(Bool hasPin, Option<Ip> address)
+  | Revoke(PublicKey)
+  | ShowLocks
+  /// Offers the lock key in the folder as the recovery key.
+  | OfferRecovery(String folder)
+
+type _Run(Argument<String> configuration)
+
+type _Invite(String socket, Bool pin, Option<Ip> address)
+
+type _Revoke(String socket, KeyOption publicKey)
+
+type _Locks(String socket)
+
+type _KemKeygen(String out)
+
+type _Network(String deployment)
+
+type _OfferRecovery(String socket, String lock)
+
+Flags.Detail _socket =
+  Flags.withDefault("socket", "/run/island/admin.sock", "The coordinator's own `SOCKET`")
+
+Command<Request> commandLine = Flags.group(
+  "island-coordinator",
+  "Tell the island's members where the hub is.",
+  [
+    Flags.command(
+      "run",
+      "Serve the coordinator on the edge.",
+      [Flags.about("configuration", "The `CONFIG` file")],
+      (_Run(configuration = Argument(path))) -> Run(configuration = path)
+    ),
+    Flags.command(
+      "install",
+      "Write the configuration and a hardened systemd unit, then start it.",
+      EdgeInstall.details,
+      Install
+    ),
+    Flags.command(
+      "invite",
+      "Open an invitation, from the edge itself.",
+      [
+        _socket,
+        Flags.about("pin", "Also accept four digits"),
+        Flags.about("address", "Enrol the invited device at this free address in the pool")
+      ],
+      (_Invite(socket, pin, address)) -> Ask(socket, question = Invite(hasPin = pin, address))
+    ),
+    Flags.command(
+      "revoke",
+      "Remove a device that no roster admits, from the edge itself.",
+      [_socket],
+      (_Revoke(socket, publicKey = KeyOption(key))) -> Ask(socket, question = Revoke(key))
+    ),
+    Flags.command(
+      "locks",
+      "List the lock keys that devices have offered, with their fingerprints.",
+      [_socket],
+      (_Locks(socket)) -> Ask(socket, question = ShowLocks)
+    ),
+    Flags.command(
+      "kem-keygen",
+      "Make the key that enrolment is sealed to and print its public half.",
+      [Flags.about("out", "The `FOLDER`")],
+      (_KemKeygen(out)) -> KemKeygen(folder = out)
+    ),
+    Flags.command(
+      "network",
+      "Check a network descriptor and print the digest that its invitations carry.",
+      [Flags.about("deployment", "The `FILE`, in the app's deployment.json form")],
+      (_Network(deployment)) -> DescribeNetwork(path = deployment)
+    ),
+    Flags.command(
+      "offer-recovery",
+      "Offer a lock key as the recovery key, for two trusted devices to approve.",
+      [_socket, Flags.about("lock", "The `FOLDER` with the lock key")],
+      (_OfferRecovery(socket, lock)) -> Ask(socket, question = OfferRecovery(folder = lock))
+    )
+  ]
+)
+
+/// Asks the coordinator behind the socket, and says what it answers.
+ask[Operator, Go, Async, Fail<Trouble>](String socket, Question question) {
+  match question {
+    Invite(hasPin, address) -> {
+      request = Wire.InviteRequest(
+        pin = hasPin,
+        address = getOr(Functor.map(address, Ip.format), ""),
+        slot = ""
+      )
+      invitation =
+        _asked(socket, (connection) -> Rpc.call(connection, Wire.islandInvite, request, _briefly))
+      Operator.say("code ${invitation.code}")
+      Operator.say("pin ${invitation.pin}")
+      if !String.isEmpty(invitation.text) {
+        Operator.say("invite ${invitation.text}")
+        match Qr.encode(invitation.text) {
+          Some(code) -> Operator.say(Qr.toTerminal(code)),
+          None -> ()
+        }
+      }
+    },
+    Revoke(publicKey) -> {
+      request = Wire.RevokeRequest(publicKey)
+      _ = _asked(socket, (connection) -> Rpc.call(connection, Wire.islandRevoke, request, _briefly))
+      ()
+    },
+    ShowLocks -> {
+      listed = _asked(socket, (connection) ->
+        Rpc.call(connection, Wire.islandMembers, Wire.MembersRequest, _briefly)
+      )
+      Foldable.forEach(listed.offeredLockKeys, (key) -> _sayLockKey(LockKey.fromWire(key)))
+    },
+    OfferRecovery(folder) -> {
+      key = LockFolder.read(folder, Recovery)
+      request = Wire.OfferLockKeyRequest(key = Some(LockKey.toWire(key)))
+      _ = _asked(socket, (connection) ->
+        Rpc.call(connection, Wire.islandOfferLockKey, request, _briefly)
+      )
+      Operator.say(LockKey.formatFingerprint(LockKey.fingerprintOf(key)))
+    }
+  }
+}
+
+/// Makes the key that enrolment is sealed to, unless it is there, and says its public half.
+kemKeygen[Operator, Go, Fail<Trouble>](String folder) {
+  key = Trouble.saying(Config.errorMessage, () -> Config.kemKey(folder))
+  Operator.say(Base64.encode(MlKem.toBytes(MlKem.publicOf(key))))
+}
+
+/// Says the digest and the size of the descriptor in the file.
+describeNetwork[Operator, Go, Fail<Trouble>](String path) {
+  bytes = Network.encode(Deployment.load(path))
+  NetworkDigest(digest) = Network.digestOf(bytes)
+  Operator.say("digest ${Base64.encodeUrl(digest)}")
+  Operator.say("bytes ${Bytes.length(bytes)}")
+}
+
+// A line for a script: the name, the fingerprint and both halves, with tabs between them.
+_sayLockKey[Operator](LockKey key) {
+  Operator.say(String.join(
+    [
+      key.name,
+      LockKey.formatFingerprint(LockKey.fingerprintOf(key)),
+      Base64.encode(Ed25519.toBytes(key.ed25519)),
+      Base64.encode(MlDsa.toBytes(key.mlDsa))
+    ],
+    "\t"
+  ))
+}
+
+/// How long a coordinator that is just starting may take to open its socket.
+Duration patience = Time.seconds(5)
+
+a _asked[Go, Async, Fail<Trouble>](
+  String socket,
+  a fn[Go, Async, Fail<RpcError>](Connection) question
+) {
+  // Without it there, the call below says so. The question is asked only once: an invitation that
+  // was opened must not be opened again.
+  _ = Task.timeout(patience, () -> _untilThere(socket))
+  target = Target(address = Socket(socket), security = Plaintext, source = AnyPort)
+  Trouble.saying(Rpc.errorMessage, () -> Rpc.connect(target, question))
+}
+
+_untilThere[Go, Async](String path) {
+  if try(() -> File.info(path)) == Ok(None) {
+    Task.sleep(Time.milliseconds(50))
+    _untilThere(path)
+  }
+}
+
+Options _briefly = Options(...Rpc.usual, deadline = Some(Time.seconds(15)))

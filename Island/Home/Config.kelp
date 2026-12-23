@@ -2,6 +2,7 @@
 /// names.
 
 import Island.Approval (Trust)
+import Island.Digest (RosterDigest)
 import Island.Directory (Service)
 import Island.Home.Home (Machine, Offered, Settings)
 import Island.Home.Signing (SigningError, SigningKey)
@@ -9,7 +10,7 @@ import Island.Home.Store (Places)
 import Island.LockKey (LockKey)
 import Island.OwnTunnel (OwnTunnel)
 import Island.Pool (Pool)
-import Island.Roster (Policy, RosterDigest)
+import Island.Roster (Policy)
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.X25519 (PrivateKey)
@@ -53,7 +54,8 @@ type ConfigError =
   /// The edge refuses whoever cannot prove its calls.
   | EdgeKeyMissing
 
-type _Written(
+/// The file itself, which the NixOS module or `install` writes.
+type Written(
   String interface,
   Ip coordinator,
   UInt16 port,
@@ -75,20 +77,20 @@ type _Written(
   Option<String> directoryKey,
   Option<OwnTunnel> tunnel,
   Option<Int> prefix,
-  Option<Array<_Service>> services,
+  Option<Array<WrittenService>> services,
   Option<Map<String, Ip>> limited,
   Option<String> name,
-  Option<_Drain> drain
+  Option<WrittenDrain> drain
 )
 
-type _Service(Ip address, String name, String url, Option<Array<String>> limited)
+type WrittenService(Ip address, String name, String url, Option<Array<String>> limited)
 
-type _Drain(String url, String keys, String members)
+type WrittenDrain(String url, String keys, String members)
 
 /// Reads the file and the keys. The key of the directory is made at the first start.
 Config load[Go, Fail<ConfigError>](String path) {
-  text = mapError(() -> File.read(path), Unreadable)
-  _Written written = mapError(() -> Json.decode(text), NotJson)
+  text = mapError(Unreadable, () -> File.read(path))
+  Written written = mapError(NotJson, () -> Json.decode(text))
   isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
   bits = getOr(written.prefix, 24)
   island = orFail(Ip.prefix(written.hubAddress, bits), MalformedPrefix(prefix = bits))
@@ -98,7 +100,7 @@ Config load[Go, Fail<ConfigError>](String path) {
     serving = Endpoint(ip = written.hubAddress, port = written.deliver),
     edge = Endpoint(ip = written.coordinator, port = written.port),
     edgeBase = _sharedKey(orFail(written.edgeKeyFile, EdgeKeyMissing)),
-    signing = mapError(() -> Signing.load("${written.state}/signing", isPinned), NoSigningKey),
+    signing = mapError(NoSigningKey, () -> Signing.load("${written.state}/signing", isPinned)),
     places = Places(
       state = written.state,
       names = written.names,
@@ -121,7 +123,7 @@ String errorMessage(ConfigError error) {
   }
 }
 
-Settings _settings(_Written written, Prefix island, PrivateKey privateKey) {
+Settings _settings(Written written, Prefix island, PrivateKey privateKey) {
   publicKey = X25519.publicOf(privateKey)
   fixed = [written.edge] ++ written.machines
   keys = [publicKey] ++ Functor.map(fixed, (machine) -> machine.publicKey)
@@ -153,6 +155,6 @@ Settings _settings(_Written written, Prefix island, PrivateKey privateKey) {
 }
 
 Key _sharedKey[Go, Fail<ConfigError>](String path) {
-  text = mapError(() -> File.read(path), Unreadable)
+  text = mapError(Unreadable, () -> File.read(path))
   orFail(Key.parse(secret(String.trim(text))), NoKey(path))
 }

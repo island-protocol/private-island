@@ -1,0 +1,113 @@
+/// OpenSSH's own `ssh-keygen`, which makes every key, certificate and revocation list of the island:
+/// the forms are OpenSSH's, and nothing of them is written here.
+
+import Island.Ssh.Certifying (Order)
+import Lib.Command (CommandError, Commands)
+import Lib.Ssh (Certificate, Kind, PublicKey)
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.String
+import Std.Time (Instant)
+
+type KeygenError =
+  | NotRun(CommandError)
+  | NotRead(FileError)
+  /// The file does not begin with an Ed25519 key.
+  | NoKey(String path)
+  /// It does not say what was ordered.
+  | WrongCertificate
+
+/// A certificate as the text of its file, and what it says.
+type Signed(String text, Certificate certificate)
+
+String errorMessage(KeygenError error) {
+  match error {
+    NotRun(reason) -> Command.errorMessage(reason),
+    NotRead(reason) -> File.errorMessage(reason),
+    NoKey(path) -> "${path} holds no Ed25519 key",
+    WrongCertificate -> "ssh-keygen wrote a certificate for something else"
+  }
+}
+
+/// Makes a key at the path, with its public half in `.pub` beside it. Does nothing when it is there.
+make[Commands, Go, Fail<KeygenError>](String path, String comment) {
+  if _file(() -> File.info(path)) == None {
+    _run(["-t", "ed25519", "-N", "", "-C", comment, "-f", path])
+  }
+}
+
+/// The key in a `.pub` file.
+PublicKey readPublic[Go, Fail<KeygenError>](String path) {
+  orFail(Ssh.parse(_file(() -> File.read(path))), NoKey(path))
+}
+
+/// Signs a certificate with the authority's private key.
+Signed sign[Commands, Go, Fail<KeygenError>](String authority, Order order) {
+  _inFolder((folder) -> {
+    _file(() -> File.write("${folder}/key.pub", "${Ssh.format(order.key)}\n"))
+    kind = if order.kind == Host { ["-h"] } else { [] }
+    _run(
+      ["-s", authority, "-I", order.id, "-n", String.join(order.principals, ",")] ++
+        ["-V", "${_time(order.validFrom)}:${_time(order.validUntil)}", "-z", "${order.serial}"] ++
+        kind ++
+        ["${folder}/key.pub"]
+    )
+    text = String.trim(_file(() -> File.read("${folder}/key-cert.pub")))
+    signer = readPublic("${authority}.pub")
+    certificate = orFail(Ssh.parseCertificate(text), WrongCertificate)
+    if !_isOrdered(certificate, order, signer) { fail(WrongCertificate) }
+    Signed(text, certificate)
+  })
+}
+
+/// The list that revokes these serials of the authority, for sshd's `RevokedKeys`.
+Bytes revocationList[Commands, Go, Fail<KeygenError>](String authority, Array<UInt64> serials) {
+  _inFolder((folder) -> {
+    lines = Functor.map(serials, (serial) -> "serial: ${serial}\n")
+    _file(() -> File.write("${folder}/serials", String.join(lines, "")))
+    _run(["-k", "-f", "${folder}/list", "-s", "${authority}.pub", "${folder}/serials"])
+    _file(() -> File.readBytes("${folder}/list"))
+  })
+}
+
+/// Whether the list revokes the certificate in the file. One that cannot be told counts as revoked.
+Bool isRevoked[Commands, Fail<KeygenError>](String list, String certificate) {
+  match Commands.run(Command.of("ssh-keygen", ["-Q", "-f", list, certificate])) {
+    Ok(output) -> output.status != 0,
+    Err(error) -> fail(NotRun(error))
+  }
+}
+
+// Seconds since 1970 in hexadecimal: every other form is read in the machine's own time zone.
+String _time(Instant instant) {
+  "0x${_hexadecimal(Time.toUnix(instant))}"
+}
+
+String _hexadecimal(Int number) {
+  digit = String.slice("0123456789abcdef", number % 16, number % 16 + 1)
+  if number < 16 { digit } else { _hexadecimal(number / 16) ++ digit }
+}
+
+Bool _isOrdered(Certificate certificate, Order order, PublicKey signer) {
+  certificate.key == order.key &&
+    certificate.kind == order.kind &&
+    certificate.principals == order.principals &&
+    certificate.serial == order.serial &&
+    certificate.authority == signer
+}
+
+_run[Commands, Fail<KeygenError>](Array<String> arguments) {
+  _ = mapError(NotRun, () -> Command.outputOf(Command.of("ssh-keygen", ["-q"] ++ arguments)))
+  ()
+}
+
+a _file[Fail<KeygenError>, r](a fn[Fail<FileError>, r]() action) {
+  mapError(NotRead, action)
+}
+
+a _inFolder[Go, Fail<KeygenError>, r](a fn[Fail<KeygenError>, r](String) action) {
+  match try(() -> File.temporary(action)) {
+    Ok(value) -> value,
+    Err(error) -> fail(NotRead(error))
+  }
+}

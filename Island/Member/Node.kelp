@@ -36,6 +36,8 @@ type Node(
   Array<Peer> peers,
   Instant looked,
   Links links,
+  /// When it last began anew, as after a sleep.
+  Instant began,
   /// `None` for a machine, whose operator looks after its link to home.
   Option<HomeLink> home,
   /// `None` for a machine, which has no link to the edge.
@@ -153,6 +155,7 @@ Node start(Settings settings, Device device, Instant now) {
     peers = device.peers,
     looked = now,
     links = Empty.empty(),
+    began = now,
     home = Functor.map(member, ((_, key, _)) -> HomeLink(
       keys = PairKey.first(key, now),
       restarts = Restarts.none,

@@ -1,11 +1,11 @@
 /// Home's directory as it travels: its bytes, and home's signature of them.
 
 import Island.Candidates
+import Island.Digest (RosterDigest)
 import Island.Directory (Directory, Heard, LogDrain, Seen, Service)
 import Island.HomeSignature (HomeSignature)
 import Island.Listing (Listing, Start)
 import Island.Network (DirectoryKey)
-import Island.Roster (RosterDigest)
 import Island.Statement
 import Island.Wire
 import Lib.Ip (Endpoint, Prefix)

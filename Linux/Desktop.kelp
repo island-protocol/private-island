@@ -1,0 +1,69 @@
+/// `island tunneld`: the desktop helper on a Linux machine.
+
+import Island.Commands.Operator
+import Island.Desktop.Client
+import Island.Desktop.CommandLine (Request)
+import Island.Desktop.Config (Config)
+import Island.Desktop.Folder
+import Island.Desktop.Helper (Settings)
+import Island.Desktop.Install
+import Island.Desktop.Policy
+import Island.Desktop.Server
+import Island.Desktop.Step (Event)
+import Island.Desktop.Unguessable
+import Island.Journal
+import Island.Trouble (Trouble)
+import Lib.Command
+import Lib.LocalSocket (SocketError)
+import Lib.Network (Interface, NetworkError)
+import Linux.DesktopSystem
+import Linux.Sources
+import Std.Array
+import Std.Log (Log)
+import Std.Process
+import Std.Task
+import Std.Time (Clock)
+
+answer[Go, Async, Fail<Trouble>](Request request) {
+  match request {
+    Run(config) -> _run(config),
+    CommandLine.Install(binary, isTemporary) ->
+      Operator.run(() -> Command.run(() -> Install.run(binary, isTemporary))),
+    ShowPolicy -> Process.print(Policy.text),
+    Call(socket) -> Client.call(socket),
+    Watch(socket) -> Client.watch(socket)
+  }
+}
+
+// Serves the app until the program is told to stop.
+_run[Go, Async, Fail<Trouble>](Config config) {
+  settings = Settings(forgetAfter = config.forgetAfter, zone = Time.localZone())
+  sources = [
+    (send) -> _watchNetwork(config.interface, send),
+    (send) -> Sources.whenAwake(() -> send(Awoke))
+  ]
+  served = Journal.run(() -> Time.runClock(() -> Unguessable.run(() ->
+    Folder.run(config.state, () ->
+      DesktopSystem.run(config.interface, () -> try(() -> Server.run(config, settings, sources)))
+    )
+  )))
+  Trouble.orTrouble(served, LocalSocket.errorMessage)
+}
+
+// Of the helper's own interface it is not the app that has to hear, but the helper.
+_watchNetwork[Go, Async, Log](String own, fn[Async](Event) send) {
+  _ = runState(None, () -> Sources.forever("network changes", () -> {
+    ended = try(() -> Network.watch(Time.seconds(1), (interfaces) -> {
+      others = Array.filter(interfaces, (one) -> one.name != own)
+      match State.modify((before) -> (before, Some(others))) {
+        Some(before) -> send(NetworkChanged(isElsewhere = before != others)),
+        None -> ()
+      }
+    }))
+    match ended {
+      Ok(()) -> "they ended",
+      Err(error) -> Network.errorMessage(error)
+    }
+  }))
+  ()
+}

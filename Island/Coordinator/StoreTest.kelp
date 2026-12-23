@@ -3,7 +3,7 @@
 import Island.Coordinator.Edge (Descriptors, Edge, Enrolled, LockKeyOwner)
 import Island.Coordinator.Store (StoreError)
 import Island.Coordinator.TestEdge
-import Island.Roster (NetworkDigest)
+import Island.Digest (NetworkDigest)
 import Island.TestKeys
 import Lib.Sqlite (SqliteError)
 import Std.Bytes (Bytes)
@@ -33,11 +33,11 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
   loaded = try(() -> Sqlite.inMemory(() -> try(() -> {
     Store.prepare()
     mapError(
+      (SqliteError error) -> Unavailable(error),
       () -> {
         Store.save(empty, full)
         Store.save(full, fewer)
-      },
-      (SqliteError error) -> Unavailable(error)
+      }
     )
     Store.load(empty.settings)
   })))

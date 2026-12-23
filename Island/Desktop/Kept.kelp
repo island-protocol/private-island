@@ -1,0 +1,66 @@
+/// What the helper keeps for each user: whether they have island turned on, and what the app would
+/// put in a keyring. The names of the files are the Haskell helper's, so that either takes over from
+/// the other.
+
+import Island.Desktop.Helper (Files, User)
+import Island.Desktop.Problem
+import Island.Desktop.Reply (Reply)
+import Lib.Hex
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.String
+
+/// Whether the user has island turned on, as it is from the beginning. A choice that cannot be read
+/// counts as off: only the owner's word starts a tunnel.
+Bool isOn[Files](User user) {
+  match Files.read(_choiceFile(user)) {
+    Ok(Some(choice)) -> expose(choice) != Bytes.fromString("off"),
+    Ok(None) -> True,
+    Err(_) -> False
+  }
+}
+
+Result<FileError, ()> turn[Files](User user, Bool on) {
+  Files.write(_choiceFile(user), secret(Bytes.fromString(if on { "on" } else { "off" })))
+}
+
+Reply read[Files](User user, String key) {
+  _ofFile(user, key, (file) -> match Files.read(file) {
+    Ok(found) ->
+      Reply.Kept(value = Monad.flatMap(found, (value) -> String.fromBytes(expose(value)))),
+    Err(error) -> _refusal("the secret cannot be read: ${File.errorMessage(error)}")
+  })
+}
+
+Reply write[Files](User user, String key, Secret<String> value) {
+  _ofFile(user, key, (file) -> match Files.write(file, secret(Bytes.fromString(expose(value)))) {
+    Ok(()) -> Reply.Done,
+    Err(error) -> _refusal("the secret cannot be kept: ${File.errorMessage(error)}")
+  })
+}
+
+Reply delete[Files](User user, String key) {
+  _ofFile(user, key, (file) -> match Files.remove(file) {
+    Ok(()) -> Reply.Done,
+    Err(error) -> _refusal("the secret cannot be removed: ${File.errorMessage(error)}")
+  })
+}
+
+// The app chooses the key, so its file is named in digits: no key leads out of the user's folder.
+Reply _ofFile[r](User user, String key, Reply fn[r](String) action) {
+  bytes = Bytes.fromString(key)
+  if Bytes.isEmpty(bytes) || Bytes.length(bytes) > 128 {
+    _refusal("not a key the helper keeps: ${String.slice(key, 0, 40)}")
+  } else {
+    action("secrets-${user}/${Hex.encode(bytes)}")
+  }
+}
+
+Reply _refusal(String message) {
+  Reply.Error(code = Problem.Tunnel, message)
+}
+
+String _choiceFile(User user) {
+  "wanted-${user}"
+}

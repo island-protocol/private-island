@@ -14,6 +14,8 @@ import Island.Links (Links)
 import Island.Listing (Start)
 import Island.Pool
 import Island.Roster (Member, Policy)
+import Island.Ssh.Certifying (Order)
+import Island.Ssh.Ledger (Ledger)
 import Island.Streams (Streams)
 import Island.Watching (Watching)
 import Island.Wire
@@ -63,7 +65,10 @@ type Home(
   /// Whether the edge is being handed rosters that it lacks.
   Bool isHandingOver,
   Publishing publishing,
-  Streams<Watcher, Directory> watchers
+  Streams<Watcher, Directory> watchers,
+  /// The SSH certificates that home issued, and the last list of those that count no more.
+  Ledger ledger,
+  Option<(Revocation, Wire.RevokedResponse)> revoked
 )
 
 /// What the operator configures, and the key of home's WireGuard.
@@ -111,8 +116,8 @@ type Trial(
   Instant since,
   /// Whether the peer was added afresh with the key, so that every session on another one ended.
   Bool isRestarted,
-  /// Only a handshake later than this one was made with the new key for sure. `None` until the
-  /// first look after the key is in the kernel, when it was not added afresh.
+  /// A handshake later than this is on the new key. `None` until the key is in the kernel, when the
+  /// peer was not added afresh.
   Option<Instant> provenAfter
 )
 
@@ -144,6 +149,9 @@ type Publishing(
 /// A stream of the directory. A device may have several, a command beside the member itself.
 type Watcher(PublicKey reader, Ticket ticket)
 
+/// What a list of revoked certificates says: their serials, and the hosts of the island.
+type Revocation(Array<UInt64> serials, Array<String> hosts)
+
 /// What takes long and runs beside the owner. What comes of it is an event.
 type Job =
   /// Follows what the edge tells home.
@@ -158,6 +166,8 @@ type Job =
   /// down.
   | HandOver(Array<SignedRoster> newer, Array<SignedRoster> older)
   | AskAddress
+  | SignCertificate(Ticket ticket, Order order, Array<String> hosts)
+  | ListRevoked(Ticket ticket, Revocation wanted)
 
 /// The jobs to start once all that follows from an event is on disk and in the kernel.
 effect Jobs {
@@ -197,7 +207,9 @@ Home empty(Settings settings, EdgeKeys edgeKeys, Instant now) {
     sighted = None,
     isHandingOver = False,
     publishing = Publishing(published = None, sending = None, failed = None),
-    watchers = Streams.every(Time.seconds(20))
+    watchers = Streams.every(Time.seconds(20)),
+    ledger = Empty.empty(),
+    revoked = None
   )
 }
 

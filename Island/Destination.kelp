@@ -2,7 +2,6 @@
 
 import Lib.Ip
 import Std.Int
-import Std.Json (FromJson, Json, JsonError, ToJson)
 import Std.String
 import Std.UInt16
 
@@ -10,13 +9,12 @@ type Destination(String host, UInt16 port)
 
 /// Reads `edge.example:7443`, `192.0.2.1:7443` and `[2001:db8::1]:7443`. A port is 1 or more.
 Option<Destination> parse(String text) {
-  match _split(text) {
-    Some((host, digits)) -> match Monad.flatMap(Int.parse(digits), UInt16.fromInt) {
+  Monad.flatMap(_split(text), ((host, digits)) ->
+    match Monad.flatMap(Int.parse(digits), UInt16.fromInt) {
       Some(port) if port > 0 && !String.isEmpty(host) -> Some(Destination(host, port)),
       else -> None
-    },
-    None -> None
-  }
+    }
+  )
 }
 
 String format(Destination destination) {
@@ -40,17 +38,7 @@ instance Show<Destination> {
   show(destination) { format(destination) }
 }
 
-/// In JSON a destination is its text.
-instance ToJson<Destination> {
-  toJson(destination, options) { JsonString(format(destination)) }
-}
-
-instance FromJson<Destination> {
-  fromJson(value, options) {
-    read = match value {
-      JsonString(text) -> parse(text),
-      else -> None
-    }
-    orFail(read, JsonMismatch(path = "", message = "expected a host with a port"))
-  }
+instance Textual<Destination> {
+  parse(text) { parse(text) },
+  format(destination) { format(destination) }
 }

@@ -10,16 +10,13 @@ import Island.Coordinator.Joining
 import Island.LockKey (Role)
 import Island.Name
 import Island.Roster (Member, Roster)
-import Island.RosterMessage (MessageError)
+import Island.RosterMessage
 import Island.Wire
-import Lib.Ip
 import Lib.Rpc (RpcError, Status)
-import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Log (Log)
 import Std.Map
 import Std.SortedMap
-import Std.Time
 
 /// How many rosters one call for the history gives.
 Int historyLength = 64
@@ -53,10 +50,7 @@ Wire.SignResponse sign[State<Edge>, Callers, Log, Fail<RpcError>](Wire.SignReque
     rosters = SortedMap.insert(before.rosters, version, approved.signed),
     proposal = None
   ))
-  match approved.signed.carried {
-    Some(network) -> Descriptors.approve(network),
-    None -> ()
-  }
+  Foldable.forEach(approved.signed.carried, Descriptors.approve)
   removed = Array.filter(Map.keys(edge.enrolled), (key) ->
     Edge.isApproved(edge, key) && !Edge.isApproved(State.get(), key)
   )
@@ -100,10 +94,10 @@ Wire.KeepResponse keep[State<Edge>, Callers, Log, Fail<RpcError>](Wire.KeepReque
 Wire.MembersResponse list[State<Edge>, Deployment, Log](Call<Identity> call) {
   edge = State.get()
   entry = (Enrolled device) -> Wire.Member(
-    name = Name.format(device.name),
-    publicKey = X25519.format(device.publicKey),
-    address = Ip.format(device.address),
-    joinedUnix = Time.toUnix(device.joined),
+    name = device.name,
+    publicKey = device.publicKey,
+    address = device.address,
+    joinedUnix = device.joined,
     approved = Edge.isMember(edge, device.publicKey)
   )
   match call.caller {
@@ -124,9 +118,7 @@ Wire.MembersResponse list[State<Edge>, Deployment, Log](Call<Identity> call) {
       limitedSlots = if _isLimited(edge, call.caller) {
         []
       } else {
-        Functor.map(Joining.freeSlots(edge), ((name, address)) ->
-          Wire.LimitedSlot(name, address = Ip.format(address))
-        )
+        Functor.map(Joining.freeSlots(edge), ((name, address)) -> Wire.LimitedSlot(name, address))
       }
     )
   }
@@ -142,7 +134,7 @@ Wire.DismissResponse dismiss[State<Edge>, Callers, Log, Fail<RpcError>](
   Wire.DismissRequest request
 ) {
   edge = State.get()
-  match _enrolledIn(edge, request.publicKey) {
+  match Map.get(edge.enrolled, request.publicKey) {
     Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
     else -> Calls.refuse(FailedPrecondition, "only a device waiting for approval can be dismissed")
   }
@@ -152,7 +144,7 @@ Wire.DismissResponse dismiss[State<Edge>, Callers, Log, Fail<RpcError>](
 /// The same for the edge's own command line.
 Wire.RevokeResponse revoke[State<Edge>, Callers, Log, Fail<RpcError>](Wire.RevokeRequest request) {
   edge = State.get()
-  match _enrolledIn(edge, request.publicKey) {
+  match Map.get(edge.enrolled, request.publicKey) {
     Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
     Some(_) ->
       Calls.refuse(FailedPrecondition, "under lockdown a member leaves by a signed roster"),
@@ -166,7 +158,7 @@ Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Callers, Log, Fail<RpcError>
   Call<Identity> call,
   Wire.OfferLockKeyRequest request
 ) {
-  key = match Monad.flatMap(request.key, LockKey.fromWire) {
+  key = match Functor.map(request.key, LockKey.fromWire) {
     Some(key) if Name.parse(key.name) != None -> key,
     else -> Calls.refuse(InvalidArgument, "not a lock key")
   }
@@ -186,16 +178,15 @@ Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Callers, Log, Fail<RpcError>
 SignedRoster _signedIn[Fail<RpcError>](Option<Wire.SignedRoster> message) {
   signed = orFail(message, RpcError(status = InvalidArgument, message = "no roster"))
   mapError(
-    () -> RosterMessage.fromWire(signed),
-    (error) -> RpcError(status = FailedPrecondition, message = "the roster was refused: ${error}")
+    (error) -> RpcError(status = FailedPrecondition, message = "the roster was refused: ${error}"),
+    () -> RosterMessage.fromWire(signed)
   )
 }
 
 Bool _isEnrolled(Edge edge, Member member) {
-  match Map.get(edge.enrolled, member.publicKey) {
-    Some(device) -> device.address == member.address,
-    None -> False
-  }
+  Foldable.any(Map.get(edge.enrolled, member.publicKey), (device) ->
+    device.address == member.address
+  )
 }
 
 Bool _isLimited(Edge edge, Identity caller) {
@@ -203,10 +194,6 @@ Bool _isLimited(Edge edge, Identity caller) {
     Joined(device) -> Edge.isLimited(edge, device.address),
     TheEdge | Home | Stranger(_) -> False
   }
-}
-
-Option<Enrolled> _enrolledIn(Edge edge, String publicKey) {
-  Monad.flatMap(X25519.parse(publicKey), (key) -> Map.get(edge.enrolled, key))
 }
 
 _remove[State<Edge>, Callers, Log](Enrolled device) {
