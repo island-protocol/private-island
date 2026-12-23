@@ -1,0 +1,170 @@
+/// Signing a roster by hand, on a machine that reaches home: read the chain of rosters from home and
+/// verify it, show what would change, ask, sign, and bring the result to home.
+///
+/// The machine needs no tunnel of its own, only lock keys, so this is also the way back in when
+/// every device is lost.
+
+import Island.Approval (Approved, Refusal, SignedRoster, Trust)
+import Island.Chain (NotTaken, Pinned)
+import Island.Commands.LockFolder
+import Island.Commands.Operator (Operator)
+import Island.LockKey (Signature, SigningKey)
+import Island.Recovery
+import Island.Roster (Roster, RosterError)
+import Island.RosterMessage
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Bip39 (PhraseError)
+import Lib.Rpc (Address, RpcError)
+import Lib.Rpc.Client (Security, SourcePort, Target)
+import Std.Bytes (Bytes)
+import Std.File
+import Std.Json
+import Std.String
+
+/// Whom to trust, and which keys sign: those in folders, and the recovery key, whose words are typed.
+type Signers(String trust, Array<String> folders as "lock", Bool hasPhrase as "phrase")
+
+/// Home, where rosters are kept.
+effect Rosters {
+  Result<RpcError, Wire.HistoryResponse> history(UInt64 after),
+  Result<RpcError, Wire.DeliverResponse> deliver(Wire.SignedRoster roster)
+}
+
+/// Reads the file with what the machine trusts.
+Pinned pinnedIn[Go, Fail<Trouble>](String path) {
+  text = Trouble.withFiles(() -> File.read(path))
+  Trouble.saying(
+    (error) -> "the trust file does not read: ${Json.errorMessage(error)}",
+    () -> Chain.parse(text)
+  )
+}
+
+/// The chain of rosters that home holds, verified from its start. `None` before the first.
+Option<Approved> chain[Rosters, Fail<Trouble>](Trust trust) {
+  _chainAfter(trust, None)
+}
+
+// Home gives a part of the history at a time.
+Option<Approved> _chainAfter[Rosters, Fail<Trouble>](Trust trust, Option<Approved> held) {
+  answer = Trouble.orTrouble(Rosters.history(Chain.versionOf(held)), Rpc.errorMessage)
+  match answer.rosters {
+    [] -> held,
+    else rosters -> {
+      latest = Foldable.fold(rosters, held, (before, roster) ->
+        Some(Trouble.saying(_notTaken, () -> Chain.take(trust, before, roster)))
+      )
+      if Chain.versionOf(latest) > Chain.versionOf(held) {
+        _chainAfter(trust, latest)
+      } else {
+        latest
+      }
+    }
+  }
+}
+
+/// Asks whether to sign what was shown.
+confirm[Operator, Fail<Trouble>]() {
+  answer = Operator.ask("type yes to sign it: ")
+  if Functor.map(answer, String.trim) != Some("yes") { Trouble.trouble("not signed") }
+}
+
+/// The roster with a signature by each.
+SignedRoster sign[Operator, Go, Fail<Trouble>](Roster roster, Signers signers) {
+  bytes = RosterMessage.encode(roster)
+  match _signatures(bytes, signers) {
+    [signature, ...countersignatures] ->
+      SignedRoster(bytes, roster, signature, countersignatures, carried = None),
+    [] -> Trouble.trouble("sign with --lock or --phrase")
+  }
+}
+
+/// More signatures under those that are there.
+SignedRoster countersign[Operator, Go, Fail<Trouble>](SignedRoster signed, Signers signers) {
+  added = _signatures(signed.bytes, signers)
+  SignedRoster(...signed, countersignatures = signed.countersignatures ++ added)
+}
+
+deliver[Rosters, Fail<Trouble>](SignedRoster signed) {
+  _ = Trouble.orTrouble(Rosters.deliver(RosterMessage.toWire(signed)), Rpc.errorMessage)
+}
+
+String refusalMessage(Refusal refusal) {
+  match refusal {
+    NeedsSecondSignature -> "this change needs a second trusted lock key, or the recovery key",
+    UnknownSigner(...) -> "this key is not trusted by the roster the hub holds",
+    BadSignature(...) -> "the roster would be refused: a signature is wrong",
+    TooManySignatures ->
+      "the roster would be refused: it has more signatures than there are lock keys",
+    NotPinned -> "the roster would be refused: it is not the one that the trust file pins",
+    NotChained -> "the roster would be refused: it does not follow the one that the hub holds",
+    BreaksRule(error) -> "the roster would be refused: ${_ruleMessage(error)}",
+    NetworkMissing -> "the roster would be refused: it does not bring its network descriptor",
+    NetworkNotChained ->
+      "the roster would be refused: its network descriptor does not follow the one in force"
+  }
+}
+
+/// Handles `Rosters` with calls to home.
+a callingHome[Go, Async, r](Pinned home, a fn[Rosters, r]() action) {
+  target = Target(
+    address = Host(host = "${home.hubAddress}", port = home.hubPort),
+    security = Plaintext,
+    source = AnyPort
+  )
+  match action() {
+    Rosters.history(after) -> try(() -> Client.connect(target, (connection) ->
+      Client.call(connection, Wire.hubHistory, Wire.HistoryRequest(after), Client.usual)
+    )),
+    Rosters.deliver(roster) -> try(() -> Client.connect(target, (connection) -> Client.call(
+      connection,
+      Wire.hubDeliver,
+      Wire.DeliverRequest(roster = Some(roster)),
+      Client.usual
+    )))
+  }
+}
+
+Array<Signature> _signatures[Operator, Go, Fail<Trouble>](Bytes roster, Signers signers) {
+  inFolders = Functor.map(signers.folders, LockFolder.readSigning)
+  keys = if signers.hasPhrase { inFolders ++ [_recoveryKey()] } else { inFolders }
+  Functor.map(keys, (key) -> LockKey.sign(key, Approval.signedBytes(roster)))
+}
+
+SigningKey _recoveryKey[Operator, Go, Fail<Trouble>]() {
+  typed = orFail(
+    Operator.askSecret("type the 24 words of the recovery phrase: "),
+    Trouble(words = "no recovery phrase was typed")
+  )
+  (signing, _) =
+    Recovery.keyOf(Trouble.saying(_phraseMessage, () -> Bip39.parse(typed)), "recovery")
+  signing
+}
+
+String _notTaken(NotTaken error) {
+  match error {
+    Malformed(_) -> "the hub holds a roster that does not read",
+    Refused(refusal) ->
+      "the hub's rosters do not follow from the pinned lock keys: ${refusalMessage(refusal)}"
+  }
+}
+
+String _phraseMessage(PhraseError error) {
+  match error {
+    WrongLength(words) -> "a recovery phrase has 24 words, not ${words}",
+    UnknownWord(word) -> "\"${word}\" is not a word of the recovery phrase list",
+    WrongChecksum -> "these words are not a recovery phrase; check them for a typo"
+  }
+}
+
+String _ruleMessage(RosterError error) {
+  match error {
+    WrongVersion(version) -> "version ${version} is not the next one",
+    NoDeviceKey -> "it has no lock key of a device",
+    OutsidePool(name, address) -> "${name} is at ${address}, outside the pool",
+    Reserved(name) -> "${name} has the key or the address of the hub, the edge or a machine",
+    SharedKey(publicKey) -> "two members have the key ${publicKey}",
+    SharedAddress(address) -> "two members have the address ${address}",
+    SharedLabel(label) -> "two members are called ${label}"
+  }
+}

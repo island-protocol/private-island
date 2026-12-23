@@ -1,0 +1,304 @@
+/// What a member and a machine promise, as the protocol's SPEC.md and this repository's
+/// docs/reactive.md state it. Every message is a real one, and time is an argument.
+
+import Island.Directory
+import Island.Member.Restarts
+import Island.Member.Beside (Route)
+import Island.Member.Node (Duty, Stream)
+import Island.Member.TestIsland
+import Island.Member.TestStory (Question, Reply, Story)
+import Island.Member.ToHome
+import Island.TestKeys
+import Island.Wire
+import Lib.MlKem
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard
+import Std.Array
+import Std.Time
+
+// ---------------------------------------------------------------------------
+// Starting, waking and changing network
+
+atTheStartItRejoinsAndOpensHomesDirectory[Test, Go, Async]() {
+  TestStory.of(TestIsland.settings(10), Some(TestIsland.pins(10)), () -> {
+    TestStory.comesOnto(0, ["192.168.7.21"])
+    Test.assertEqual(
+      [True, True, False],
+      Functor.map([Rejoining, Following(FromHome), Following(FromEdge)], (duty) ->
+        TestStory.isBusy(duty)
+      )
+    )
+    // The edge's stream waits for the link that it comes over.
+    TestStory.comesBack(1, Rejoining, Done)
+    Test.assert(TestStory.isBusy(Following(FromEdge)))
+  })
+}
+
+// Home, the edge and home's answers are 100 ms away, and the first handshakes get lost.
+aMemberThatSleptIsWholeWithinFiveSeconds[Test, Go, Async]() {
+  Foldable.forEach([0, 1, 2], (lost) -> TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.looks(670)
+    TestStory.comesBack(670, Rejoining, Done)
+    Foldable.forEach([TestIsland.home, TestIsland.edge], (device) ->
+      reached(device, lost, 670, 676)
+    )
+  }))
+}
+
+// The device looks every second, and a start of the link after the lost ones gets its handshake.
+reached[Test, State<Story>, Go](Int device, Int lost, Int woke, Int until) {
+  Foldable.forEach(Array.range(woke, until), (second) -> {
+    starts = TestStory.restartsOf(device, woke)
+    isShaken = match TestStory.peer(device) {
+      Some(peer) -> peer.handshake != None,
+      None -> False
+    }
+    if Array.length(starts) > lost && !isShaken { TestStory.shakes(second, device) }
+    if second > woke { TestStory.looks(second) }
+  })
+  third = TestKeys.found(Array.get(TestStory.restartsOf(device, woke), lost))
+  Test.assert(third - woke < 5)
+}
+
+aWakeStartsBothLinksOverAtOnce[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.looks(670)
+    Test.assertEqual([670], TestStory.restartsOf(TestIsland.home, 670))
+    TestStory.comesBack(670, Rejoining, Done)
+    Test.assertEqual([670], TestStory.restartsOf(TestIsland.edge, 670))
+    Test.assert(TestStory.keyWith(TestIsland.edge) == Some(TestKeys.sharedKey(10)))
+    Test.assert(TestStory.isBusy(Following(FromHome)))
+  })
+}
+
+aWakeThatTheSystemTellsOfTooStartsTheLinksOnceMore[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.looks(670)
+    TestStory.awakes(670)
+    // The edge's link is about to start over anyway, with the rejoin.
+    Test.assertEqual([670, 670], TestStory.restartsOf(TestIsland.home, 670))
+    Test.assertEqual([], TestStory.restartsOf(TestIsland.edge, 670))
+    TestStory.comesBack(670, Rejoining, Done)
+    TestStory.awakes(671)
+    Test.assertEqual([670, 671], TestStory.restartsOf(TestIsland.edge, 670))
+  })
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.awakes(670)
+    TestStory.shakes(670, TestIsland.home)
+    TestStory.looks(671)
+    // Here the system was first, and the look has nothing to add.
+    Test.assertEqual([670], TestStory.restartsOf(TestIsland.home, 670))
+  })
+}
+
+aShortSleepIsToldByTheSystemAlone[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 20)
+    TestStory.awakes(23)
+    Test.assertEqual([23], TestStory.restartsOf(TestIsland.home, 20))
+    Test.assert(TestStory.isBusy(Rejoining))
+  })
+}
+
+aLinkGetsANewKeyOnceItHasSettled[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.looks(670)
+    TestStory.shakes(670, TestIsland.home)
+    TestStory.passes(671, 675)
+    Test.assert(!TestStory.isBusy(HomeKey))
+    TestStory.looks(675)
+    Test.assertEqual([OfKey(ToHome), OfKey(ThroughEdge)], TestStory.asks(HomeKey))
+  })
+}
+
+// Home took an offer, and its answer was lost with the link: the two are on different keys now, and
+// only the edge can bring them together.
+aLinkWithoutAHandshakeIsPairedThroughTheEdgeAtOnce[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 121)
+    Test.assertEqual([OfKey(ToHome), OfKey(ThroughEdge)], TestStory.asks(HomeKey))
+    TestStory.comesOnto(121, ["192.168.9.4"])
+    TestStory.looks(122)
+    Test.assertEqual([OfKey(ThroughEdge)], TestStory.asks(HomeKey))
+    TestStory.answers(122, HomeKey, TestIsland.home)
+    Test.assertEqual([121, 122, 122], TestStory.restartsOf(TestIsland.home, 121))
+    // The two are on one key now. Another would only end the handshakes on this one.
+    TestStory.passes(123, 200)
+    Test.assert(!TestStory.isBusy(HomeKey))
+  })
+}
+
+aKeyFromJustBeforeASleepIsRolledBackFirst[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    proven = TestStory.keyWith(TestIsland.home)
+    TestStory.passes(2, 121)
+    TestStory.answers(121, HomeKey, TestIsland.home)
+    Test.assert(TestStory.keyWith(TestIsland.home) != proven)
+    TestStory.looks(700)
+    Test.assert(TestStory.keyWith(TestIsland.home) == proven)
+  })
+}
+
+anotherNetworkBeginsTheSameChainWithTheNewAddresses[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.comesOnto(5, ["198.51.100.4", "192.168.9.4"])
+    match TestStory.asks(Following(FromHome)) {
+      [OfDirectory(candidates, ...)] ->
+        Test.assertEqual([TestIsland.endpoint("192.168.9.4:51820")], candidates),
+      else -> Test.assert(False)
+    }
+    Test.assertEqual([5], TestStory.restartsOf(TestIsland.home, 5))
+    Test.assert(TestStory.isBusy(Rejoining))
+  })
+}
+
+twoRejoinsInOneSecondAreIssuedOneAfterTheOther[Test, Go, Async]() {
+  TestStory.of(TestIsland.settings(10), Some(TestIsland.pins(10)), () -> {
+    TestStory.comesOnto(0, ["192.168.7.21"])
+    first = issued()
+    TestStory.comesOnto(0, ["192.168.7.22"])
+    Test.assertEqual(first + 1, issued())
+  })
+}
+
+Int issued[State<Story>, Go, Async]() {
+  match TestStory.asks(Rejoining) {
+    [OfRejoin(request)] -> request.issuedUnix,
+    else -> unreachable("no rejoin is out")
+  }
+}
+
+aLinkThatIsStartedOverAndNeverAnswersIsLeftToWireGuard[Test]() {
+  counts = Foldable.fold(
+    Array.range(1, 20),
+    Restarts.restarted(Restarts.none, TestStory.at(0)),
+    (link, second) -> Restarts.look(link, None, TestStory.at(second))
+  )
+  Test.assertEqual(Restarts.most + 1, counts.count)
+}
+
+// ---------------------------------------------------------------------------
+// The link to home
+
+pairingWithHomeIsTriedOnItsLadder[Test]() {
+  Test.assertEqual(
+    Functor.map([5, 10, 20, 40, 60, 60], Time.seconds),
+    Functor.map(Array.range(1, 7), ToHome.retryAfter)
+  )
+}
+
+anOfferThatHomeDoesNotTakeGoesThroughTheEdge[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 122)
+    Test.assertEqual([OfKey(ToHome), OfKey(ThroughEdge)], TestStory.asks(HomeKey))
+    TestStory.comesBack(122, HomeKey, Failed(unavailable))
+    TestStory.passes(123, 127)
+    Test.assert(!TestStory.isBusy(HomeKey))
+    TestStory.looks(127)
+    Test.assertEqual([OfKey(ToHome), OfKey(ThroughEdge)], TestStory.asks(HomeKey))
+  })
+}
+
+onlyHomeItselfAnswersForHome[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 121)
+    before = TestStory.keyWith(TestIsland.home)
+    // The edge can make an answer to any offer, but not sign it.
+    TestStory.comesBack(
+      121,
+      HomeKey,
+      Agrees((offer) -> {
+        MlKem.Encapsulated(ciphertext, ...) = MlKem.encapsulate(offer.kem)
+        Wire.PairResponse(
+          kemCiphertext = ciphertext,
+          proof = Empty.empty(),
+          ed25519Signature = Empty.empty(),
+          mlDsaSignature = Empty.empty()
+        )
+      })
+    )
+    Test.assert(TestStory.keyWith(TestIsland.home) == before)
+  })
+}
+
+homesKeyIsReplacedEveryTwoMinutesAndWhenTheLinkFallsSilent[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 120)
+    Test.assert(!TestStory.isBusy(HomeKey))
+    TestStory.looks(120)
+    Test.assert(TestStory.isBusy(HomeKey))
+    TestStory.answers(120, HomeKey, TestIsland.home)
+    TestStory.shakes(120, TestIsland.home)
+    TestStory.passes(121, 180)
+    Test.assert(!TestStory.isBusy(HomeKey))
+  })
+}
+
+aKeyThatNoHandshakeFollowsGivesWayToTheLastThatWorked[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    proven = TestStory.keyWith(TestIsland.home)
+    TestStory.passes(2, 121)
+    TestStory.answers(121, HomeKey, TestIsland.home)
+    // Pairing goes on failing, so nothing newer takes its place.
+    Foldable.forEach(Array.range(122, 302), (second) -> {
+      TestStory.comesBack(second, HomeKey, Failed(unavailable))
+      TestStory.looks(second)
+    })
+    Test.assert(TestStory.keyWith(TestIsland.home) == proven)
+  })
+}
+
+homesNewAddressIsFollowedAndAWorkingLinkLeftAlone[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    lan = Some(TestIsland.endpoint("192.168.7.5:51820"))
+    State.update((story) -> Story(
+      ...story,
+      peers = Functor.map(story.peers, (peer) ->
+        if peer.publicKey == TestIsland.keyOf(TestIsland.home) {
+          WireGuard.Peer(...peer, endpoint = lan)
+        } else {
+          peer
+        }
+      )
+    ))
+    TestStory.homeLists(10, [])
+    Test.assertEqual(lan, TestStory.endpoint(TestIsland.home))
+    moved = Directory.Directory(
+      ...TestIsland.directory(TestStory.at(11), 1, []),
+      home = Some(TestIsland.endpoint("203.0.113.77:51820"))
+    )
+    TestStory.comesBack(11, Following(FromHome), DirectoryCame(TestIsland.fromHome(moved)))
+    Test.assertEqual(moved.home, TestStory.endpoint(TestIsland.home))
+  })
+}
+
+// ---------------------------------------------------------------------------
+// The link to the edge
+
+theEdgesKeyIsReplacedOnceItConfirmed[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    base = TestStory.keyWith(TestIsland.edge)
+    TestStory.passes(2, 122)
+    TestStory.comesBack(122, EdgeKey, EdgeKeyCame(number = 9))
+    Test.assertEqual([OfConfirmation(number = 9)], TestStory.asks(EdgeKey))
+    Test.assert(TestStory.keyWith(TestIsland.edge) == base)
+    TestStory.comesBack(122, EdgeKey, Done)
+    Test.assert(TestStory.keyWith(TestIsland.edge) != base)
+  })
+}
+
+aSilentLinkToTheEdgeRejoins[Test, Go, Async]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 181)
+    Test.assert(!TestStory.isBusy(Rejoining))
+    TestStory.passes(181, 183)
+    Test.assert(TestStory.isBusy(Rejoining))
+  })
+}
+
+RpcError unavailable = RpcError(status = Unavailable, message = "nobody is there")

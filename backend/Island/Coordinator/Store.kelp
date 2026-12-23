@@ -1,0 +1,220 @@
+/// The edge's database: the tables of the Haskell coordinator, so that either program takes over
+/// from the other.
+
+import Island.Approval (Approved, SignedRoster)
+import Island.Coordinator.Edge (Descriptors, Edge, Enrolled, LockKeyOwner, Settings)
+import Island.Digest (NetworkDigest)
+import Island.LockKey (LockKey)
+import Island.Name
+import Island.RosterMessage
+import Island.Wire
+import Lib.Ip
+import Lib.Key (Key)
+import Lib.Protobuf (ProtobufError)
+import Lib.Sqlite (Sqlite, SqliteError, ToRow)
+import Lib.X25519
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Int
+import Std.Map (Map)
+import Std.SortedMap
+import Std.String
+import Std.Time (Instant)
+
+type StoreError =
+  | Unavailable(SqliteError)
+  /// A row of the table holds what no program of the island writes.
+  | Damaged(String table)
+
+type _Member(
+  String publicKey,
+  String name,
+  String address,
+  String hubKey,
+  String edgeKey,
+  String edgeBase,
+  Int joined,
+  Int rejoined
+)
+
+/// Makes the tables that are missing.
+prepare[Sqlite, Fail<StoreError>]() {
+  _unavailable(() -> Sqlite.migrate([_tables]))
+}
+
+/// The edge as it was left. Its invitations and streams are gone with the program that had them.
+Edge load[Sqlite, Fail<StoreError>](Settings settings) {
+  (members, rosters, offers, networks) = _unavailable(() -> {
+    Array<_Member> members = Sqlite.query("SELECT * FROM members ORDER BY rowid", ())
+    Array<(Bytes signed)> rosters = Sqlite.query("SELECT signed FROM rosters", ())
+    Array<(Bytes fingerprint, Bytes offered)> offers =
+      Sqlite.query("SELECT fingerprint, offered FROM lock_offers", ())
+    Array<(Bytes digest, Bytes network, Bool first)> networks =
+      Sqlite.query("SELECT digest, network, first FROM networks", ())
+    (members, rosters, offers, networks)
+  })
+  enrolled = Functor.map(members, _enrolled)
+  signed = Functor.map(rosters, (row) -> _roster(row.signed))
+  first = Foldable.find(networks, (row) -> row.first)
+  rostersByVersion = SortedMap.fromArray(Functor.map(signed, (one) -> (one.roster.version, one)))
+  known = Map.fromArray(Functor.map(networks, (row) -> (NetworkDigest(row.digest), row.network)))
+  Edge(
+    ...Edge.empty(settings),
+    enrolled = Map.fromArray(Functor.map(enrolled, (device) -> (device.publicKey, device))),
+    approved =
+      Functor.map(SortedMap.last(rostersByVersion), ((_, latest)) -> _approved(latest, known)),
+    rosters = rostersByVersion,
+    lockKeyOffers = Map.fromArray(
+      Functor.map(offers, (row) -> (_ownerIn(row.fingerprint), _lockKey(row.offered)))
+    ),
+    descriptors = Descriptors(
+      known,
+      first = Functor.map(first, (row) -> NetworkDigest(row.digest)),
+      offered = []
+    )
+  )
+}
+
+/// Writes what the edge knows now and did not know before, all of it or nothing.
+save[Sqlite, Fail<SqliteError>](Edge before, Edge after) {
+  writes = _writes(before, after)
+  if !Array.isEmpty(writes) {
+    Sqlite.transaction(() -> Foldable.forEach(writes, (write) -> write()))
+  }
+}
+
+// The latest roster is the one in force, with the descriptor that it names.
+Approved _approved(SignedRoster latest, Map<NetworkDigest, Bytes> known) {
+  named = Monad.flatMap(latest.roster.network, (digest) -> Map.get(known, digest))
+  Approved(signed = latest, network = Monad.flatMap(named, RosterMessage.carriedNetwork))
+}
+
+String errorMessage(StoreError error) {
+  match error {
+    Unavailable(reason) -> "the database: ${Sqlite.errorMessage(reason)}",
+    Damaged(table) -> "the database has a row in ${table} that does not read"
+  }
+}
+
+Array<fn[Sqlite, Fail<SqliteError>]()> _writes(Edge before, Edge after) {
+  gone = Array.filter(Map.keys(before.enrolled), (key) -> !Map.contains(after.enrolled, key))
+  devices = Array.filter(Map.values(after.enrolled), (device) ->
+    Map.get(before.enrolled, device.publicKey) != Some(device)
+  )
+  // A roster or a descriptor never changes, so it is new when its version or digest is.
+  rosters = Array.filter(SortedMap.values(after.rosters), (signed) ->
+    !SortedMap.contains(before.rosters, signed.roster.version)
+  )
+  lockKeys = Array.filter(Map.toArray(after.lockKeyOffers), ((owner, key)) ->
+    Map.get(before.lockKeyOffers, owner) != Some(key)
+  )
+  descriptors = Array.filter(Map.toArray(after.descriptors.known), ((digest, _)) ->
+    !Map.contains(before.descriptors.known, digest)
+  )
+  Functor.map(gone, (key) -> () ->
+    _run("DELETE FROM members WHERE public_key = :key", (key = X25519.format(key)))
+  ) ++
+    Functor.map(devices, (device) -> () -> _run(
+      """
+        INSERT INTO members (public_key, name, address, hub_key, edge_key, edge_base, joined, rejoined)
+        VALUES (:public_key, :name, :address, :hub_key, :edge_key, :edge_base, :joined, :rejoined)
+        ON CONFLICT (public_key) DO UPDATE SET edge_key = excluded.edge_key, rejoined = excluded.rejoined
+        """,
+      _member(device)
+    )) ++
+    Functor.map(rosters, (signed) -> () -> _run(
+      "INSERT INTO rosters (version, signed) VALUES (:version, :signed)",
+      (
+        version = getOr(Int.fromUInt64(signed.roster.version), Bounded.maximum()),
+        signed = Protobuf.encode(RosterMessage.toWire(signed))
+      )
+    )) ++
+    Functor.map(lockKeys, ((owner, key)) -> () -> _run(
+      "INSERT OR REPLACE INTO lock_offers (fingerprint, offered) VALUES (:owner, :key)",
+      (owner = _ownerBytes(owner), key = Protobuf.encode(LockKey.toWire(key)))
+    )) ++
+    Functor.map(descriptors, ((NetworkDigest(digest) as name, network)) -> () -> _run(
+      "INSERT INTO networks (digest, network, first) VALUES (:digest, :network, :first)",
+      (digest = digest, network = network, first = after.descriptors.first == Some(name))
+    ))
+}
+
+_run[Sqlite, Fail<SqliteError>, ToRow<p>](String sql, p parameters) {
+  _ = Sqlite.execute(sql, parameters)
+}
+
+_tables[Sqlite, Fail<SqliteError>]() {
+  Foldable.forEach(
+    [
+      "CREATE TABLE IF NOT EXISTS members (public_key TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT NOT NULL UNIQUE, hub_key TEXT NOT NULL, edge_key TEXT NOT NULL, edge_base TEXT NOT NULL, joined INTEGER NOT NULL, rejoined INTEGER NOT NULL DEFAULT 0)",
+      "CREATE TABLE IF NOT EXISTS rosters (version INTEGER PRIMARY KEY, signed BLOB NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS lock_offers (fingerprint BLOB PRIMARY KEY, offered BLOB NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS networks (digest BLOB PRIMARY KEY, network BLOB NOT NULL, first BOOLEAN NOT NULL)"
+    ],
+    (statement) -> { _ = Sqlite.execute(statement, ()) }
+  )
+}
+
+// `hub_key` is a column of old, always empty now.
+_Member _member(Enrolled device) {
+  _Member(
+    publicKey = X25519.format(device.publicKey),
+    name = Name.format(device.name),
+    address = Ip.format(device.address),
+    hubKey = "",
+    edgeKey = expose(Key.format(device.key)),
+    edgeBase = expose(Key.format(device.base)),
+    joined = Time.toUnix(device.joined),
+    rejoined = getOr(Functor.map(device.rejoined, Time.toUnix), 0)
+  )
+}
+
+Enrolled _enrolled[Fail<StoreError>](_Member row) {
+  key = (String text) -> _read(Key.parse(secret(text)), "members")
+  Enrolled(
+    name = _read(Name.parse(row.name), "members"),
+    publicKey = _read(X25519.parse(row.publicKey), "members"),
+    address = _read(Ip.parse(row.address), "members"),
+    key = key(row.edgeKey),
+    base = key(row.edgeBase),
+    joined = Time.fromUnix(row.joined),
+    rejoined = if row.rejoined == 0 { None } else { Some(Time.fromUnix(row.rejoined)) }
+  )
+}
+
+SignedRoster _roster[Fail<StoreError>](Bytes bytes) {
+  Wire.SignedRoster wire =
+    mapError((ProtobufError _) -> Damaged(table = "rosters"), () -> Protobuf.decode(bytes))
+  mapError((ProtobufError _) -> Damaged(table = "rosters"), () -> RosterMessage.fromWire(wire))
+}
+
+LockKey _lockKey[Fail<StoreError>](Bytes bytes) {
+  Wire.LockKey wire =
+    mapError((ProtobufError _) -> Damaged(table = "lock_offers"), () -> Protobuf.decode(bytes))
+  LockKey.fromWire(wire)
+}
+
+Bytes _ownerBytes(LockKeyOwner owner) {
+  match owner {
+    OfDevice(publicKey) -> Bytes.fromString(X25519.format(publicKey)),
+    OfRecovery -> Bytes.fromString("recovery"),
+    OfEarlier(mark) -> mark
+  }
+}
+
+LockKeyOwner _ownerIn(Bytes mark) {
+  text = String.fromBytes(mark)
+  if text == Some("recovery") {
+    OfRecovery
+  } else {
+    getOr(Functor.map(Monad.flatMap(text, X25519.parse), OfDevice), OfEarlier(mark))
+  }
+}
+
+a _read[Fail<StoreError>](Option<a> value, String table) {
+  orFail(value, Damaged(table))
+}
+
+a _unavailable[Fail<StoreError>, r](a fn[Fail<SqliteError>, r]() action) {
+  mapError(Unavailable, action)
+}

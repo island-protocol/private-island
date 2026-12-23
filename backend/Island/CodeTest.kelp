@@ -1,0 +1,10 @@
+/// The code of an invitation.
+
+import Island.Code
+import Std.String
+
+aRandomCodeIsLongAndNew[Test, Go]() {
+  code = Code.random()
+  Test.assertEqual(48, String.length(Code.format(code)))
+  Test.assertNotEqual(code, Code.random())
+}

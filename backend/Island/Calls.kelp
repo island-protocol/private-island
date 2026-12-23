@@ -1,0 +1,56 @@
+/// Calls as a server's owner sees them: events that carry a ticket, and answers to that ticket, now
+/// or later.
+
+import Lib.Ip (Endpoint)
+import Lib.Rpc (RpcError, Status)
+import Std.Bytes (Bytes)
+import Std.Time (Instant)
+
+/// Stands for a call that is still open.
+type Ticket(Int)
+
+/// Where a call comes from. An address is a claim, and the header `island-call` its proof, empty
+/// when there is none.
+type Origin =
+  /// The machine's own command line, over a socket that only root can open.
+  | OwnSocket
+  | Network(Endpoint from, String proof)
+
+/// A call, once it is known who makes it.
+type Call<identity>(Ticket ticket, identity caller, Instant now)
+
+/// What comes back to a call.
+type Delivery =
+  | Answered(Result<RpcError, Bytes>)
+  /// One more message of a stream.
+  | More(Bytes)
+  /// The stream ends here.
+  | Over
+
+type Told = (Ticket, Delivery)
+
+/// The calls that are open. What they are told goes out once all that follows from an event is on
+/// disk and in the kernel.
+effect Callers {
+  tell(Ticket ticket, Delivery delivery)
+}
+
+/// Runs the action and collects what it tells the callers.
+(a, Array<Told>) collected[r](a fn[Callers, r]() action) {
+  runState([], () -> match action() {
+    Callers.tell(ticket, delivery) -> State.update((all) -> all ++ [(ticket, delivery)])
+  })
+}
+
+/// Refuses a call, in words for whoever reads the log of the one who made it.
+a refuse[Fail<RpcError>](Status status, String message) {
+  fail(RpcError(status, message))
+}
+
+/// Where the call comes from, for the log.
+String nameOf(Origin origin) {
+  match origin {
+    OwnSocket -> "the machine itself",
+    Network(from, ...) -> Ip.format(from.ip)
+  }
+}

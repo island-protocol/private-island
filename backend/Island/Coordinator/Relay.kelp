@@ -1,0 +1,110 @@
+/// Pair offers and their answers, which the edge carries between two members or a member and home.
+/// Both prove themselves to the other end, so the edge can lose one and nothing else.
+
+import Island.Calls (Call, Callers, Delivery, Ticket)
+import Island.Coordinator.Edge (Edge, PairOffer)
+import Island.Coordinator.Identity (Identity)
+import Island.Limited
+import Island.Wire
+import Lib.MlKem
+import Lib.Protobuf
+import Lib.Rpc (RpcError, Status)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes
+import Std.Map
+import Std.Random (Random)
+import Std.Time (Duration, Instant)
+
+/// How long an offer waits for its answer.
+Duration patience = Time.seconds(10)
+
+/// Shows the offer to its other end. The call stays open until that answers.
+offer[State<Edge>, Random, Fail<RpcError>](Call<Identity> call, Wire.PairRequest request) {
+  edge = State.get()
+  from = _keyOf(edge, call)
+  to = request.peerKey
+  if to == from || to != edge.settings.hubKey && !Edge.isMember(edge, to) {
+    Calls.refuse(NotFound, "no approved member has this key")
+  }
+  if !Limited.mayPair(Edge.limitedKeys(edge), edge.settings.hubKey, from, to) {
+    Calls.refuse(PermissionDenied, "a limited member pairs only with home")
+  }
+  number = _unusedNumber(edge)
+  relayed = Wire.PairOffer(
+    offer = number,
+    fromKey = X25519.format(from),
+    kemPublicKey = MlKem.toBytes(request.kemPublicKey),
+    proof = Bytes.slice(request.proof, 0, 32),
+    issuedUnix = Time.toUnix(request.issuedUnix)
+  )
+  waiting = PairOffer(to, offer = relayed, ticket = call.ticket, made = call.now)
+  State.update((before) ->
+    Edge(...before, pairOffers = Map.insert(before.pairOffers, number, waiting))
+  )
+}
+
+/// Takes the answer back to the call that made the offer.
+Wire.AnswerResponse answer[State<Edge>, Callers, Fail<RpcError>](
+  Call<Identity> call,
+  Wire.AnswerRequest request
+) {
+  edge = State.get()
+  answering = _keyOf(edge, call)
+  match Map.get(edge.pairOffers, request.offer) {
+    Some(offer) if offer.to == answering && Bytes.length(request.kemCiphertext) == 1088 -> {
+      _drop([request.offer])
+      answer = Wire.PairResponse(
+        kemCiphertext = request.kemCiphertext,
+        proof = request.proof,
+        ed25519Signature = request.ed25519Signature,
+        mlDsaSignature = request.mlDsaSignature
+      )
+      Callers.tell(offer.ticket, Answered(Ok(Protobuf.encode(answer))))
+      Wire.AnswerResponse
+    },
+    else -> Calls.refuse(NotFound, "no offer for this device has this number")
+  }
+}
+
+/// The offers that wait for an answer from the owner of the key.
+Array<Wire.PairOffer> offersFor(Edge edge, PublicKey publicKey) {
+  waiting = Array.filter(Map.values(edge.pairOffers), (one) -> one.to == publicKey)
+  Functor.map(waiting, (one) -> one.offer)
+}
+
+/// Gives up on the offers that waited too long. Whoever made one offers again at its next event.
+expire[State<Edge>, Callers](Instant now) {
+  late = Map.filter(State.get().pairOffers, (_, one) -> Time.add(one.made, patience) <= now)
+  _drop(Map.keys(late))
+  Foldable.forEach(late, (one) -> Callers.tell(
+    one.ticket,
+    Answered(Err(RpcError(status = Unavailable, message = "the other side did not answer")))
+  ))
+}
+
+/// Forgets the offer of a call whose caller went away.
+withdraw[State<Edge>](Ticket ticket) {
+  State.update((edge) ->
+    Edge(...edge, pairOffers = Map.filter(edge.pairOffers, (_, one) -> one.ticket != ticket))
+  )
+}
+
+PublicKey _keyOf[Fail<RpcError>](Edge edge, Call<Identity> call) {
+  match call.caller {
+    Home -> edge.settings.hubKey,
+    Joined(device) -> device.publicKey,
+    TheEdge | Stranger(_) -> Calls.refuse(PermissionDenied, "only approved members pair")
+  }
+}
+
+UInt64 _unusedNumber[Random](Edge edge) {
+  UInt64 number = Num.fromInt(Random.between(1, Bounded.maximum()))
+  if Map.contains(edge.pairOffers, number) { _unusedNumber(edge) } else { number }
+}
+
+_drop[State<Edge>](Array<UInt64> numbers) {
+  State.update((edge) ->
+    Edge(...edge, pairOffers = Foldable.fold(numbers, edge.pairOffers, Map.remove))
+  )
+}

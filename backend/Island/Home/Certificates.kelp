@@ -1,0 +1,94 @@
+/// Home as the island's SSH authority: who gets a certificate, and which certificates count no more.
+/// `ssh-keygen` signs, beside the owner, so the answers come later.
+
+import Island.Calls (Call, Callers, Delivery)
+import Island.Home.Beside (Deciding, Outside)
+import Island.Home.Home (Duty, Home, Machine, Revocation)
+import Island.Home.Identity (Identity)
+import Island.Name
+import Island.Ssh.Certifying
+import Island.Ssh.Keygen (KeygenError)
+import Island.Ssh.Ledger
+import Island.SshIdentity (Holder, NamedMachine)
+import Island.Wire
+import Lib.Protobuf (Message)
+import Lib.Rpc (RpcError, Status)
+import Std.Array
+import Std.Log (Log)
+
+/// Orders a certificate for the caller. It is in the ledger from here on.
+certify[Deciding, Fail<RpcError>](Call<Identity> call, Wire.CertifyRequest request) {
+  home = State.get()
+  holders = _holders(home)
+  domain = home.settings.domain
+  (ordered, ledger) =
+    Certifying.order(home.ledger, holders, domain, call.caller.from, request, call.now)
+  order = orFail(ordered, _refusal)
+  State.update((before) -> Home(...before, ledger))
+  hosts = SshIdentity.hosts(holders, domain)
+  Beside.begin(
+    Certifying(call.ticket),
+    () -> Outside.certificate(order, hosts),
+    (outcome, _) -> _answer(call, "the SSH certificate ${order.id}", outcome)
+  )
+}
+
+/// Answers with the list of the revoked certificates, which is made again only when it changed.
+revoked[Deciding, Callers, Fail<RpcError>](Call<Identity> call) {
+  home = State.get()
+  holders = _holders(home)
+  domain = home.settings.domain
+  if Certifying.holderAt(holders, call.caller.from) == None { fail(_refusal) }
+  wanted = Revocation(
+    serials = Ledger.revoked(home.ledger, holders, domain, call.now),
+    hosts = SshIdentity.hosts(holders, domain)
+  )
+  match home.revoked {
+    Some((last, list)) if last == wanted ->
+      Callers.tell(call.ticket, Answered(Ok(Protobuf.encode(list)))),
+    else -> Beside.begin(
+      ListingRevoked(call.ticket),
+      () -> Outside.revocationList(wanted),
+      (outcome, _) -> {
+        match outcome {
+          Ok(list) -> State.update((before) -> Home(...before, revoked = Some((wanted, list)))),
+          Err(_) -> ()
+        }
+        _answer(call, "a list of ${Array.length(wanted.serials)} revoked certificates", outcome)
+      }
+    )
+  }
+}
+
+// Hands what `ssh-keygen` made to who asked for it.
+_answer[Callers, Log, Message<a>](
+  Call<Identity> call,
+  String what,
+  Result<KeygenError, a> outcome
+) {
+  match outcome {
+    Ok(made) -> {
+      Log.info("made ${what}", [])
+      Callers.tell(call.ticket, Answered(Ok(Protobuf.encode(made))))
+    },
+    Err(error) -> {
+      Log.error("could not make ${what}: ${Keygen.errorMessage(error)}", [])
+      Callers.tell(call.ticket, Answered(Err(_refusal)))
+    }
+  }
+}
+
+// Whom home certifies: itself, the edge and the machines, where they have a name, and the members.
+Array<Holder> _holders(Home home) {
+  settings = home.settings
+  own = Machine(publicKey = settings.publicKey, address = settings.address, name = settings.name)
+  machines = [own, settings.edge] ++ Home.takingPart(home)
+  named = Array.filterMap(machines, (one) ->
+    Functor.map(Monad.flatMap(one.name, Name.parseLabel), (name) ->
+      NamedMachine(key = one.publicKey, name, address = one.address)
+    )
+  )
+  SshIdentity.holders(named, Home.members(home))
+}
+
+RpcError _refusal = RpcError(status = PermissionDenied, message = "the hub does not certify this")

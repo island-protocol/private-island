@@ -1,0 +1,86 @@
+/// The running coordinator: what `Step` decides, brought to the disk and to WireGuard before anybody
+/// is answered.
+
+import Island.Calls (Told)
+import Island.Coordinator.Config (Config)
+import Island.Coordinator.Edge (Deployment, Edge, Secrets)
+import Island.Coordinator.Peers
+import Island.Coordinator.Served (EdgeMethod)
+import Island.Coordinator.Step (News)
+import Island.Coordinator.Store
+import Island.Interface
+import Island.Serving (Event)
+import Lib.Rpc (RpcError)
+import Lib.Sqlite (Sqlite, SqliteError)
+import Lib.WireGuard (WireGuard)
+import Std.Log (Log)
+import Std.Random (Random)
+import Std.Time (Clock)
+
+/// Why the coordinator cannot go on.
+type ServerError = NotStored(SqliteError) | NotServed(RpcError)
+
+/// Serves devices, home and the edge's own command line until the program is told to stop.
+run[Go, Async, Sqlite, WireGuard, Deployment, Secrets, Clock, Random, Log, Fail<ServerError>](
+  Config config,
+  Edge edge
+) {
+  servers = [
+    (config.devices, Served.island),
+    (config.home, Served.island),
+    (config.ownSocket, Served.island),
+    (config.enrolment, Served.enrolment)
+  ]
+  (_, started) = _follow(config.interface, edge, Happened(Started))
+  mapError(NotServed, () -> Serving.serve(
+    servers,
+    [],
+    started,
+    (before, event) -> _follow(config.interface, before, event),
+    (before) -> _look(config.interface, before)
+  ))
+}
+
+String errorMessage(ServerError error) {
+  match error {
+    NotStored(reason) -> "the database: ${Sqlite.errorMessage(reason)}",
+    NotServed(reason) -> "the coordinator cannot serve: ${Rpc.errorMessage(reason)}"
+  }
+}
+
+// A disk that fails stops the program, which starts again from what is there. A WireGuard that
+// fails is put right at the next look, and whoever waits is not told that all is well.
+(Array<Told>, Edge) _follow[
+  Sqlite,
+  WireGuard,
+  Deployment,
+  Secrets,
+  Clock,
+  Random,
+  Log,
+  Fail<ServerError>
+](String interface, Edge before, Event<News, EdgeMethod> event) {
+  (told, after) = Step.step(before, Clock.now(), event)
+  mapError(NotStored, () -> Store.save(before, after))
+  isInLine = Interface.change(interface, Peers.between(before, after))
+  (Interface.honest(told, isInLine), after)
+}
+
+(Array<Told>, Edge) _look[
+  Sqlite,
+  WireGuard,
+  Deployment,
+  Secrets,
+  Clock,
+  Random,
+  Log,
+  Fail<ServerError>
+](String interface, Edge before) {
+  match Interface.read(interface) {
+    Some(device) -> {
+      _ = Interface.change(interface, Peers.repairs(before, device.peers))
+      _follow(interface, before, Happened(Looked(device.peers)))
+    },
+    None -> ([], before)
+  }
+}

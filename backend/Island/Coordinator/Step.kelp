@@ -1,0 +1,94 @@
+/// The whole of the coordinator as one function: from what it knows and what just happened to what
+/// it knows next, and what the callers are told.
+
+import Island.Calls (Call, Callers, Origin, Ticket, Told)
+import Island.Coordinator.Descriptors
+import Island.Coordinator.Edge (Deployment, Edge, Secrets)
+import Island.Coordinator.Identity (Standing)
+import Island.Coordinator.LinkKeys
+import Island.Coordinator.Relay
+import Island.Coordinator.Served (EdgeMethod)
+import Island.Coordinator.Shown
+import Island.Methods
+import Island.Serving (Event)
+import Island.Streams
+import Lib.Rpc
+import Lib.WireGuard (Peer)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+import Std.Map
+import Std.Random (Random)
+import Std.Time (Instant)
+
+/// What happens at the edge besides calls.
+type News =
+  | Started
+  /// The peers of the edge's WireGuard, read once a second. This is also how time passes here:
+  /// everything that waits for a moment is looked at then.
+  | Looked(Array<Peer>)
+
+/// What follows from an event.
+(Array<Told>, Edge) step[Deployment, Secrets, Random, Log](
+  Edge edge,
+  Instant now,
+  Event<News, EdgeMethod> event
+) {
+  ((_, told), after) = runState(edge, () -> Calls.collected(() -> {
+    match event {
+      Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
+      Taken(ticket) ->
+        State.update((before) -> Edge(...before, streams = Streams.taken(before.streams, ticket))),
+      Left(ticket) -> {
+        Relay.withdraw(ticket)
+        State.update((before) -> Edge(...before, streams = Streams.left(before.streams, ticket)))
+      },
+      Happened(Started) -> Descriptors.announce(),
+      Happened(Looked(peers)) -> {
+        _locate(peers, now)
+        LinkKeys.heal(peers, now)
+        Relay.expire(now)
+      }
+    }
+    Shown.show(now)
+  }))
+  (told, after)
+}
+
+_answer[State<Edge>, Callers, Deployment, Secrets, Random, Log](
+  Ticket ticket,
+  Origin origin,
+  EdgeMethod method,
+  Bytes request,
+  Instant now
+) {
+  edge = State.get()
+  caller = Identity.identify(edge, origin, method.path, now)
+  standing = Identity.standingOf(edge, caller)
+  refusal = match Methods.answer(method, Call(ticket, caller, now), standing, request) {
+    Some(error) -> ", refused: ${Rpc.errorMessage(error)}",
+    None -> ""
+  }
+  // Anybody can make the others, as often as they like.
+  if !Array.contains(method.callers, AsStranger) {
+    Log.info("${Methods.nameOf(method)} from ${Calls.nameOf(origin)}${refusal}", [])
+  }
+}
+
+// Notes where home and the devices are. WireGuard has authenticated every one of them.
+_locate[State<Edge>, Log](Array<Peer> peers, Instant now) {
+  edge = State.get()
+  places = Map.fromArray(Array.filterMap(peers, (peer) ->
+    Functor.map(peer.endpoint, (endpoint) -> (peer.publicKey, endpoint))
+  ))
+  before = Functor.map(edge.home, ((endpoint, _)) -> endpoint)
+  home = match Map.get(places, edge.settings.hubKey) {
+    Some(endpoint) if before != Some(endpoint) -> {
+      Log.info("the hub moved", [])
+      Some((endpoint, now))
+    },
+    else -> edge.home
+  }
+  sightings = Map.filter(places, (publicKey, _) -> !Edge.isFixed(edge, publicKey))
+  State.update((current) -> Edge(...current, home, sightings))
+}

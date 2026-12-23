@@ -1,0 +1,108 @@
+/// A device's tunnel in plain words, for its log. Keys appear as their first eight characters.
+
+import Island.Destination
+import Island.TunnelConfig (TunnelConfig, TunnelPeer)
+import Island.Words
+import Lib.Ip (Ip)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Set
+import Std.String
+
+/// Which part of the island a peer is.
+type Role =
+  /// The peer that carries the resolver, by the narrowest of its networks.
+  | Home
+  /// The peer that carries the edge's address and nothing more.
+  | Edge
+  | Neighbour
+
+Role roleOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
+  if Functor.map(home(config), (found) -> found.publicKey) == Some(peer.publicKey) {
+    Home
+  } else if Array.contains(peer.allowed, Ip.alone(edge)) {
+    Edge
+  } else {
+    Neighbour
+  }
+}
+
+/// The peer that home is, `None` when no peer carries the resolver.
+Option<TunnelPeer> home(TunnelConfig config) {
+  match config.resolvers {
+    [resolver, ...] -> {
+      reaching = Array.filter(config.peers, (peer) -> _reach(peer, resolver) > 0)
+      Array.maximum(reaching, (peer) -> _reach(peer, resolver))
+    },
+    [] -> None
+  }
+}
+
+/// What starts: `2 peers (home wRs65914, edge mOiXeeJ2)`.
+String started(TunnelConfig config, Ip edge) {
+  names = Functor.map(config.peers, (peer) -> nameOf(config, edge, peer))
+  "${Array.length(names)} peers (${String.join(names, ", ")})"
+}
+
+String nameOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
+  role = match roleOf(config, edge, peer) {
+    Home -> "home",
+    Edge -> "edge",
+    Neighbour -> "neighbour"
+  }
+  "${role} ${_short(peer.publicKey)}"
+}
+
+/// What a new configuration changes.
+String changes(TunnelConfig before, TunnelConfig after, Ip edge) {
+  isAmong = (TunnelPeer peer, Array<TunnelPeer> peers) ->
+    Foldable.any(peers, (other) -> other.publicKey == peer.publicKey)
+  added = Array.filter(after.peers, (peer) -> !isAmong(peer, before.peers))
+  removed = Array.filter(before.peers, (peer) -> !isAmong(peer, after.peers))
+  kept = Array.filterMap(after.peers, (peer) -> {
+    old = Foldable.find(before.peers, (other) -> other.publicKey == peer.publicKey)
+    Functor.map(old, (found) -> (found, peer))
+  })
+  hasOtherKey = X25519.publicOf(before.privateKey) != X25519.publicOf(after.privateKey)
+  said =
+    Words.when(hasOtherKey, "own key changed") ++
+    Words.when(before.addresses != after.addresses, "address now ${_listed(after.addresses)}") ++
+    Words.when(before.resolvers != after.resolvers, "resolver now ${_listed(after.resolvers)}") ++
+    _counted("added", Functor.map(added, (peer) -> nameOf(after, edge, peer))) ++
+    _counted("removed", Functor.map(removed, (peer) -> _short(peer.publicKey))) ++
+    Monad.flatMap(kept, ((old, new)) -> _peerChanges(old, new, nameOf(after, edge, new)))
+  if Array.isEmpty(said) { "nothing changed" } else { String.join(said, "; ") }
+}
+
+Array<String> _peerChanges(TunnelPeer before, TunnelPeer after, String name) {
+  endpoint = match after.endpoint {
+    Some(destination) -> Destination.format(destination),
+    None -> "none"
+  }
+  routes = if Array.isEmpty(after.allowed) { "none" } else { _listed(after.allowed) }
+  hasOtherRoutes = Set.fromArray(before.allowed) != Set.fromArray(after.allowed)
+  Words.when(before.presharedKey != after.presharedKey, "key rotated for ${name}") ++
+    Words.when(before.endpoint != after.endpoint, "endpoint of ${name} now ${endpoint}") ++
+    Words.when(hasOtherRoutes, "routes of ${name} now ${routes}")
+}
+
+// The bits of the narrowest of the peer's networks that hold the address, 0 when none does.
+Int _reach(TunnelPeer peer, Ip ip) {
+  holding = Array.filter(peer.allowed, (network) -> Ip.contains(network, ip))
+  match Array.maximum(holding, Ip.bits) {
+    Some(network) -> Ip.bits(network),
+    None -> 0
+  }
+}
+
+String _short(PublicKey key) {
+  String.slice("${key}", 0, 8)
+}
+
+Array<String> _counted(String what, Array<String> names) {
+  Words.when(!Array.isEmpty(names), "${Array.length(names)} ${what} (${String.join(names, ", ")})")
+}
+
+String _listed[Show<a>](Array<a> items) {
+  String.join(Functor.map(items, Show.show), ", ")
+}

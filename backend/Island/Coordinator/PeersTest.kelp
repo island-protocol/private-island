@@ -1,0 +1,56 @@
+/// How the edge's WireGuard follows what the edge knows.
+
+import Island.Coordinator.Edge (Edge, Enrolled)
+import Island.Coordinator.Peers
+import Island.Coordinator.TestEdge
+import Island.TestKeys
+import Lib.WireGuard (PeerChange, PeerSettings)
+import Lib.X25519 (PublicKey)
+
+everyDifferenceIsCarriedOver[Test, Go]() {
+  (ada, bob, eve) =
+    (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"), TestEdge.device(12, "eve"))
+  before = TestEdge.joinedBy([ada, bob])
+  rekeyed = Enrolled(...ada, key = TestKeys.sharedKey(99))
+  after = Edge(...before, enrolled = TestEdge.joinedBy([rekeyed, eve]).enrolled)
+  Test.assertEqual([], keysIn(Peers.between(before, before)))
+  Test.assertEqual(
+    [bob.publicKey, ada.publicKey, eve.publicKey],
+    keysIn(Peers.between(before, after))
+  )
+}
+
+aRotatedLinkKeepsEverythingButItsKey[Test, Go]() {
+  (ada, key) = (TestEdge.device(10, "ada"), TestKeys.sharedKey(99))
+  before = TestEdge.joinedBy([ada])
+  after = Edge(
+    ...before,
+    enrolled = TestEdge.joinedBy([Enrolled(...ada, key)]).enrolled,
+    homeKey = Some(key)
+  )
+  rekeyed = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key))
+  Test.assert(
+    Peers.between(before, after) ==
+      [
+        SetPeer(publicKey = ada.publicKey, settings = rekeyed),
+        SetPeer(publicKey = before.settings.hubKey, settings = rekeyed)
+      ]
+  )
+}
+
+anInterfaceOutOfStepIsPutRight[Test, Go]() {
+  (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
+  home = Enrolled(...bob, publicKey = TestKeys.publicKey(1))
+  edge = TestEdge.joinedBy([ada])
+  repairs = (Array<Enrolled> peers) ->
+    keysIn(Peers.repairs(edge, Functor.map(peers, (one) -> TestEdge.peer(one, None))))
+  Test.assertEqual([], repairs([ada, home]))
+  Test.assertEqual([bob.publicKey, ada.publicKey], repairs([home, bob]))
+  Test.assertEqual([ada.publicKey], repairs([Enrolled(...ada, key = TestKeys.sharedKey(99))]))
+}
+
+Array<PublicKey> keysIn(Array<PeerChange> changes) {
+  Functor.map(changes, (change) -> match change {
+    SetPeer(publicKey, ...) | RemovePeer(publicKey) -> publicKey
+  })
+}

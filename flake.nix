@@ -7,40 +7,35 @@
       url = "github:purplenoodlesoop/core-flake";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    ai-haskell-linter = {
-      url = "github:purplenoodlesoop/ai_haskell_linter";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    # Its inputs stay its own: the programs are then what was tested here, whichever nixpkgs a host
+    # has these follow. Kelp builds with one Go, and its core-flake brings that too.
+    kelp.url = "github:purplenoodlesoop/kelp/9388c84a95b69f51287b9f68d7a921ce77068aa4";
     protocol = {
       url = "github:island-protocol/island";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.core-flake.follows = "core-flake";
     };
-    peculiar-rpc = {
-      url = "github:peculiar-systems/peculiar-rpc/privileged-source-port";
-      inputs.nixpkgs.follows = "nixpkgs";
-      inputs.core-flake.follows = "core-flake";
-      inputs.ai-haskell-linter.follows = "ai-haskell-linter";
-    };
+    # The last one with the backend in Haskell. Machine tests take an island over from it.
+    before-kelp.url = "github:island-protocol/private-island/283b7783e68de7778f122d7136717ddc330e45fa";
   };
 
   outputs =
     {
       self,
       nixpkgs,
-      ai-haskell-linter,
       core-flake,
+      kelp,
       protocol,
-      peculiar-rpc,
+      before-kelp,
       ...
     }:
     core-flake.lib.evalFlake {
       specialArgs = {
         inherit
-          ai-haskell-linter
+          before-kelp
+          kelp
           nixpkgs
           protocol
-          peculiar-rpc
           self
           ;
       };
@@ -48,17 +43,11 @@
       perSystem.imports = [
         core-flake.nixosModules.tasks
         ./nix/proto.nix
-        ./nix/vectors.nix
-        ./nix/haskell.nix
+        ./nix/backend.nix
         ./nix/bundle.nix
-        ./nix/bundle-darwin.nix
         ./nix/bundle-vm-test.nix
-        ./nix/lint.nix
         ./nix/fmt.nix
-        ./nix/vm-test.nix
-        ./nix/lan-vm-test.nix
-        ./nix/tunneld-vm-test.nix
-        ./nix/ssh-vm-test.nix
+        ./nix/machine-tests.nix
         ./nix/android.nix
         ./nix/macos.nix
         ./nix/release.nix

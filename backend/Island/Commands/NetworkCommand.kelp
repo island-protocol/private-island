@@ -1,0 +1,173 @@
+/// `island network`: shows which network descriptor is in force, or changes it.
+///
+/// A new descriptor takes two trusted lock keys or the recovery key. One machine rarely has both keys,
+/// so a change that is signed once can be saved and approved elsewhere.
+
+import Island.Approval (Approved, Refusal, SignedRoster, Trust)
+import Island.Commands.Operator (Operator)
+import Island.Commands.Signing (Rosters, Signers)
+import Island.Deployment
+import Island.Digest (NetworkDigest)
+import Island.Network (Network)
+import Island.NetworkChange
+import Island.Roster (Roster)
+import Island.RosterChange
+import Island.RosterMessage
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Hex
+import Lib.Protobuf (ProtobufError)
+import Std.File (FileError)
+
+type Step =
+  | Show
+  /// Names the descriptor in this file as the next.
+  | Propose(String path)
+  /// Signs the change in this file, which was signed once.
+  | Approve(String path)
+
+type Options(
+  Signers signers,
+  /// The descriptor in force, for when the rosters do not bring it: the first one is in none.
+  Option<String> from,
+  /// Where to save a change that needs another signature.
+  Option<String> out
+)
+
+run[Operator, Rosters, Go, Fail<Trouble>](Trust trust, Options options, Step step) {
+  held = match Signing.chain(trust) {
+    Some(approved) -> approved,
+    None -> Trouble.trouble("the hub holds no roster yet, so there is no network to change")
+  }
+  roster = held.signed.roster
+  inForce = _inForce(held, options.from)
+  Operator.say("the hub holds roster version ${roster.version}, verified from the pinned lock keys")
+  Operator.say(match roster.network {
+    Some(digest) -> "the network descriptor in force is ${_format(digest)}",
+    None -> "the island keeps the network descriptor it started from"
+  })
+  Foldable.forEach(inForce, (network) ->
+    Operator.say("  its digest is ${_format(_digestOf(network))}")
+  )
+  match step {
+    Show -> (),
+    Propose(path) -> _propose(trust, options, held, inForce, Deployment.load(path)),
+    Approve(path) -> _approve(trust, options, held, inForce, _proposalIn(path))
+  }
+}
+
+_propose[Operator, Rosters, Go, Fail<Trouble>](
+  Trust trust,
+  Options options,
+  Approved held,
+  Option<Network> inForce,
+  Network wanted
+) {
+  current = orFail(
+    inForce,
+    Trouble(words = "the descriptor in force is not known here: pass it with --from")
+  )
+  if NetworkChange.isSame(current, wanted) { Trouble.trouble("this descriptor changes nothing") }
+  next = Network(...wanted, previous = Some(_digestOf(current)))
+  _show(current, next)
+  Signing.confirm()
+  roster = Roster(...RosterChange.next(held), network = Some(_digestOf(next)))
+  signed = Signing.sign(roster, options.signers)
+  carried = RosterMessage.carriedNetwork(Network.encode(next))
+  _settle(trust, options, held, SignedRoster(...signed, carried))
+}
+
+_approve[Operator, Rosters, Go, Fail<Trouble>](
+  Trust trust,
+  Options options,
+  Approved held,
+  Option<Network> inForce,
+  SignedRoster proposal
+) {
+  next =
+    match Functor.map(proposal.carried, (carried) -> try(() -> Network.decode(carried.bytes))) {
+      Some(Ok(network)) -> network,
+      else -> Trouble.trouble("the proposal carries no network descriptor")
+    }
+  match inForce {
+    Some(current) -> _show(current, next),
+    None -> Operator.say("the descriptor in force is not known here, so the change cannot be shown")
+  }
+  Signing.confirm()
+  _settle(trust, options, held, Signing.countersign(proposal, options.signers))
+}
+
+// Brings the change to home when enough keys signed it, and saves it for another otherwise.
+_settle[Operator, Rosters, Go, Fail<Trouble>](
+  Trust trust,
+  Options options,
+  Approved held,
+  SignedRoster signed
+) {
+  match try(() -> Approval.approve(trust, Some(held), signed)) {
+    Ok(approved) -> {
+      Signing.deliver(signed)
+      named = match approved.signed.roster.network {
+        Some(digest) -> _format(digest),
+        None -> "none"
+      }
+      Operator.say(
+        "the hub took roster version ${signed.roster.version}, which names network descriptor ${named}"
+      )
+    },
+    Err(NeedsSecondSignature) -> match options.out {
+      Some(path) -> {
+        Trouble.withFiles(() ->
+          File.writeBytes(path, Protobuf.encode(RosterMessage.toWire(signed)))
+        )
+        Operator.say(
+          "signed once and saved to ${path}: it takes effect once a second trusted lock key approves it with `island network approve --proposal ${path}`"
+        )
+      },
+      None -> Trouble.trouble(
+        "this change needs a second trusted lock key or the recovery key: add one, or save the proposal with --out"
+      )
+    },
+    Err(refusal) -> Trouble.trouble(Signing.refusalMessage(refusal))
+  }
+}
+
+// The descriptor that the latest rosters brought, or the one that the operator passes.
+Option<Network> _inForce[Go, Fail<Trouble>](Approved held, Option<String> from) {
+  match (held.network, from) {
+    (Some(carried), _) ->
+      Some(Trouble.saying(Network.errorMessage, () -> Network.decode(carried.bytes))),
+    (None, Some(path)) -> {
+      network = Deployment.load(path)
+      named = held.signed.roster.network
+      if named != None && named != Some(_digestOf(network)) {
+        Trouble.trouble("the descriptor --from names is not the one in force")
+      }
+      Some(network)
+    },
+    (None, None) -> None
+  }
+}
+
+SignedRoster _proposalIn[Go, Fail<Trouble>](String path) {
+  bytes = Trouble.withFiles(() -> File.readBytes(path))
+  read = try(() -> {
+    Wire.SignedRoster wire = mapError((ProtobufError _) -> (), () -> Protobuf.decode(bytes))
+    mapError((_) -> (), () -> RosterMessage.fromWire(wire))
+  })
+  Trouble.orTrouble(read, (_) -> "${path} holds no proposal")
+}
+
+_show[Operator](Network current, Network next) {
+  Operator.say("this change:")
+  Foldable.forEach(NetworkChange.between(current, next), (line) -> Operator.say("  ${line}"))
+}
+
+NetworkDigest _digestOf(Network network) {
+  Network.digestOf(Network.encode(network))
+}
+
+String _format(NetworkDigest digest) {
+  NetworkDigest(bytes) = digest
+  Hex.encode(bytes)
+}

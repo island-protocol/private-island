@@ -1,0 +1,77 @@
+/// What the log says of a tunnel.
+
+import Island.Destination (Destination)
+import Island.TestKeys
+import Island.TunnelConfig (TunnelConfig, TunnelPeer)
+import Island.TunnelReport (Role)
+import Lib.Ip (Ip, Prefix)
+import Lib.X25519
+
+peersHaveRoles[Test]() {
+  roles = Functor.map(config.peers, (peer) -> TunnelReport.roleOf(config, edge, peer))
+  Test.assertEqual([Home, Edge, Neighbour], roles)
+}
+
+homeIsWhoeverCarriesTheResolverMostNarrowly[Test]() {
+  Test.assertEqual(Some(homePeer), TunnelReport.home(config))
+  Test.assertEqual(None, TunnelReport.home(TunnelConfig(...config, resolvers = [])))
+  narrow = TunnelPeer(...neighbour, allowed = [Ip.alone(TestKeys.ip(1))])
+  both = TunnelConfig(...config, peers = [homePeer, narrow])
+  Test.assertEqual(Some(narrow), TunnelReport.home(both))
+}
+
+aStartNamesItsPeers[Test]() {
+  Test.assertEqual(
+    "3 peers (home AQEBAQEB, edge AwMDAwMD, neighbour CwsLCwsL)",
+    TunnelReport.started(config, edge)
+  )
+}
+
+aChangeSaysOnlyWhatDiffers[Test]() {
+  said = (TunnelConfig after) -> TunnelReport.changes(config, after, edge)
+  rotated = TunnelPeer(...homePeer, presharedKey = Some(TestKeys.sharedKey(5)))
+  moved = TunnelPeer(
+    ...neighbour,
+    allowed = [],
+    endpoint = Some(Destination(host = "192.0.2.1", port = 51820))
+  )
+  Test.assertEqual("nothing changed", said(config))
+  Test.assertEqual(
+    "1 removed (CwsLCwsL); key rotated for home AQEBAQEB",
+    said(TunnelConfig(...config, peers = [rotated, edgePeer]))
+  )
+  Test.assertEqual(
+    "endpoint of neighbour CwsLCwsL now 192.0.2.1:51820; routes of neighbour CwsLCwsL now none",
+    said(TunnelConfig(...config, peers = [homePeer, edgePeer, moved]))
+  )
+  Test.assertEqual(
+    "resolver now 10.20.0.9",
+    said(TunnelConfig(...config, resolvers = [TestKeys.ip(9)]))
+  )
+}
+
+Ip edge = TestKeys.ip(3)
+
+TunnelPeer homePeer = peer(1, TestKeys.found(Ip.parsePrefix("10.20.0.0/24")))
+
+TunnelPeer edgePeer = peer(3, Ip.alone(edge))
+
+TunnelPeer neighbour = peer(11, Ip.alone(TestKeys.ip(11)))
+
+TunnelConfig config = TunnelConfig(
+  privateKey = TestKeys.found(X25519.parsePrivate(secret("${TestKeys.publicKey(7)}"))),
+  addresses = [TestKeys.found(Ip.parsePrefix("10.20.0.10/24"))],
+  resolvers = [TestKeys.ip(1)],
+  listenPort = None,
+  peers = [homePeer, edgePeer, neighbour]
+)
+
+TunnelPeer peer(Int number, Prefix allowed) {
+  TunnelPeer(
+    publicKey = TestKeys.publicKey(number),
+    presharedKey = None,
+    allowed = [allowed],
+    endpoint = None,
+    keepalive = None
+  )
+}

@@ -1,0 +1,96 @@
+/// Rosters as they travel and are kept: the bytes that lock keys sign, and the signatures.
+
+import Island.Approval (CarriedNetwork, SignedRoster)
+import Island.LockKey (Fingerprint, LockKey, Signature)
+import Island.Network (Network, NetworkError)
+import Island.Roster (Member, Roster)
+import Island.Wire
+import Lib.Protobuf (ProtobufError)
+import Std.Bytes (Bytes)
+
+/// The bytes of a roster, to be signed.
+Bytes encode(Roster roster) {
+  Roster(version, members, lockKeys, previous, network) = roster
+  Protobuf.encode(Wire.Roster(
+    version,
+    members = Functor.map(members, _fromMember),
+    lockKeys = Functor.map(lockKeys, LockKey.toWire),
+    previous,
+    network
+  ))
+}
+
+/// The roster in the bytes. Nothing says yet that anybody signed it.
+Roster decode[Fail<ProtobufError>](Bytes bytes) {
+  Wire.Roster wire = Protobuf.decode(bytes)
+  Roster(
+    version = wire.version,
+    members = Functor.map(wire.members, _toMember),
+    lockKeys = Functor.map(wire.lockKeys, LockKey.fromWire),
+    previous = wire.previous,
+    network = wire.network
+  )
+}
+
+Wire.SignedRoster toWire(SignedRoster signed) {
+  SignedRoster(bytes, signature, countersignatures, carried, ...) = signed
+  Wire.SignedRoster(
+    roster = bytes,
+    signer = _signerOf(signature),
+    ed25519Signature = signature.ed25519,
+    mlDsaSignature = signature.mlDsa,
+    countersignatures = Functor.map(countersignatures, (one) -> Wire.Countersignature(
+      signer = _signerOf(one),
+      ed25519Signature = one.ed25519,
+      mlDsaSignature = one.mlDsa
+    )),
+    network = match carried {
+      Some(network) -> network.bytes,
+      None -> Empty.empty()
+    }
+  )
+}
+
+/// The signed roster in a message, with its descriptor when that is one. `Island.Approval` decides
+/// whether to follow it.
+SignedRoster fromWire[Fail<ProtobufError>](Wire.SignedRoster wire) {
+  SignedRoster(
+    bytes = wire.roster,
+    roster = decode(wire.roster),
+    signature = Signature(
+      signer = Fingerprint(wire.signer),
+      ed25519 = wire.ed25519Signature,
+      mlDsa = wire.mlDsaSignature
+    ),
+    countersignatures = Functor.map(wire.countersignatures, (one) -> Signature(
+      signer = Fingerprint(one.signer),
+      ed25519 = one.ed25519Signature,
+      mlDsa = one.mlDsaSignature
+    )),
+    carried = carriedNetwork(wire.network)
+  )
+}
+
+/// A descriptor to carry beside a roster, `None` when the bytes are none.
+Option<CarriedNetwork> carriedNetwork(Bytes bytes) {
+  match try(() -> Network.decode(bytes)) {
+    Ok(network) ->
+      Some(CarriedNetwork(bytes, digest = Network.digestOf(bytes), previous = network.previous)),
+    Err(_) -> None
+  }
+}
+
+Wire.Admitted _fromMember(Member member) {
+  Member(name, publicKey, address, approvedBy = Fingerprint(approvedBy)) = member
+  Wire.Admitted(name, publicKey, address, approvedBy)
+}
+
+Member _toMember(Wire.Admitted wire) {
+  Wire.Admitted(name, publicKey, address, approvedBy) = wire
+  Member(name, publicKey, address, approvedBy = Fingerprint(approvedBy))
+}
+
+Bytes _signerOf(Signature signature) {
+  Fingerprint(signer) = signature.signer
+  signer
+}

@@ -1,0 +1,140 @@
+/// The keys that say who is on the island. A lock key is an Ed25519 key and an ML-DSA-65 key
+/// together, and a signature counts only when both halves sign.
+
+import Island.Wire
+import Lib.Base64
+import Lib.Ed25519
+import Lib.Hash
+import Lib.Hex
+import Lib.Key (Key)
+import Lib.MlDsa
+import Std.Bytes (Bytes)
+import Std.Json (FromJson, JsonError, ToJson)
+
+type LockKey(Ed25519.PublicKey ed25519, MlDsa.PublicKey mlDsa, String name, Role role)
+
+type Role =
+  /// On a trusted device. Two of them together may change the lock keys.
+  | Device
+  /// Kept offline as words. It may change the lock keys on its own.
+  | Recovery
+
+/// What a lock key is known by: the SHA-256 of its two halves.
+type Fingerprint(Bytes)
+
+/// A signature by the key with this fingerprint.
+type Signature(Fingerprint signer, Bytes ed25519, Bytes mlDsa)
+
+/// The private half of a lock key. It has no `Show`.
+opaque type SigningKey(Ed25519.PrivateKey ed25519, MlDsa.PrivateKey mlDsa, Fingerprint fingerprint)
+
+/// The lock key that two seeds stand for, and what signs for it.
+(SigningKey, LockKey) fromSeeds((Key, Key) seeds, String name, Role role) {
+  (edSeed, dsaSeed) = seeds
+  ed25519 = Ed25519.fromSeed(edSeed)
+  (mlDsa, mlDsaPublic) = MlDsa.fromSeed(dsaSeed)
+  key = LockKey(ed25519 = Ed25519.publicOf(ed25519), mlDsa = mlDsaPublic, name, role)
+  (SigningKey(ed25519, mlDsa, fingerprint = fingerprintOf(key)), key)
+}
+
+/// A new lock key for a device.
+(SigningKey, LockKey) random[Go](String name) {
+  fromSeeds((Key.random(), Key.random()), name, Device)
+}
+
+/// The Ed25519 half and the ML-DSA half, as their files hold them.
+(Secret<Bytes>, Secret<Bytes>) privateHalves(SigningKey key) {
+  (Ed25519.privateToBytes(key.ed25519), MlDsa.privateToBytes(key.mlDsa))
+}
+
+/// What signs for the lock key, from its private halves. `None` when they do not read, or are
+/// another key's.
+Option<SigningKey> parseSigning(LockKey key, Secret<Bytes> ed25519, Secret<Bytes> mlDsa) {
+  match (Functor.map(Key.fromBytes(ed25519), Ed25519.fromSeed), MlDsa.parsePrivate(mlDsa)) {
+    (Some(edPrivate), Some(dsaPrivate)) if Ed25519.publicOf(edPrivate) == key.ed25519 ->
+      Some(SigningKey(ed25519 = edPrivate, mlDsa = dsaPrivate, fingerprint = fingerprintOf(key))),
+    else -> None
+  }
+}
+
+Signature sign[Go](SigningKey key, Bytes message) {
+  Signature(
+    signer = key.fingerprint,
+    ed25519 = Ed25519.sign(key.ed25519, message),
+    mlDsa = MlDsa.sign(key.mlDsa, message)
+  )
+}
+
+Fingerprint fingerprintOf(LockKey key) {
+  Fingerprint(Hash.sha256(Ed25519.toBytes(key.ed25519) ++ MlDsa.toBytes(key.mlDsa)))
+}
+
+/// 64 hexadecimal digits, as commands print and take it.
+instance Textual<Fingerprint> {
+  parse(text) {
+    match Hex.decode(text) {
+      Some(bytes) if Bytes.length(bytes) == 32 -> Some(Fingerprint(bytes)),
+      else -> None
+    }
+  },
+  format(fingerprint) {
+    Fingerprint(bytes) = fingerprint
+    Hex.encode(bytes)
+  }
+}
+
+Wire.LockKey toWire(LockKey key) {
+  LockKey(ed25519, mlDsa, name, role) = key
+  Wire.LockKey(ed25519, mlDsa, name, recovery = role == Recovery)
+}
+
+LockKey fromWire(Wire.LockKey wire) {
+  Wire.LockKey(ed25519, mlDsa, name, recovery) = wire
+  LockKey(ed25519, mlDsa, name, role = if recovery { Recovery } else { Device })
+}
+
+/// `None` when a half does not have the length of one.
+Option<LockKey> fromHalves(Bytes ed25519, Bytes mlDsa, String name, Role role) {
+  match (Ed25519.parse(ed25519), MlDsa.parse(mlDsa)) {
+    (Some(edKey), Some(dsaKey)) -> Some(LockKey(ed25519 = edKey, mlDsa = dsaKey, name, role)),
+    else -> None
+  }
+}
+
+/// Whether the key made this signature of the message.
+Bool isSigned(LockKey key, Bytes message, Signature signature) {
+  Signature(signer, ed25519, mlDsa) = signature
+  signer == fingerprintOf(key) &&
+    Ed25519.isSigned(key.ed25519, message, ed25519) &&
+    MlDsa.isSigned(key.mlDsa, message, mlDsa)
+}
+
+type _Written(String name, String ed25519, String mlDsa, Option<Bool> recovery)
+
+/// As configurations write a key, with its halves in base64.
+instance ToJson<LockKey> {
+  toJson(key, options) {
+    ToJson.toJson(
+      _Written(
+        name = key.name,
+        ed25519 = Base64.encode(Ed25519.toBytes(key.ed25519)),
+        mlDsa = Base64.encode(MlDsa.toBytes(key.mlDsa)),
+        recovery = Some(key.role == Recovery)
+      ),
+      options
+    )
+  }
+}
+
+instance FromJson<LockKey> {
+  fromJson(value, options) {
+    _Written(name, ed25519, mlDsa, recovery) = FromJson.fromJson(value, options)
+    role = if getOr(recovery, False) { Recovery } else { Device }
+    key = match (Base64.decode(ed25519), Base64.decode(mlDsa)) {
+      (Some(edBytes), Some(dsaBytes)) -> fromHalves(edBytes, dsaBytes, name, role),
+
+      else -> None
+    }
+    orFail(key, JsonMismatch(path = "", message = "expected a lock key"))
+  }
+}

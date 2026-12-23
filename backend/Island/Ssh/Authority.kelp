@@ -1,0 +1,56 @@
+/// The island's SSH certificate authority: one key in a folder that only root may enter, on home and
+/// nowhere else. Home's owner decides with `Island.Ssh.Certifying`; what is here waits for
+/// `ssh-keygen`, so a worker runs it.
+
+import Island.Ssh.Certifying (Order)
+import Island.Ssh.Keygen (KeygenError, Signed)
+import Island.Wire
+import Lib.Command (Commands)
+import Lib.Ssh (PublicKey)
+import Std.File (FileError)
+import Std.Time (Instant)
+import Std.UInt64
+
+/// The authority's public key. Its key is made when it is missing, which one task at a time may do:
+/// home does it when it starts.
+PublicKey prepare[Commands, Go, Fail<KeygenError>](String folder) {
+  mapError(NotRead, () -> File.createPrivateFolder(folder))
+  Keygen.make(_keyIn(folder), "island")
+  Keygen.readPublic("${_keyIn(folder)}.pub")
+}
+
+/// Signs the certificate that was ordered. `hosts` are the names that host certificates may hold.
+Wire.CertifyResponse sign[Commands, Go, Fail<KeygenError>](
+  String folder,
+  Order order,
+  Array<String> hosts
+) {
+  authority = prepare(folder)
+  Signed(text, ...) = Keygen.sign(_keyIn(folder), order)
+  Wire.CertifyResponse(
+    certificate = text,
+    authority = Ssh.format(authority),
+    hosts,
+    validAfter = _seconds(order.validFrom),
+    validBefore = _seconds(order.validUntil)
+  )
+}
+
+/// The list of the revoked serials. It changes only when they do.
+Wire.RevokedResponse list[Commands, Go, Fail<KeygenError>](
+  String folder,
+  Array<UInt64> serials,
+  Array<String> hosts
+) {
+  authority = prepare(folder)
+  krl = Keygen.revocationList(_keyIn(folder), serials)
+  Wire.RevokedResponse(krl, authority = Ssh.format(authority), hosts)
+}
+
+String _keyIn(String folder) {
+  "${folder}/ca"
+}
+
+UInt64 _seconds(Instant instant) {
+  getOr(UInt64.fromInt(Time.toUnix(instant)), 0)
+}

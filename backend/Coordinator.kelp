@@ -1,0 +1,94 @@
+/// `island-coordinator`: the edge's side of the island. `Island.Commands.EdgeCommands` has its
+/// command line.
+
+import Island.Commands.EdgeCommands
+import Island.Commands.EdgeInstall
+import Island.Commands.Operator
+import Island.Coordinator.Config (Config)
+import Island.Coordinator.Descriptors
+import Island.Code
+import Island.Coordinator.Edge (Deployment, Secrets, Settings)
+import Island.Coordinator.Server
+import Island.Coordinator.Store
+import Linux.OwnInterface
+import Island.Journal
+import Island.Trouble (Trouble)
+import Lib.Command
+import Lib.Flags (Argument)
+import Lib.MlKem
+import Lib.Network
+import Lib.Sealing
+import Lib.Sqlite (Sqlite)
+import Lib.WireGuard (WireGuard)
+import Std.File
+import Std.Log (Log)
+import Std.Random (Random)
+import Std.Time (Clock)
+
+main[Go, Async]() {
+  request = Flags.run(EdgeCommands.commandLine)
+  Trouble.runProgram(() -> Operator.run(() -> match request {
+    EdgeCommands.Run(Argument(configuration)) -> _run(configuration),
+    EdgeCommands.Install(installing) -> Command.run(() -> EdgeInstall.run(installing)),
+    EdgeCommands.Invite(inviting) -> EdgeCommands.invite(inviting),
+    EdgeCommands.Revoke(revoking) -> EdgeCommands.revoke(revoking),
+    EdgeCommands.ShowLocks(listing) -> EdgeCommands.showLocks(listing),
+    EdgeCommands.OfferRecovery(offering) -> EdgeCommands.offerRecovery(offering),
+    EdgeCommands.KemKeygen(folder) -> EdgeCommands.kemKeygen(folder),
+    EdgeCommands.DescribeNetwork(described) -> EdgeCommands.describeNetwork(described)
+  }))
+}
+
+_run[Go, Async, Fail<Trouble>](String path) {
+  config = Trouble.saying(Config.errorMessage, () -> Config.load(path))
+  _checkDescriptor(config)
+  // The devices are all behind home, so home's peer carries the whole subnet.
+  made = try(() -> Network.run(() -> WireGuard.run(() -> {
+    match config.tunnel {
+      Some(tunnel) -> OwnInterface.bringUp(config.interface, tunnel),
+      None -> ()
+    }
+    Settings(hubAddress, prefix, ...) = config.settings
+    OwnInterface.routeIsland(config.interface, hubAddress, prefix)
+  })))
+  Trouble.orTrouble(made, OwnInterface.errorMessage)
+  opened = try(() -> Sqlite.open(config.database, () -> {
+    edge = Trouble.saying(Store.errorMessage, () -> {
+      Store.prepare()
+      Store.load(config.settings)
+    })
+    Trouble.saying(Server.errorMessage, () ->
+      _handled(config.network, () -> Server.run(config, edge))
+    )
+  }))
+  Trouble.orTrouble(opened, Sqlite.errorMessage)
+}
+
+// A descriptor that is there and cannot be served stops the program: devices would join with keys
+// that nobody has. It may also be put in place later.
+_checkDescriptor[Go, Fail<Trouble>](Config config) {
+  there = Monad.flatMap(config.network, (path) ->
+    if Trouble.withFiles(() -> File.info(path)) == None { None } else { Some(path) }
+  )
+  match there {
+    Some(path) -> match Journal.run(() -> Descriptors.configuredIn(path)) {
+      Some(network) if Descriptors.isOfThisEdge(network, config.settings) -> (),
+      Some(_) -> Trouble.trouble("${path} names other keys than this edge has"),
+      None -> Trouble.trouble("${path} is no network descriptor")
+    },
+    None -> ()
+  }
+}
+
+// The real world behind the server's effects.
+a _handled[Go, r](
+  Option<String> network,
+  a fn[Deployment, Secrets, WireGuard, Clock, Random, Log, r]() action
+) {
+  Journal.run(() -> Time.runClock(() -> Random.run(() -> WireGuard.run(() -> match action() {
+    Deployment.configured() -> Monad.flatMap(network, Descriptors.configuredIn),
+    Secrets.code() -> Code.random(),
+    Secrets.nonce() -> Sealing.random(),
+    Secrets.secretFor(key) -> MlKem.encapsulate(key)
+  }))))
+}

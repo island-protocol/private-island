@@ -1,0 +1,331 @@
+/// A home for tests: events go in, and what it does comes out. Its time starts at `start`.
+
+import Island.Approval (SignedRoster, Trust)
+import Island.Calls (Delivery, Origin, Ticket, Told)
+import Island.EdgeKeys
+import Island.Home.Beside (Outside, Secrets, Turn, Work)
+import Island.Home.Home (Home, Machine, Offered, PairKeys, Settings)
+import Island.Home.Served (HomeMethod)
+import Island.Home.Step (Outcome)
+import Island.HomeSignature (HomeSignature)
+import Island.LockKey
+import Island.Pool (Pool)
+import Island.Roster (Member, Policy, Roster)
+import Island.RosterMessage
+import Island.Serving (Event)
+import Island.Ssh.Keygen (KeygenError)
+import Island.TestKeys (Signer)
+import Island.Wire
+import Lib.Ip (Endpoint, Ip)
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Protobuf (Message)
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Peer)
+import Lib.X25519 (PrivateKey, PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Chan
+import Std.Log (Log)
+import Std.Map
+import Std.Set
+import Std.Time (Instant)
+
+/// Home is device 1, the edge device 3, and a machine that takes part in direct links device 2.
+Settings settings = {
+  privateKey = TestKeys.privateKey(1)
+  edge = Machine(publicKey = TestKeys.publicKey(3), address = TestKeys.ip(3), name = Some("edge"))
+  builder = Machine(publicKey = TestKeys.publicKey(2), address = TestKeys.ip(2), name = None)
+  Settings(
+    privateKey,
+    publicKey = X25519.publicOf(privateKey),
+    address = TestKeys.ip(1),
+    name = Some("gateway"),
+    island = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
+    domain = "island",
+    trust = Trust(
+      policy = Policy(
+        pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(19)),
+        reservedKeys =
+          Set.fromArray([X25519.publicOf(privateKey), edge.publicKey, builder.publicKey]),
+        reservedAddresses = Set.fromArray([TestKeys.ip(1), edge.address, builder.address]),
+        floor = 0
+      ),
+      genesis = [laptop.key, phone.key],
+      pinned = None
+    ),
+    edge,
+    machines = [edge, builder],
+    limited = Map.fromArray([("guest", TestKeys.ip(18))]),
+    services = [service("notes", None), service("wiki", Some(["guest"]))],
+    publicPort = 51820,
+    rotation = Time.minutes(2)
+  )
+}
+
+Offered service(String name, Option<Array<String>> limited) {
+  Offered(address = TestKeys.ip(1), name, url = "https://${name}.island.example", limited)
+}
+
+Signer laptop = TestKeys.signer(101, "laptop", LockKey.Device)
+
+Signer phone = TestKeys.signer(102, "phone", LockKey.Device)
+
+Instant start = Time.fromUnix(1795700000)
+
+Instant later(Int seconds) {
+  Time.add(start, Time.seconds(seconds))
+}
+
+/// A device that can pair: its private key comes from its number.
+type Person(PrivateKey privateKey, PublicKey publicKey, Ip address, String name)
+
+Person person(Int number, String name) {
+  privateKey = TestKeys.privateKey(number)
+  Person(privateKey, publicKey = X25519.publicOf(privateKey), address = TestKeys.ip(number), name)
+}
+
+/// The first roster of the island, with these members.
+SignedRoster firstRoster[Go](Array<Person> people) {
+  _signed(Roster(
+    version = 1,
+    members = Functor.map(people, _member),
+    lockKeys = settings.trust.genesis,
+    previous = None,
+    network = None
+  ))
+}
+
+/// The roster after another.
+SignedRoster nextRoster[Go](SignedRoster last, Array<Person> people) {
+  _signed(Roster(
+    ...last.roster,
+    version = last.roster.version + 1,
+    members = Functor.map(people, _member),
+    previous = Some(Approval.digestOf(last))
+  ))
+}
+
+/// A home that has just started for the first time.
+Home new = Home.empty(settings, EdgeKeys.start(base, base, [], start), start)
+
+/// The base key of the link to the edge.
+Key base = TestKeys.sharedKey(3)
+
+/// Runs the action on a home where these people are members, and the edge knows it.
+a with[Go, Async, r](Array<Person> people, a fn[State<Home>, Go, Async, r]() action) {
+  (result, _) = runState(new, () -> {
+    first = calls(0, stranger, 1, Wire.hubDeliver.path, delivering(firstRoster(people)))
+    _ = goesOn(0, first, others)
+    action()
+  })
+  result
+}
+
+/// How everybody answers whom home asks.
+type Others(
+  Bool isEdgeThere,
+  /// What the edge says on its stream before that ends.
+  Array<Wire.WatchPeersResponse> spoken,
+  Array<Option<Ip>> addresses
+)
+
+Others others = Others(isEdgeThere = True, spoken = [], addresses = [])
+
+/// Has the work done that an event began, and all that it leads to. Gives what others were asked.
+Array<String> goesOn[State<Home>, Go, Async](Int second, Outcome outcome, Others answering) {
+  (asked, turns) = done(outcome, answering)
+  asked ++ Monad.flatMap(turns, (turn) -> goesOn(second, happens(second, turn), answering))
+}
+
+/// Has the work done that an event began: what others were asked, and the turns that it gives.
+(Array<String>, Array<Turn>) done[Go, Async](Outcome outcome, Others answering) {
+  Others(isEdgeThere, spoken, addresses) = answering
+  given = Chan.make(16)
+  (_, asked) = runState([], () -> Foldable.forEach(outcome.begun, (Work(run, ...)) ->
+    match run((turn) -> Chan.send(given, turn)) {
+      Outside.watchPeers(hear) -> {
+        Foldable.forEach(spoken, hear)
+        _said(isEdgeThere, "watch", ())
+      },
+      // No key of this edge is one.
+      Outside.rotate(_) -> _said(
+        isEdgeThere,
+        "rotate",
+        Wire.RotateResponse(kemCiphertext = Empty.empty(), rotation = 1)
+      ),
+      Outside.confirm(_) -> _said(isEdgeThere, "confirm", Wire.ConfirmResponse),
+      Outside.answer(request) -> _said(isEdgeThere, "answer ${request.offer}", Wire.AnswerResponse),
+      Outside.publish(_) -> _said(isEdgeThere, "publish", Wire.PublishResponse),
+      Outside.sign(_) -> _said(isEdgeThere, "sign", Wire.SignResponse),
+      Outside.keep(_) -> _said(isEdgeThere, "keep", Wire.KeepResponse),
+      Outside.publicAddresses() -> addresses,
+      Outside.certificate(order, _) -> {
+        _ = _said(False, "certify ${order.id}", ())
+        Err(NoKey(path = "ca"))
+      },
+      Outside.revocationList(wanted) -> {
+        _ = _said(False, "revoke ${wanted.serials}", ())
+        Err(NoKey(path = "ca"))
+      }
+    }
+  ))
+  Chan.close(given)
+  (_, turns) =
+    runState([], () -> Chan.forEach(given, (turn) -> State.update((all) -> all ++ [turn])))
+  (asked, turns)
+}
+
+Result<RpcError, a> _said[State<Array<String>>](Bool isThere, String what, a answer) {
+  State.update((all) -> all ++ [what])
+  if isThere {
+    Ok(answer)
+  } else {
+    Err(RpcError(status = Unavailable, message = "nobody is there"))
+  }
+}
+
+Wire.DeliverRequest delivering(SignedRoster signed) {
+  Wire.DeliverRequest(roster = Some(RosterMessage.toWire(signed)))
+}
+
+/// What follows when this happens, so many seconds after the start.
+Outcome happens[State<Home>, Go](Int second, Turn turn) {
+  _step(second, Happened(turn))
+}
+
+/// Calls the method with this path from an address.
+Outcome calls[Message<q>, State<Home>, Go](
+  Int second,
+  Ip from,
+  Int ticket,
+  String path,
+  q request
+) {
+  callsFrom(second, from, 40000, ticket, path, request)
+}
+
+/// The same from this port.
+Outcome callsFrom[Message<q>, State<Home>, Go](
+  Int second,
+  Ip from,
+  UInt16 port,
+  Int ticket,
+  String path,
+  q request
+) {
+  method = TestKeys.found(Foldable.find(Served.hub, (one) -> one.path == path))
+  origin = Network(from = Endpoint(ip = from, port), proof = "")
+  bytes = Protobuf.encode(request)
+  _step(second, Called(ticket = Ticket(ticket), origin, method, request = bytes))
+}
+
+/// The caller of a stream takes the last message.
+Outcome takes[State<Home>, Go](Int second, Int ticket) {
+  _step(second, Taken(Ticket(ticket)))
+}
+
+/// Opens the stream of directories for a device.
+Outcome watches[State<Home>, Go](Int second, Person watcher, Int ticket) {
+  request = Wire.WatchDirectoryRequest(candidates = [], start = Empty.empty())
+  calls(second, watcher.address, ticket, Wire.hubWatchDirectory.path, request)
+}
+
+/// An address that is nobody's on the island.
+Ip stranger = TestKeys.ip(99)
+
+/// The answer to the call with this ticket, `None` when it has none or is refused.
+Option<a> answer[Message<a>](Outcome outcome, Int ticket) {
+  _first(outcome.told, (one) -> match one {
+    (Ticket(number), Answered(Ok(bytes))) if number == ticket -> Some(_decoded(bytes)),
+    else -> None
+  })
+}
+
+/// Why the call with this ticket was refused.
+Option<Status> refusal(Outcome outcome, Int ticket) {
+  _first(outcome.told, (one) -> match one {
+    (Ticket(number), Answered(Err(error))) if number == ticket -> Some(error.status),
+    else -> None
+  })
+}
+
+/// What the stream with this ticket says.
+Array<Wire.Directory> shown(Outcome outcome, Int ticket) {
+  Array.filterMap(outcome.told, (one) -> match one {
+    (Ticket(number), More(bytes)) if number == ticket -> {
+      Wire.WatchDirectoryResponse(directory) = _decoded(bytes)
+      Some(contentOf(TestKeys.found(directory)))
+    },
+    else -> None
+  })
+}
+
+Wire.Directory contentOf(Wire.SignedDirectory signed) {
+  _decoded(signed.directory)
+}
+
+/// The interface with these peers.
+Turn looked(Array<Peer> peers) {
+  Step.looked(WireGuard.Device(privateKey = None, listenPort = 51820, peers), None)
+}
+
+/// A peer that home sees at a public address, last heard this many seconds after the start.
+Peer peer(PublicKey publicKey, Option<Int> handshake) {
+  Peer(
+    publicKey,
+    presharedKey = None,
+    endpoint = Some(Endpoint(ip = TestKeys.found(Ip.parse("198.51.100.7")), port = 51820)),
+    handshake = Functor.map(handshake, later),
+    received = 0,
+    sent = 0,
+    allowed = [],
+    keepalive = None
+  )
+}
+
+PairKeys keysOf[State<Home>](Person member) {
+  TestKeys.found(Map.get(State.get().pairs, member.publicKey))
+}
+
+Member _member(Person one) {
+  Member(
+    name = TestKeys.name(one.name),
+    publicKey = one.publicKey,
+    address = one.address,
+    approvedBy = LockKey.fingerprintOf(laptop.key)
+  )
+}
+
+SignedRoster _signed[Go](Roster roster) {
+  bytes = RosterMessage.encode(roster)
+  signature = LockKey.sign(laptop.signing, Approval.signedBytes(bytes))
+  SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
+}
+
+Outcome _step[State<Home>, Go](Int second, Event<Turn, HomeMethod> event) {
+  outcome = pretending(() -> Step.step(State.get(), later(second), event))
+  State.update((_) -> outcome.home)
+  outcome
+}
+
+/// Secrets as home has them, except that nothing is signed.
+a pretending[Go, r](a fn[Secrets, Log, r]() action) {
+  match action() {
+    Secrets.unguessable() -> Key.random(),
+    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.sign(_) -> HomeSignature(ed25519 = Empty.empty(), mlDsa = Empty.empty()),
+    Log.write(_, _, _) -> ()
+  }
+}
+
+a _decoded[Message<a>](Bytes bytes) {
+  match try(() -> Protobuf.decode(bytes)) {
+    Ok(message) -> message,
+    Err(error) -> unreachable(Protobuf.errorMessage(error))
+  }
+}
+
+Option<b> _first(Array<a> items, Option<b> fn(a) choose) {
+  Array.get(Array.filterMap(items, choose), 0)
+}

@@ -1,0 +1,163 @@
+/// A member over real sockets, with a home and an edge that are played by the test, and a WireGuard
+/// that only remembers.
+
+import Island.EdgeCall (EdgeAccess)
+import Island.Member.Asking (Access)
+import Island.Member.Beside (Secrets, Turn)
+import Island.Member.Server
+import Island.Member.Step
+import Island.Member.TestIsland
+import Island.PairMessage
+import Island.TestKeys
+import Island.TestWireGuard
+import Island.Wire
+import Lib.Ip (Endpoint, Ip)
+import Lib.MlKem
+import Lib.Rpc (Address)
+import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Server as RpcServer (Listen, Route)
+import Lib.WireGuard (Device, Peer, WireGuard)
+import Lib.X25519 (PublicKey)
+import Std.Log (Log)
+import Std.Task
+import Std.Time (Clock)
+
+aMemberPairsWithHomeAndDialsANeighbour[Test, Go, Async]() {
+  neighbour = running(TestIsland.wireGuard(10).peers, () -> peerAt(other, (_) -> True, 400))
+  Test.assertEqual(Some(TestIsland.endpoint("192.168.7.22:51820")), neighbour.endpoint)
+  // Nothing goes there straight before it answered.
+  Test.assertEqual([], neighbour.allowed)
+}
+
+// The directory says where home is, and the link starts afresh before the next look at WireGuard.
+aPeerThatStartsAfreshKeepsTheEndpointItWasJustGiven[Test, Go, Async]() {
+  home = TestIsland.keyOf(TestIsland.home)
+  peers = Functor.map(TestIsland.wireGuard(10).peers, (peer) ->
+    if peer.publicKey == home {
+      Peer(...peer, endpoint = Some(TestIsland.endpoint("203.0.113.2:51820")))
+    } else {
+      peer
+    }
+  )
+  after = running(peers, () -> {
+    _ = peerAt(home, (endpoint) -> endpoint == TestIsland.endpoint("203.0.113.1:51820"), 400)
+    Task.sleep(Time.milliseconds(900))
+    TestKeys.found(Foldable.find(State.get(), (peer) -> peer.publicKey == home))
+  })
+  Test.assertEqual(Some(TestIsland.endpoint("203.0.113.1:51820")), after.endpoint)
+}
+
+// Runs the action beside device 10, whose WireGuard has these peers at the start. It comes onto the
+// network 192.168.7.0/24, and the system says a moment later that it woke.
+a running[Go, Async](Array<Peer> peers, a fn[Go, Async, State<Array<Peer>>]() action) {
+  local = TestKeys.found(Ip.parse("127.0.0.1"))
+  listen = Plain(Endpoint(ip = local, port = 0))
+  served = try(() -> RpcServer.serve(listen, RpcServer.defaults, played, (address) ->
+    beside(peers, local, address, action)
+  ))
+  match served {
+    Ok(result) -> result,
+    Err(error) -> unreachable(Rpc.errorMessage(error))
+  }
+}
+
+a beside[Go, Async](
+  Array<Peer> peers,
+  Ip local,
+  Address address,
+  a fn[Go, Async, State<Array<Peer>>]() action
+) {
+  port = match address {
+    Host(port, ...) -> port,
+    Socket(_) -> unreachable("the played island has a port")
+  }
+  device = Device(...TestIsland.wireGuard(10), peers)
+  access = Access(
+    home = local,
+    port,
+    edge =
+      Some(EdgeAccess(address = local, port, security = Plaintext, base = TestKeys.sharedKey(10))),
+    enrolment = Some(Target(address, security = Plaintext, source = AnyPort))
+  )
+  start = Server.Start(
+    settings = TestIsland.settings(10),
+    edge = Some(TestIsland.pins(10)),
+    interface = "island",
+    device
+  )
+  networks = (fn[Async](Turn) give) -> {
+    give(Step.networkIs([TestKeys.found(Ip.parse("192.168.7.21"))]))
+    Task.sleep(Time.milliseconds(400))
+    give(Step.awoke)
+    Task.sleep(Time.hours(1))
+  }
+  (result, _) = runState(peers, () -> Task.race(
+    () -> {
+      outcome =
+        try(() -> pretending(() -> Asking.really(access, () -> Server.run(start, [], [networks]))))
+      unreachable("the member stopped: ${outcome == Ok(None)}")
+    },
+    action
+  ))
+  result
+}
+
+Peer peerAt[Async, State<Array<Peer>>](PublicKey publicKey, Bool fn(Endpoint) holds, Int tries) {
+  match Foldable.find(State.get(), (peer) -> peer.publicKey == publicKey) {
+    Some(peer) if Foldable.any(peer.endpoint, holds) -> peer,
+    else -> {
+      if tries == 0 { unreachable("the peer got no endpoint") }
+      Task.sleep(Time.milliseconds(50))
+      peerAt(publicKey, holds, tries - 1)
+    }
+  }
+}
+
+a pretending[Go, State<Array<Peer>>, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
+  Time.runClock(() -> match action() {
+    WireGuard.read(_) -> Ok(Device(...TestIsland.wireGuard(10), peers = State.get())),
+    WireGuard.change(_, change) -> {
+      State.update((peers) -> TestWireGuard.changed(peers, change.peers))
+      Ok(())
+    },
+    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Log.write(_, _, _) -> ()
+  })
+}
+
+// Home, the edge and the neighbour. The neighbour is whichever of two devices leaves the offer to
+// device 10.
+Array<Route<[]>> played = [
+  RpcServer.unary(Wire.enrolmentRejoin, (_, _) -> Wire.RejoinResponse),
+  RpcServer.unary(Wire.hubPair, (_, request) ->
+    Wire.HubPairResponse(answer = Some(answered(TestIsland.home, TestKeys.found(request.offer))))
+  ),
+  RpcServer.unary(Wire.islandPair, (_, request) -> answered(neighbourNumber, request)),
+  RpcServer.streaming(Wire.islandWatchMembers, (_, _, send) -> {
+    send(Wire.WatchMembersResponse(
+      neighbours = [],
+      roster = Some(TestIsland.firstRoster([10, neighbourNumber])),
+      offers = [],
+      directory = None
+    ))
+    Task.sleep(Time.hours(1))
+  }),
+  RpcServer.streaming(Wire.hubWatchDirectory, (_, _, send) -> {
+    listings = [(neighbourNumber, TestIsland.at("203.0.113.9:4000", ["192.168.7.22:51820"]))]
+    now = Time.runClock(() -> Clock.now())
+    send(Wire.WatchDirectoryResponse(
+      directory = Some(TestIsland.fromHome(TestIsland.directory(now, 1, listings)))
+    ))
+    Task.sleep(Time.hours(1))
+  })
+]
+
+Wire.PairResponse answered[Go](Int device, Wire.PairRequest request) {
+  offer = PairMessage.fromRequest(TestIsland.keyOf(10), request)
+  (response, _) = TestIsland.answerOf(device, offer)
+  response
+}
+
+Int neighbourNumber = TestIsland.after(10)
+
+PublicKey other = TestIsland.keyOf(neighbourNumber)

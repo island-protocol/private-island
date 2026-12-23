@@ -1,0 +1,38 @@
+/// What `island-agent` can be asked for.
+
+import Island.Commands.HomeInstall (Installing)
+import Lib.Flags (Argument, Command)
+
+type Request =
+  /// Runs the agent, by the configuration in this file.
+  | Run(Argument<String>)
+  /// Runs the log drain.
+  | Drain(Argument<String>)
+  | Install(Installing)
+
+type _Configured(Argument<String> configuration)
+
+Command<Request> commandLine = Flags.group(
+  "island-agent",
+  "Keep the hub's WireGuard peers equal to the island's members.",
+  [
+    Flags.command(
+      "run",
+      "Run the agent on the hub.",
+      [Flags.about("configuration", "The `CONFIG` file")],
+      (_Configured(configuration)) -> Run(configuration)
+    ),
+    Flags.command(
+      "drain",
+      "Take members' sealed logs and hand them to the log store.",
+      [Flags.about("configuration", "The `CONFIG` file")],
+      (_Configured(configuration)) -> Drain(configuration)
+    ),
+    Flags.command(
+      "install",
+      "Write the configuration and a hardened systemd unit, then start it.",
+      HomeInstall.details,
+      Install
+    )
+  ]
+)

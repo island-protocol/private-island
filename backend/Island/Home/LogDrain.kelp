@@ -1,0 +1,150 @@
+/// The log drain: takes the lines that devices seal for home, whether or not their tunnel is up, and
+/// hands them to home's log store.
+///
+/// It is reached from the internet and runs apart from the agent, with no right but its own keys. A
+/// batch names nobody: whose it is shows by the key that it opens under.
+
+import Island.LogPush (Push)
+import Island.Sealed (Purpose)
+import Island.Trouble (Trouble)
+import Island.Wire
+import Lib.Base64
+import Lib.Http (Http)
+import Lib.Ip (Endpoint, Ip)
+import Lib.MlKem (StoredKey)
+import Lib.Protobuf
+import Lib.Rpc (RpcError, Status)
+import Lib.Rpc.Server (Listen)
+import Lib.Unix
+import Lib.X25519 (PrivateKey, PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File
+import Std.Json
+import Std.Log (Log)
+import Std.Map
+import Std.String
+import Std.Task
+import Std.Time (Clock, Duration)
+
+/// `drain`'s configuration, as the NixOS module writes it.
+type Config(
+  Ip host,
+  UInt16 port,
+  /// The folder of the drain's keys.
+  String keys,
+  /// The members' keys and names, as the agent writes them.
+  String members,
+  /// Where the log store takes pushes.
+  String loki
+)
+
+/// What batches are sealed to. It has no `Show`.
+type Keys(PrivateKey x25519, StoredKey kem)
+
+/// A member that may send logs.
+type Sender(PublicKey publicKey, String name)
+
+/// How long the log store may take.
+Duration patience = Time.seconds(30)
+
+/// Takes batches until the program is told to stop.
+run[Go, Async, Http, Clock, Log, Fail<Trouble>](String path) {
+  text = Trouble.withFiles(() -> File.read(path))
+  Config config = Trouble.saying(Json.errorMessage, () -> Json.decode(text))
+  keys = loadKeys(config.keys)
+  Log.info("the log drain listens on ${config.host}:${config.port}", [])
+  listen = Plain(Endpoint(ip = config.host, port = config.port))
+  route = Server.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
+  Trouble.saying(Rpc.errorMessage, () ->
+    Server.serve(listen, Server.defaults, [route], (_) -> Task.forever())
+  )
+}
+
+/// Opens a batch and hands its lines to the log store.
+Wire.ShipResponse take[Go, Async, Http, Clock, Log, Fail<RpcError>](
+  Config config,
+  Keys keys,
+  Wire.ShipRequest request
+) {
+  // The members change while the drain runs.
+  senders = sendersIn(getOr(toOption(try(() -> File.read(config.members))), ""))
+  notOpened = RpcError(status = PermissionDenied, message = "the batch does not open")
+  (sender, lines) = orFail(opened(keys, senders, request), notOpened)
+  push = LogPush.of(sender.name, Clock.now(), lines)
+  refusal = if Array.isEmpty(push.streams) { None } else { _refusalOf(config.loki, push) }
+  Foldable.forEach(refusal, (reason) -> {
+    Log.warning("the log store did not take ${sender.name}'s batch: ${reason}", [])
+    fail(RpcError(status = Unavailable, message = "the log store did not take the batch"))
+  })
+  Wire.ShipResponse
+}
+
+/// Who sealed the batch, and its lines. `None` when it is none of these senders'.
+Option<(Sender, Array<String>)> opened(Keys keys, Array<Sender> senders, Wire.ShipRequest request) {
+  Monad.flatMap(MlKem.openStored(keys.kem, request.kemCiphertext), (agreed) -> {
+    found = Array.filterMap(senders, (sender) ->
+      Monad.flatMap(X25519.agree(keys.x25519, sender.publicKey), (own) ->
+        Functor.map(Sealed.open([agreed, own], Logs(sender.publicKey), request.sealed), (bytes) ->
+          (sender, bytes)
+        )
+      )
+    )
+    Monad.flatMap(Array.get(found, 0), ((sender, bytes)) ->
+      Functor.map(_linesIn(bytes), (lines) -> (sender, lines))
+    )
+  })
+}
+
+/// The members in the agent's file: a key and a name in each line.
+Array<Sender> sendersIn(String text) {
+  Array.filterMap(String.lines(text), (line) -> match String.words(line) {
+    [key, name] -> Functor.map(X25519.parse(key), (publicKey) -> Sender(publicKey, name)),
+    else -> None
+  })
+}
+
+/// Reads the drain's keys, and makes them at the first start. The agent reads the public halves and
+/// signs them into the directory, so they are for everybody to read.
+Keys loadKeys[Go, Fail<Trouble>](String folder) {
+  (x25519File, kemFile) = ("${folder}/x25519.key", "${folder}/kem.key")
+  Trouble.withFiles(() -> {
+    if File.info(x25519File) == None {
+      made = X25519.random()
+      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), 0o644)
+      raw = getOr(Base64.decode(expose(X25519.formatPrivate(made))), Empty.empty())
+      File.writePrivate(x25519File, raw)
+    }
+    if File.info(kemFile) == None {
+      made = MlKem.stored()
+      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), 0o644)
+      File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
+    }
+  })
+  (x25519, kem) = Trouble.withFiles(() -> (File.readBytes(x25519File), File.readBytes(kemFile)))
+  match (X25519.parsePrivate(secret(Base64.encode(x25519))), MlKem.parseStored(secret(kem))) {
+    (Some(agreement), Some(encapsulation)) -> Keys(x25519 = agreement, kem = encapsulation),
+    else -> Trouble.trouble("${folder} does not hold the drain's keys")
+  }
+}
+
+Option<Array<String>> _linesIn(Bytes bytes) {
+  Option<Wire.LogBatch> batch = toOption(try(() -> Protobuf.decode(bytes)))
+  Functor.map(batch, (one) -> one.lines)
+}
+
+// What is wrong when the log store does not take the lines.
+Option<String> _refusalOf[Async, Http](String url, Push push) {
+  request = Http.Request(
+    method = Http.Post,
+    url,
+    headers = Map.fromArray([("content-type", "application/json")]),
+    body = Bytes.fromString(Json.encode(push))
+  )
+  match Task.timeout(patience, () -> Http.send(request)) {
+    Some(Ok(response)) if response.status < 300 -> None,
+    Some(Ok(response)) -> Some("it answered ${response.status}"),
+    Some(Err(error)) -> Some(Http.errorMessage(error)),
+    None -> Some("no answer within ${patience}")
+  }
+}

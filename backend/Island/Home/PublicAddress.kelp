@@ -1,0 +1,46 @@
+/// Home's address on the internet. Home routers tell it to nobody, so home asks independent
+/// services, and signs the address into its directory when all of them say the same.
+
+import Island.Home.Beside (Deciding, Outside)
+import Island.Home.Home (Duty, Home)
+import Lib.Ip (Endpoint, Ip)
+import Std.Log (Log)
+import Std.Time (Duration, Instant)
+
+/// How long home goes without asking when nothing gives a reason to, and after answers that did not
+/// agree.
+Duration backstop = Time.hours(1)
+
+Duration retry = Time.minutes(1)
+
+/// Has home ask, as soon as the services have answered what they are asked already.
+ask[State<Home>, Log](String reason, Instant now) {
+  Log.info("asking for the hub's public address after ${reason}", [])
+  State.update((home) -> Home(...home, askAt = now))
+}
+
+/// Asks when it is time to.
+look[Deciding](Instant now) {
+  home = State.get()
+  if home.askAt <= now && !Beside.isBusy(home, AskingAddress) {
+    State.update((before) -> Home(...before, askAt = Time.add(now, backstop)))
+    Beside.begin(AskingAddress, () -> Outside.publicAddresses(), _hear)
+  }
+}
+
+// What the services said, `None` for one that gave no address.
+_hear[State<Home>, Log](Array<Option<Ip>> answers, Instant now) {
+  home = State.get()
+  match answers {
+    [Some(ip), ...others] if Foldable.all(others, (other) -> other == Some(ip)) -> {
+      publicAddress = Some(Endpoint(ip, port = home.settings.publicPort))
+      if publicAddress != home.publicAddress { Log.info("the hub's public address changed", []) }
+      State.update((before) -> Home(...before, publicAddress))
+    },
+    else -> {
+      Log.info("the hub's public address is still unknown; asking again in ${retry}", [])
+      askAt = Ord.min(home.askAt, Time.add(now, retry))
+      State.update((before) -> Home(...before, askAt))
+    }
+  }
+}

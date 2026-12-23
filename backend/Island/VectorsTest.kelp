@@ -1,0 +1,163 @@
+/// Every value in the protocol's `vectors.json`, worked out here and compared byte for byte.
+
+import Island.Code (Token)
+import Island.Deployment
+import Island.Digest (NetworkDigest)
+import Island.EdgeLink
+import Island.InviteLink (InviteLink)
+import Island.Network
+import Island.Pair
+import Island.Recovery
+import Island.Sealed (Purpose)
+import Island.Statement
+import Island.TestKeys
+import Island.Vectors (SealedText, Vectors)
+import Lib.Base64
+import Lib.Bip39
+import Lib.Hash
+import Lib.Hex
+import Lib.Key (Key, Salt)
+import Lib.Sealing
+import Lib.X25519 (PrivateKey, PublicKey)
+import Std.Bytes (Bytes)
+import Std.Json (Json)
+import Std.Map
+import Std.String
+import Std.Time
+
+// A vector that the protocol adds fails here until it has a place in `Island.Vectors`.
+noVectorIsOverlooked[Test, Go]() {
+  known = try(() -> Json.decode(Json.encode(Vectors.load())))
+  Test.assertEqual(Ok(Vectors.tree()), Functor.map(known, withoutNulls))
+}
+
+keys[Test, Go]() {
+  vector = Vectors.load().keys
+  agreed = key(vector.secret)
+  current = key(vector.rotation.current)
+  Test.assertEqual(vector.enrolledEdge, text(EdgeLink.baseOf(agreed)))
+  Test.assertEqual(vector.rotation.next, text(EdgeLink.rotated(current, agreed)))
+  match Functor.map(vector.pair.publicKeys, publicKey) {
+    [one, other] -> {
+      Test.assertEqual(vector.pair.presharedKey, text(Pair.presharedKey(one, other, agreed)))
+      Test.assertEqual(vector.pair.presharedKey, text(Pair.presharedKey(other, one, agreed)))
+    },
+    else -> unreachable("a pair has two keys")
+  }
+}
+
+identityProof[Test, Go]() {
+  vector = Vectors.load().identityProof
+  alice = privateKey(vector.alicePrivate)
+  bob = privateKey(vector.bobPrivate)
+  (alicePublic, bobPublic) = (X25519.publicOf(alice), X25519.publicOf(bob))
+  Test.assertEqual(vector.alicePublic, X25519.format(alicePublic))
+  Test.assertEqual(vector.bobPublic, X25519.format(bobPublic))
+  Test.assertEqual(Some(vector.agreement), Functor.map(X25519.agree(alice, bobPublic), text))
+  Test.assertEqual(Some(vector.proofKey), Functor.map(Pair.proofKey(alice, bobPublic), text))
+  Test.assertEqual(Some(vector.proofKey), Functor.map(Pair.proofKey(bob, alicePublic), text))
+}
+
+// The vector stands words in for the keys, so it is checked on the bytes that `Pair` proves.
+pairProofs[Test, Go]() {
+  vector = Vectors.load().pairProofs
+  words = Functor.map([vector.from, vector.to, vector.kem], Bytes.fromString)
+  proven = (String purpose, Bytes last) ->
+    Hex.encode(Key.authenticate(key(vector.proofKey), Statement.about(purpose, words ++ [last])))
+  time = Statement.time(Time.fromUnix(vector.time))
+  Test.assertEqual(vector.offer, proven("pair offer", time))
+  Test.assertEqual(vector.answer, proven("pair answer", Bytes.fromString(vector.ciphertext)))
+}
+
+sealing[Test, Go]() {
+  vector = Vectors.load().sealing
+  shared = key(vector.shared)
+  nonce = TestKeys.found(Monad.flatMap(Base64.decode(vector.nonce), Sealing.parse))
+  check = (SealedText expected, Purpose purpose) -> {
+    message = Bytes.fromString(getOr(expected.plaintext, vector.plaintext))
+    sealed = Sealed.seal([shared], purpose, nonce, message)
+    Test.assertEqual(expected.sealed, Base64.encode(sealed))
+    labelled = Key.derive([shared], NoSalt, Bytes.fromString(expected.label))
+    Test.assertEqual(Some(message), Sealing.open(labelled, sealed))
+  }
+  check(vector.request, EnrolRequest)
+  check(vector.reply, EnrolReply)
+  check(vector.empty, EnrolRequest)
+}
+
+callTag[Test, Go]() {
+  vector = Vectors.load().callTag
+  header = EdgeLink.callHeader(key(vector.base), vector.method, Time.fromUnix(vector.time))
+  Test.assertEqual("${vector.time}.${vector.tag}", header)
+}
+
+rejoinProof[Test, Go]() {
+  vector = Vectors.load().rejoinProof
+  now = Time.fromUnix(vector.time)
+  rejoin = EdgeLink.rejoin(key(vector.base), publicKey(vector.publicKey), now, None)
+  Test.assertEqual(vector.proof, Hex.encode(rejoin.proof))
+}
+
+recoveryPhrase[Test, Go]() {
+  vector = Vectors.load().recoveryPhrase
+  words = String.join(Functor.map(Bip39.words(), (word) -> "${word}\n"), "")
+  Test.assertEqual(vector.wordlistSha256, Hex.encode(Hash.sha256(Bytes.fromString(words))))
+  Foldable.forEach(vector.phrases, (one) -> {
+    entropy = TestKeys.found(Hex.decode(one.entropy))
+    drawn = TestKeys.found(Key.fromBytes(secret(entropy)))
+    Test.assertEqual(one.phrase, expose(Bip39.format(drawn)))
+    Test.assertEqual(Ok(drawn), try(() -> Bip39.parse(secret(one.phrase))))
+    (ed25519, mlDsa) = Recovery.seedsOf(drawn)
+    seeds = expose(Key.toBytes(ed25519)) ++ expose(Key.toBytes(mlDsa))
+    Test.assertEqual(one.seeds, Hex.encode(seeds))
+  })
+}
+
+networkDescriptor[Test, Go]() {
+  vector = Vectors.load().networkDescriptor
+  network = match try(() -> Deployment.parse(Json.encode(vector.deployment))) {
+    Ok(network) -> network,
+    Err(error) -> unreachable("the vector's deployment is good, not ${error}")
+  }
+  encoded = Network.encode(network)
+  digest = Network.digestOf(encoded)
+  NetworkDigest(bytes) = digest
+  Test.assertEqual(vector.encodedLength, Bytes.length(encoded))
+  Test.assertEqual(vector.digestHex, Hex.encode(bytes))
+  Test.assertEqual(vector.digest, Base64.encodeUrl(bytes))
+  Test.assertEqual("${vector.deliverPort}", "${network.hub.port}")
+
+  code = TestKeys.found(Code.parse(vector.invitation.code))
+  Token(token) = Code.tokenOf(code)
+  link = InviteLink(code, edge = network.edge.enrolment, network = digest)
+  Test.assertEqual(vector.invitation.requestToken, Hex.encode(token))
+  Test.assertEqual(vector.invitation.text, InviteLink.format(link))
+  Test.assertEqual(Some(link), InviteLink.parse(vector.invitation.text))
+}
+
+Json withoutNulls(Json json) {
+  match json {
+    JsonObject(fields) ->
+      JsonObject(Functor.map(Map.filter(fields, (_, value) -> value != JsonNull), withoutNulls)),
+    JsonArray(items) -> JsonArray(Functor.map(items, withoutNulls)),
+    else -> json
+  }
+}
+
+// Keys from the text of a vector, and back.
+
+Key key(String base64) {
+  TestKeys.found(Key.parse(secret(base64)))
+}
+
+PublicKey publicKey(String base64) {
+  TestKeys.found(X25519.parse(base64))
+}
+
+PrivateKey privateKey(String base64) {
+  TestKeys.found(X25519.parsePrivate(secret(base64)))
+}
+
+String text(Key key) {
+  expose(Key.format(key))
+}

@@ -1,7 +1,8 @@
 {
+  module,
   pkgs,
+  programs,
   protocol,
-  self,
   ...
 }:
 let
@@ -16,12 +17,10 @@ let
     bring
     ;
 
-  island = self.packages.${pkgs.stdenv.hostPlatform.system}.island;
+  join = fixtures.joinWith "island";
 
-  join = fixtures.joinWith "${island}/bin/island";
-
-  common = {
-    imports = [ self.nixosModules.island ];
+  common = island: {
+    imports = [ module ];
     networking.firewall.enable = false;
     environment.systemPackages = [
       pkgs.wireguard-tools
@@ -41,7 +40,7 @@ let
 
 in
 {
-  flake.output.checks.island-vm = pkgs.testers.runNixOSTest {
+  island-vm = pkgs.testers.runNixOSTest {
     name = "island";
 
     nodes = {
@@ -49,7 +48,7 @@ in
         { nodes, ... }:
         {
           imports = [
-            common
+            (common programs.edge)
             (wireguard "10.20.0.3" "aCld4d6KT8hjXrtdwejZBBHcEWjxnUN1P7DUKahVrlY=" [
               {
                 publicKey = hubKey;
@@ -60,7 +59,7 @@ in
           ];
           services.island.coordinator = {
             enable = true;
-            package = island;
+            package = programs.edge;
             hub = {
               address = "10.20.0.1";
               publicKey = hubKey;
@@ -87,7 +86,7 @@ in
         { nodes, ... }:
         {
           imports = [
-            common
+            (common programs.hub)
             (wireguard "10.20.0.1" "yHGQiWzp1oiF2HFnsxsREDfb3dqHOaRiNW1PlH/j82M=" [
               {
                 publicKey = edgeKey;
@@ -100,7 +99,7 @@ in
           ];
           services.island.agent = {
             enable = true;
-            package = island;
+            package = programs.hub;
             coordinator = "10.20.0.3";
             hubAddress = "10.20.0.1";
             rotateEvery = 10;
@@ -139,9 +138,9 @@ in
           };
         };
 
-      member = common;
-      laptop = common;
-      guest = common;
+      member = common programs.member;
+      laptop = common programs.member;
+      guest = common programs.member;
     };
 
     testScript = ''

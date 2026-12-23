@@ -1,0 +1,6 @@
+/// Lists of what changed, in words.
+
+/// The words when it is so, and otherwise nothing.
+Array<String> when(Bool isSo, String words) {
+  if isSo { [words] } else { [] }
+}

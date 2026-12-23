@@ -1,0 +1,79 @@
+/// What each change to a roster changes, and that it leaves the rest alone.
+
+import Island.LockKey (LockKey, Role)
+import Island.Name (Name)
+import Island.Roster (Member, Roster)
+import Island.RosterChange (ChangeError)
+import Island.TestKeys
+
+renamingChangesTheMemberAndItsLockKeyAlone[Test]() {
+  tablet = TestKeys.name("Tablet")
+  renamed = Roster(
+    ...roster,
+    members = [Member(...laptop, name = tablet), phone],
+    lockKeys = [LockKey(...laptopKey, name = "Tablet"), phoneKey, recovery]
+  )
+  Test.assertEqual(Ok(renamed), renaming(laptop, tablet))
+}
+
+twoMembersNeverShareALabel[Test]() {
+  taken = TestKeys.name("Phone!")
+  Test.assertEqual(Err(LabelInUse(label = Name.labelOf(taken))), renaming(laptop, taken))
+  respelled = renaming(laptop, TestKeys.name("Laptop"))
+  Test.assertEqual(
+    Ok("Laptop"),
+    Functor.map(respelled, (changed) -> match changed.members {
+      [first, ...] -> Name.format(first.name),
+      [] -> ""
+    })
+  )
+}
+
+onlyAMemberIsRenamedOrRemoved[Test]() {
+  stranger = TestKeys.member(30, "stranger")
+  refused = Err(NotAMember(publicKey = stranger.publicKey))
+  Test.assertEqual(refused, renaming(stranger, TestKeys.name("spare")))
+  Test.assertEqual(refused, try(() -> RosterChange.removing(roster, stranger.publicKey)))
+  Test.assertEqual(
+    Ok(Roster(...roster, members = [phone])),
+    try(() -> RosterChange.removing(roster, laptop.publicKey))
+  )
+}
+
+aNewRecoveryKeyReplacesTheOld[Test]() {
+  fresh = TestKeys.signer(4, "recovery", Recovery).key
+  another = TestKeys.signer(5, "tablet", Device).key
+  Test.assertEqual([laptopKey, phoneKey, fresh], RosterChange.trusting(roster, fresh).lockKeys)
+  Test.assertEqual(
+    [laptopKey, phoneKey, recovery, another],
+    RosterChange.trusting(roster, another).lockKeys
+  )
+}
+
+anUntrustedKeyIsGone[Test]() {
+  left = RosterChange.untrusting(roster, LockKey.fingerprintOf(phoneKey))
+  Test.assertEqual([laptopKey, recovery], left.lockKeys)
+}
+
+Member laptop = TestKeys.member(20, "laptop")
+
+Member phone = TestKeys.member(21, "phone")
+
+LockKey laptopKey = TestKeys.signer(1, "laptop", Device).key
+
+LockKey phoneKey = TestKeys.signer(2, "phone", Device).key
+
+// It goes by the name of a device, which does not make it that device's.
+LockKey recovery = TestKeys.signer(3, "laptop", Recovery).key
+
+Roster roster = Roster(
+  version = 4,
+  members = [laptop, phone],
+  lockKeys = [laptopKey, phoneKey, recovery],
+  previous = None,
+  network = None
+)
+
+Result<ChangeError, Roster> renaming(Member member, Name name) {
+  try(() -> RosterChange.renaming(roster, member.publicKey, name))
+}

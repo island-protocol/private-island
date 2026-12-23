@@ -1,8 +1,9 @@
 {
   lib,
+  module,
   pkgs,
+  programs,
   protocol,
-  self,
   ...
 }:
 let
@@ -19,9 +20,7 @@ let
     edgePrivate
     ;
 
-  island = self.packages.${pkgs.stdenv.hostPlatform.system}.island;
-
-  join = fixtures.joinWith "${island}/bin/island";
+  join = fixtures.joinWith "island";
 
   builderPrivate = "MMU7SGVy+qsSkTrbajNp32ZqtcF3c1vUG06k4Fik038=";
   builderKey = "VP+pg0wkMLZpMtY6QedzJET/2I6+hc6sNZMDgIdd1jI=";
@@ -29,8 +28,8 @@ let
     pkgs.writeText "island-builder-psk" "CwiFBZYYBrpEkbg+y57uF2+NAnEz9j2qPQRpnNs4+7k="
   );
 
-  common = {
-    imports = [ self.nixosModules.island ];
+  common = island: {
+    imports = [ module ];
     networking.firewall.enable = false;
     environment.systemPackages = [
       pkgs.wireguard-tools
@@ -48,7 +47,7 @@ let
     };
   };
 
-  certified = users: {
+  certified = island: users: {
     services.island.ssh = {
       enable = true;
       package = island;
@@ -58,7 +57,7 @@ let
   };
 in
 {
-  flake.output.checks.island-ssh-vm = pkgs.testers.runNixOSTest {
+  island-ssh-vm = pkgs.testers.runNixOSTest {
     name = "island-ssh";
     globalTimeout = 1200;
 
@@ -67,7 +66,7 @@ in
         { nodes, ... }:
         {
           imports = [
-            common
+            (common programs.edge)
             (wireguard "10.20.0.3" edgePrivate [
               {
                 publicKey = hubKey;
@@ -78,7 +77,7 @@ in
           ];
           services.island.coordinator = {
             enable = true;
-            package = island;
+            package = programs.edge;
             hub = {
               address = "10.20.0.1";
               publicKey = hubKey;
@@ -109,7 +108,7 @@ in
         { nodes, ... }:
         {
           imports = [
-            common
+            (common programs.hub)
             (wireguard "10.20.0.1" hubPrivate [
               {
                 publicKey = edgeKey;
@@ -124,12 +123,12 @@ in
                 allowedIPs = [ "10.20.0.2/32" ];
               }
             ])
-            (certified [ "root" ])
+            (certified programs.hub [ "root" ])
           ];
           boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
           services.island.agent = {
             enable = true;
-            package = island;
+            package = programs.hub;
             coordinator = "10.20.0.3";
             hubAddress = "10.20.0.1";
             rotateEvery = 10;
@@ -163,7 +162,7 @@ in
         { nodes, ... }:
         {
           imports = [
-            common
+            (common programs.member)
             (wireguard "10.20.0.2" builderPrivate [
               {
                 publicKey = hubKey;
@@ -173,7 +172,7 @@ in
                 persistentKeepalive = 1;
               }
             ])
-            (certified [ ])
+            (certified programs.member [ ])
           ];
           users.users.alice.isNormalUser = true;
           users.users.builds.isNormalUser = true;
@@ -194,16 +193,16 @@ in
 
       member = {
         imports = [
-          common
-          (certified [ "alice" ])
+          (common programs.member)
+          (certified programs.member [ "alice" ])
         ];
         users.users.alice.isNormalUser = true;
       };
 
       stranded = {
         imports = [
-          common
-          (certified [ ])
+          (common programs.member)
+          (certified programs.member [ ])
         ];
         users.users.alice.isNormalUser = true;
         services.openssh = {

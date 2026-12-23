@@ -1,0 +1,9 @@
+/// `island`: what a member, a machine and an administrator of the island run.
+
+import Island.Commands.Program (Services)
+import Linux.Desktop
+import Linux.Member
+
+main[Go, Async]() {
+  Program.run(Services(follow = Member.follow, machine = Member.machine, tunneld = Desktop.answer))
+}

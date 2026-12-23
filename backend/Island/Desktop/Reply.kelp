@@ -1,0 +1,45 @@
+/// What the helper answers. The private keys in here are the user's own, on the way to the user's own
+/// app.
+
+import Island.Desktop.Message (Binary)
+import Island.Desktop.Problem (Problem)
+import Std.Bytes (Bytes)
+import Std.Json
+import Std.SortedMap (SortedMap)
+
+type Reply =
+  | Done
+  | Error(Problem code, String message)
+  // The tunnel
+  /// Whether it was started: not when the user has island turned off.
+  | Applied(Bool started)
+  | Digest(Option<String> digest)
+  /// In milliseconds since 1970, 0 when there was none, by public key.
+  | Handshakes(SortedMap<String, Int> handshakes)
+  | State(TunnelState state)
+  | LastError(Option<String> error)
+  | Wanted(Bool on)
+  | Log(String text)
+  /// `News` follows, until one side closes the connection.
+  | Watching
+  // Keys
+  | KeyPair(String private, String public)
+  | PublicKey(String public)
+  | Shared(Binary shared)
+  | KemKeyPair(UInt64 handle, Binary public)
+  | Sealed(Binary ciphertext, Binary secret)
+  | Secret(Binary secret)
+  | Lock(Option<Halves> lock)
+  | Signature(Binary ed25519, Binary mlDsa)
+  | Valid(Bool valid)
+  // What the app keeps with the helper
+  | Kept(Option<String> value)
+
+/// The two halves of a public lock key.
+type Halves(Binary ed25519, Binary mlDsa)
+
+type TunnelState = Connected | Connecting | Disconnected
+
+Bytes encode(Reply reply) {
+  Bytes.fromString(Json.encodeWith(reply, Message.options("reply")))
+}

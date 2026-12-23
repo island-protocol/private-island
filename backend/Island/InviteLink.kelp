@@ -1,0 +1,53 @@
+/// The text of an invitation, as a QR code or a message carries it:
+/// `island:enrol?code=...&edge=edge.example:7443&network=...`.
+///
+/// It goes from the device that invites to the one that joins, never through the edge. The digest
+/// in it is how the joining device knows that the network it is given is the inviting device's own.
+
+import Island.Code (Code)
+import Island.Destination (Destination)
+import Island.Digest (NetworkDigest)
+import Lib.Base64
+import Lib.Query
+import Std.Bytes (Bytes)
+import Std.String
+
+/// It has no `Show`, as its code has none.
+type InviteLink(
+  Code code,
+  /// Where the edge enrols devices.
+  Destination edge,
+  NetworkDigest network
+)
+
+String format(InviteLink link) {
+  InviteLink(code, edge, network = NetworkDigest(digest)) = link
+  fields = [
+    ("code", Code.format(code)),
+    ("edge", Destination.format(edge)),
+    ("network", Base64.encodeUrl(digest))
+  ]
+  _beginning ++ Query.encode(fields)
+}
+
+/// `None` when the text is not an invitation. Fields it does not know are ignored.
+Option<InviteLink> parse(String text) {
+  fields = Monad.flatMap(String.stripPrefix(String.trim(text), _beginning), Query.decode)
+  read = (String name) -> Monad.flatMap(fields, (all) -> _valueOf(all, name))
+  match (
+    Monad.flatMap(read("code"), Code.parse),
+    Monad.flatMap(read("edge"), Destination.parse),
+    Monad.flatMap(read("network"), Base64.decodeUrl)
+  ) {
+    (Some(code), Some(edge), Some(digest)) if Bytes.length(digest) == 32 ->
+      Some(InviteLink(code, edge, network = NetworkDigest(digest))),
+    else -> None
+  }
+}
+
+String _beginning = "island:enrol?"
+
+Option<String> _valueOf(Array<(String, String)> fields, String name) {
+  found = Foldable.find(fields, ((label, _)) -> label == name)
+  Functor.map(found, ((_, value)) -> value)
+}

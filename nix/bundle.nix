@@ -5,11 +5,12 @@
   ...
 }:
 let
-  server = config.flake.packages.island;
-  system = pkgs.stdenv.hostPlatform.system;
+  inherit (pkgs.stdenv.hostPlatform) isDarwin system;
 
   programs = [
     "island"
+  ]
+  ++ lib.optionals (!isDarwin) [
     "island-agent"
     "island-coordinator"
   ];
@@ -65,46 +66,27 @@ let
     }
   '';
 
+  # The program is one file as it is. Whatever else it needed would be missing elsewhere.
   bundle =
     program:
-    pkgs.runCommand "${program}-bundle"
+    pkgs.runCommandLocal "${program}-bundle"
       {
-        nativeBuildInputs = [
-          pkgs.patchelf
-          pkgs.xz
-          pkgs.gnutar
-        ];
+        nativeBuildInputs = [ (if isDarwin then pkgs.darwin.cctools else pkgs.patchelf) ];
         meta.mainProgram = program;
       }
       ''
-        set -euo pipefail
-        root=$PWD/payload
-        mkdir -p "$root/bin" "$root/lib" "$out/bin"
-        binary=${server}/bin/${program}
-        cp "$binary" "$root/bin/${program}"
-        ${collect}
-        collect "$root/lib" "$binary"
-        chmod -R u+w "$root"
-        for object in "$root"/bin/* "$root"/lib/*; do
-          if [ "$(basename "$object")" != "$loader" ]; then
-            patchelf --remove-rpath "$object"
-          fi
-        done
-        tar --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner -C "$root" -cf - . | xz -9 -T1 > payload.tar.xz
-        hash=$(sha256sum payload.tar.xz | cut -c1-32)
-        fill() {
-          substitute ${./bundle-launcher.sh} launcher \
-            --subst-var-by hash "$hash" \
-            --subst-var-by program ${program} \
-            --subst-var-by loader "$loader" \
-            --subst-var-by offset "$1"
-        }
-        fill 0000000000
-        offset=$(printf '%010d' $(($(stat -c %s launcher) + 1)))
-        fill "$offset"
-        cat launcher payload.tar.xz > "$out/bin/${program}"
-        chmod 755 "$out/bin/${program}"
-        ls "$root/lib" > "$out/libraries"
+        mkdir -p "$out/bin"
+        cp -L ${config.flake.packages.island}/bin/${program} "$out/bin/${program}"
+        needed=$(${
+          if isDarwin then
+            "otool -L \"$out/bin/${program}\" | tail -n +2 | grep -v -e ' /usr/lib/' -e '\t/usr/lib/' -e /System/Library/"
+          else
+            "patchelf --print-needed \"$out/bin/${program}\""
+        } || true)
+        if [ -n "$needed" ]; then
+          echo "${program} needs $needed" >&2
+          exit 1
+        fi
       '';
 
   bundles = lib.genAttrs programs bundle;
@@ -195,11 +177,13 @@ let
   '';
 in
 {
-  flake.packages = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
+  flake.packages = {
+    inherit release;
     island-bundle = bundles.island;
+  }
+  // lib.optionalAttrs (!isDarwin) {
     island-agent-bundle = bundles.island-agent;
     island-coordinator-bundle = bundles.island-coordinator;
     linux-app-bundle = appBundle config.flake.packages.linux-app;
-    inherit release;
   };
 }

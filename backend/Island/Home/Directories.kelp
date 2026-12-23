@@ -1,0 +1,158 @@
+/// The directories that home signs: one for each device, over the link to it, and a shorter one
+/// that the edge has for those who cannot reach home. That one says nothing that the edge should not
+/// learn: no local addresses, and not when each device was last at home.
+
+import Island.Approval
+import Island.Calls (Call, Callers)
+import Island.Candidates
+import Island.Chain
+import Island.Directory (Directory, Heard, Seen, Service)
+import Island.DirectoryMessage
+import Island.Home.Beside (Secrets)
+import Island.Home.Home (Home, Report, Watcher)
+import Island.Home.Identity (Identity)
+import Island.Links
+import Island.Listing (Listing)
+import Island.Streams
+import Island.Wire
+import Lib.Protobuf
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Map
+import Std.Time (Instant)
+
+/// The most streams of one device. One more ends the oldest.
+Int mostStreams = 4
+
+/// Takes what a device says of itself and answers with its directory.
+Wire.HubDirectoryResponse directory[State<Home>, Secrets](
+  Call<Identity> call,
+  Wire.HubDirectoryRequest request
+) {
+  Wire.HubDirectoryRequest(candidates, start) = request
+  reader = _reportedBy(call, Wire.WatchDirectoryRequest(candidates, start))
+  Wire.HubDirectoryResponse(directory = Some(signed(forDevice(State.get(), reader, call.now))))
+}
+
+/// The same as a stream.
+watch[State<Home>, Callers](Call<Identity> call, Wire.WatchDirectoryRequest request) {
+  reader = _reportedBy(call, request)
+  open = State.get().watchers
+  own = Array.filter(Streams.audiences(open), (watcher) -> watcher.reader == reader)
+  room = match own {
+    [oldest, ...] if Array.length(own) >= mostStreams -> Streams.end(open, oldest),
+    else -> open
+  }
+  watchers = Streams.open(room, Watcher(reader, ticket = call.ticket), call.ticket, call.now)
+  State.update((home) -> Home(...home, watchers))
+}
+
+/// Sends every open stream what is news to its reader. A device that takes its stream is there, so
+/// what it said of itself still holds.
+show[State<Home>, Callers, Secrets](Instant now) {
+  home = State.get()
+  watchers = Streams.show(
+    home.watchers,
+    now,
+    (watcher) -> Some(forDevice(home, watcher.reader, now)),
+    (watcher, last, current) ->
+      Directory.isNews(Home.readerFor(home, watcher.reader), last, current),
+    (watcher, current) -> {
+      State.update((before) -> {
+        reports = Map.update(before.reports, watcher.reader, (report) ->
+          Functor.map(report, (said) -> Report(...said, at = now))
+        )
+        Home(...before, reports)
+      })
+      Protobuf.encode(Wire.WatchDirectoryResponse(directory = Some(signed(current))))
+    }
+  )
+  State.update((before) -> Home(...before, watchers))
+}
+
+/// What home tells a device over their link.
+Directory forDevice(Home home, PublicKey reader, Instant now) {
+  machines = Functor.map(Home.takingPart(home), (machine) -> machine.publicKey)
+  members = _memberKeys(home)
+  reports = Map.filter(home.reports, (_, report) -> now < Time.add(report.at, Directory.lifetime))
+  // A machine takes part while it reports.
+  listed = members ++ Array.filter(machines, (key) -> Map.contains(reports, key))
+  known = Array.filter(Links.readings(home.links), (reading) ->
+    Array.contains(members ++ machines, reading.peer)
+  )
+  whole = Directory(
+    ...forTheEdge(home, now),
+    seen = Functor.map(_seen(home, listed, now), (one) -> match Map.get(reports, one.publicKey) {
+      Some(Report(candidates, start, ...)) ->
+        Seen(...one, listing = Listing(...one.listing, candidates, start)),
+      None -> one
+    }),
+    heard = Functor.map(known, (reading) ->
+      Heard(publicKey = reading.peer, handshake = reading.handshake)
+    ),
+    homeCandidates = Candidates.held(home.settings.island, home.port, home.addresses),
+    services = _servicesFor(home, reader)
+  )
+  Directory.shownTo(Home.readerFor(home, reader), whole)
+}
+
+/// What the edge may have.
+Directory forTheEdge(Home home, Instant now) {
+  Directory(
+    issued = now,
+    seen = _seen(home, _memberKeys(home), now),
+    heard = [],
+    rosterVersion = Chain.versionOf(home.approved),
+    roster = Functor.map(home.approved, (approved) -> Approval.digestOf(approved.signed)),
+    home = home.publicAddress,
+    homeCandidates = [],
+    homeName = getOr(home.settings.name, ""),
+    services = [],
+    logDrain = home.drain
+  )
+}
+
+/// The directory as it travels, with home's signature.
+Wire.SignedDirectory signed[Secrets](Directory current) {
+  bytes = DirectoryMessage.encode(current)
+  DirectoryMessage.toWire(bytes, Secrets.sign(DirectoryMessage.signedBytes(bytes)))
+}
+
+Array<PublicKey> _memberKeys(Home home) {
+  Functor.map(Home.members(home), (member) -> member.publicKey)
+}
+
+// The devices of these with a live link, and where home sees them.
+Array<Seen> _seen(Home home, Array<PublicKey> listed, Instant now) {
+  Array.filterMap(Links.readings(home.links), (reading) -> match reading.endpoint {
+    Some(seen) if Array.contains(listed, reading.peer) && Links.isFresh(reading.handshake, now) ->
+      Some(Seen(publicKey = reading.peer, listing = Listing(seen, candidates = [], start = None))),
+    else -> None
+  })
+}
+
+// A limited member is told only of the services that name it.
+Array<Service> _servicesFor(Home home, PublicKey reader) {
+  own = Foldable.find(Home.members(home), (member) -> member.publicKey == reader)
+  address = Functor.map(own, (member) -> member.address)
+  names = Map.keys(Map.filter(home.settings.limited, (_, limited) -> Some(limited) == address))
+  offered = Array.filter(home.settings.services, (service) ->
+    Array.isEmpty(names) ||
+    Foldable.any(getOr(service.limited, []), (name) -> Array.contains(names, name))
+  )
+  Functor.map(offered, (one) -> Service(address = one.address, name = one.name, url = one.url))
+}
+
+// Keeps what a device says of itself, and gives its key.
+PublicKey _reportedBy[State<Home>](Call<Identity> call, Wire.WatchDirectoryRequest request) {
+  reader = Identity.keyOf(call.caller)
+  State.update((home) -> {
+    report = Report(
+      candidates = DirectoryMessage.fromCandidates(home.settings.island, request.candidates),
+      start = DirectoryMessage.startOf(request.start),
+      at = call.now
+    )
+    Home(...home, reports = Map.insert(home.reports, reader, report))
+  })
+  reader
+}

@@ -1,0 +1,145 @@
+/// The protocol's test vectors, read from its `vectors.json`: inputs, and what every
+/// implementation has to make of them.
+
+import Lib.Base64
+import Lib.Hex
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Int
+import Std.Json (Json, JsonError)
+import Std.Map (Map)
+import Std.Process
+import Std.String
+import Std.UInt8
+
+type Vectors(
+  LinkKeys keys,
+  IdentityProof identityProof,
+  PairProofs pairProofs,
+  Sealing sealing,
+  CallTag callTag,
+  RejoinProof rejoinProof,
+  Recovery recoveryPhrase,
+  Descriptor networkDescriptor
+)
+
+type LinkKeys(String secret, String enrolledEdge, Rotation rotation, PairKeys pair)
+
+type Rotation(String current, String next)
+
+type PairKeys(Array<String> publicKeys, String presharedKey)
+
+type IdentityProof(
+  String alicePrivate,
+  String alicePublic,
+  String bobPrivate,
+  String bobPublic,
+  String agreement,
+  String proofKey
+)
+
+type PairProofs(
+  String proofKey,
+  String from,
+  String to,
+  String kem,
+  String ciphertext,
+  Int time,
+  String offer,
+  String answer
+)
+
+type Sealing(
+  String shared,
+  String nonce,
+  String plaintext,
+  SealedText request,
+  SealedText reply,
+  SealedText empty
+)
+
+/// `plaintext` is there when it is not the common one.
+type SealedText(String label, Option<String> plaintext, String sealed)
+
+type CallTag(String base, String method, Int time, String tag)
+
+type RejoinProof(String base, String publicKey, Int time, String proof)
+
+type Recovery(String wordlistSha256, Array<Phrase> phrases)
+
+type Phrase(String entropy, String phrase, String seeds)
+
+type Descriptor(
+  Json deployment,
+  Int encodedLength,
+  String digestHex,
+  String digest,
+  Int deliverPort,
+  InvitationText invitation
+)
+
+type InvitationText(String code, String requestToken, String text)
+
+/// The vectors. A byte sequence that the file gives as a rule is written out here.
+Vectors load[Go]() {
+  read = try(() -> {
+    Vectors vectors = Json.decode(Json.encode(tree()))
+    vectors
+  })
+  match read {
+    Ok(vectors) -> vectors,
+    Err(error) -> unreachable(Json.errorMessage(error))
+  }
+}
+
+/// The file as it is, without its explanations, and with every rule written out.
+Json tree[Go]() {
+  folder = getOr(Process.variable("KELP_TEST_FILES"), ".")
+  text = match try(() -> File.read("${folder}/vectors.json")) {
+    Ok(text) -> text,
+    Err(error) -> unreachable("KELP_TEST_FILES has to name the folder: ${File.errorMessage(error)}")
+  }
+  match try(() -> Json.decode(text)) {
+    Ok(json) -> _writtenOut(json),
+    Err(error) -> unreachable(Json.errorMessage(error))
+  }
+}
+
+Json _writtenOut(Json json) {
+  match json {
+    JsonObject(fields) -> match (Map.get(fields, "length"), Map.get(fields, "byte")) {
+      (Some(JsonInt(length)), Some(JsonString(rule))) ->
+        JsonString(_inForm(fields, _bytes(rule, length))),
+      else -> JsonObject(Functor.map(Map.remove(fields, "about"), _writtenOut))
+    },
+    JsonArray(items) -> JsonArray(Functor.map(items, _writtenOut)),
+    else -> json
+  }
+}
+
+// As base64, unless the rule asks for hexadecimal digits or for a PEM file.
+String _inForm(Map<String, Json> rule, Bytes bytes) {
+  match (Map.get(rule, "pem"), Map.get(rule, "hex")) {
+    (Some(JsonString(label)), _) -> {
+      body = Array.chunk(String.toArray(Base64.encode(bytes)), 64)
+      lines = Functor.map(body, String.fromArray)
+      String.join(["-----BEGIN ${label}-----"] ++ lines ++ ["-----END ${label}-----", ""], "\n")
+    },
+    (_, Some(_)) -> Hex.encode(bytes),
+    else -> Base64.encode(bytes)
+  }
+}
+
+// Byte `i` of so many, by a rule such as `7 * i` or `i + 1`, modulo 256.
+Bytes _bytes(String rule, Int length) {
+  (factor, first) = match Functor.map(String.words(rule), Int.parse) {
+    [None] -> (1, 0),
+    [Some(number), None, None] if String.contains(rule, "*") -> (number, 0),
+    [Some(number), None, None] | [None, None, Some(number)] -> (1, number),
+    else -> unreachable("${rule} is a rule this does not know")
+  }
+  Bytes.fromArray(Array.filterMap(Array.range(0, length), (index) ->
+    UInt8.fromInt((factor * index + first) % 256)
+  ))
+}

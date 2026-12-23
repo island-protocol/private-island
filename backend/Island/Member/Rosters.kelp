@@ -1,0 +1,104 @@
+/// The roster that a device goes by, and catching up when it missed some.
+
+import Island.Approval (Approved, CarriedNetwork)
+import Island.Chain
+import Island.Member.Beside (Deciding, Jobs, Outside)
+import Island.Member.Node (Duty, Node)
+import Island.Member.ToHome
+import Island.Network
+import Island.NetworkChange
+import Island.Roster (Member)
+import Island.RosterMessage
+import Island.Wire
+import Lib.Rpc (RpcError)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Log (Log)
+import Std.Time (Instant)
+
+/// Takes the roster of a message, or reads the history when some are missing before it.
+hear[Deciding](Wire.SignedRoster message, Instant now) {
+  version = match try(() -> RosterMessage.decode(message.roster)) {
+    Ok(roster) -> roster.version,
+    Err(_) -> 0
+  }
+  if version > Chain.versionOf(State.get().roster) && !_take(message, now) { catchUp(version) }
+}
+
+/// Reads the history when this version is newer than the roster in force.
+catchUp[State<Node>, Jobs](UInt64 version) {
+  node = State.get()
+  if version > Chain.versionOf(node.roster) && !Beside.isBusy(node, History) { _read() }
+}
+
+/// The members of the roster in force.
+Array<Member> members(Node node) {
+  match node.roster {
+    Some(approved) -> approved.signed.roster.members,
+    None -> []
+  }
+}
+
+/// Whether the roster in force has this device.
+Bool isMember(Node node) {
+  Foldable.any(members(node), (member) -> member.publicKey == node.settings.publicKey)
+}
+
+// Reads on until there are no more, the oldest first.
+_read[State<Node>, Jobs]() {
+  node = State.get()
+  after = Chain.versionOf(node.roster)
+  isMember = node.edge != None
+  Beside.begin(
+    History,
+    () -> _history(after, isMember),
+    (answer, now) -> match answer {
+      Ok(rosters) -> {
+        taken = Functor.map(rosters, (one) -> _take(one, now))
+        if !Array.isEmpty(taken) && Foldable.all(taken, (isTaken) -> isTaken) { _read() }
+      },
+      Err(error) -> Log.warning("the roster was not read: ${Rpc.errorMessage(error)}", [])
+    }
+  )
+}
+
+// Home's, or the edge's for a member that does not reach home.
+Result<RpcError, Array<Wire.SignedRoster>> _history[Outside](UInt64 after, Bool isMember) {
+  match Outside.homeHistory(after) {
+    Err(_) if isMember -> Outside.edgeHistory(after),
+    else answer -> answer
+  }
+}
+
+// Whether the roster is in force now. A device that it admits can pair with home from now on.
+Bool _take[State<Node>, Jobs, Log](Wire.SignedRoster message, Instant now) {
+  node = State.get()
+  match try(() -> Chain.take(node.settings.trust, node.roster, message)) {
+    Ok(approved) -> {
+      version = approved.signed.roster.version
+      if version != Chain.versionOf(node.roster) {
+        Log.info("roster version ${version} accepted", [])
+      }
+      State.update((current) ->
+        Node(...current, roster = Some(approved), moved = _movedTo(node, approved))
+      )
+      if !isMember(node) && isMember(State.get()) { ToHome.tryAgain(now) }
+      True
+    },
+    Err(reason) -> {
+      Log.debug("a roster does not follow the one in force: ${reason}", [])
+      False
+    }
+  }
+}
+
+// The descriptor that the roster names, when it says something else than the one of this device.
+Option<Bytes> _movedTo(Node node, Approved approved) {
+  match (node.settings.network, approved.network) {
+    (Some(own), Some(CarriedNetwork(bytes, ...))) -> match try(() -> Network.decode(bytes)) {
+      Ok(named) if !NetworkChange.isSame(own, named) -> Some(bytes),
+      else -> None
+    },
+    else -> None
+  }
+}

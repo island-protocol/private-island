@@ -1,0 +1,413 @@
+/// What the coordinator promises, as the protocol's SPEC.md and docs/reactive.md
+/// state it. Every call here is a real message with a real proof.
+
+import Island.Approval (SignedRoster)
+import Island.Calls (Delivery, Origin, Ticket, Told)
+import Island.Code
+import Island.Coordinator.Edge (Edge, Enrolled)
+import Island.Coordinator.Step (News)
+import Island.Coordinator.TestEdge
+import Island.EdgeLink
+import Island.Roster (Roster)
+import Island.RosterChange
+import Island.RosterMessage
+import Island.Sealed (Purpose)
+import Island.Serving (Event)
+import Island.TestKeys
+import Island.Wire
+import Lib.Ip (Endpoint)
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Protobuf (ProtobufError)
+import Lib.Rpc (Status)
+import Lib.Sealing
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Map
+import Std.Time
+
+// Joining
+
+anInvitedDeviceGetsAnAddressAndALink[Test, Go]() {
+  (own, kem) = MlKem.oneTime()
+  TestEdge.on(TestEdge.joinedBy([]), () -> {
+    said = secretsOf(20, "Ada's phone", invited(""))
+    (shared, request) = sealed(Wire.EnrolSecrets(...said, kemPublicKey = kem))
+    told = TestEdge.calls(0, abroad, 2, Wire.enrolmentEnrol.path, request)
+    Wire.EnrolResponse(sealed = reply) = TestKeys.found(TestEdge.answer(told, 2))
+    membership = membershipIn(TestKeys.found(Sealed.open([shared], EnrolReply, reply)))
+    Test.assertEqual(TestKeys.ip(10), membership.address)
+    // The device works out the same key for its link, from the secret in the answer.
+    base = Functor.map(MlKem.open(own, membership.kemCiphertext), EdgeLink.baseOf)
+    device = TestKeys.found(Map.get(State.get().enrolled, TestKeys.publicKey(20)))
+    Test.assert(Some(device.base) == base && device.key == device.base)
+  })
+}
+
+anInvitationAdmitsOneDevice[Test, Go]() {
+  TestEdge.on(TestEdge.joinedBy([]), () -> {
+    by = invited("")
+    Test.assert(TestEdge.isDone(enrol(0, 2, secretsOf(20, "ada", by)), 2))
+    Test.assertEqual(
+      Some(PermissionDenied),
+      TestEdge.refusal(enrol(0, 3, secretsOf(21, "bob", by)), 3)
+    )
+  })
+}
+
+everyRefusalToJoinReadsTheSame[Test, Go]() {
+  TestEdge.on(TestEdge.joinedBy([TestEdge.device(10, "laptop")]), () -> {
+    by = invited("")
+    told = [
+      enrol(0, 2, secretsOf(20, "ada", Wire.Code(code = "wrong"))),
+      enrol(0, 2, secretsOf(20, "ada", Wire.Pin(pin = "0000"))),
+      enrol(0, 2, secretsOf(20, "\n", by)),
+      enrol(0, 2, secretsOf(20, "Laptop", by)),
+      TestEdge.calls(
+        0,
+        abroad,
+        2,
+        Wire.enrolmentEnrol.path,
+        Wire.EnrolRequest(edgeKemCiphertext = Empty.empty(), sealed = Empty.empty())
+      ),
+      TestEdge.calls(
+        0,
+        abroad,
+        2,
+        Wire.enrolmentNetwork.path,
+        Wire.NetworkRequest(token = Empty.empty(), digest = Empty.empty())
+      ),
+      TestEdge.calls(
+        0,
+        abroad,
+        2,
+        Wire.enrolmentRejoin.path,
+        Wire.RejoinRequest(publicKey = "", issuedUnix = 0, proof = Empty.empty())
+      )
+    ]
+    first = TestKeys.found(Array.get(told, 0))
+    Test.assertEqual(Some(PermissionDenied), TestEdge.refusal(first, 2))
+    Test.assertEqual(Array.repeat(first, 7), told)
+  })
+}
+
+anAddressHasTenAttemptsInTenMinutes[Test, Go]() {
+  attempt = (Int second) ->
+    TestEdge.refusal(enrol(second, 1, secretsOf(20, "ada", Wire.Code(code = "wrong"))), 1)
+  TestEdge.on(TestEdge.joinedBy([]), () -> {
+    first = Functor.map(Array.range(0, 10), attempt)
+    Test.assertEqual(Array.repeat(Some(PermissionDenied), 10), first)
+    Test.assertEqual(Some(ResourceExhausted), attempt(599))
+    Test.assertEqual(Some(PermissionDenied), attempt(600))
+  })
+}
+
+aLimitedDeviceLivesWhereItWasDeclared[Test, Go]() {
+  TestEdge.on(TestEdge.joinedBy([]), () -> {
+    Test.assert(TestEdge.isDone(enrol(0, 2, secretsOf(20, "guest", invited("guest"))), 2))
+    Test.assertEqual(
+      [TestKeys.ip(18)],
+      Functor.map(Map.values(State.get().enrolled), (device) -> device.address)
+    )
+    Test.assertEqual(Some(AlreadyExists), TestEdge.refusal(invite(3, "guest"), 3))
+  })
+}
+
+// Who may ask
+
+aCallWithoutItsProofIsAStrangers[Test, Go]() {
+  (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
+  path = Wire.islandMembers.path
+  asking = (Enrolled who, Int made) -> {
+    proof = EdgeLink.callHeader(who.base, path, TestEdge.later(made))
+    TestEdge.on(island([ada, bob]), () -> TestEdge.refusal(
+      TestEdge.calls(
+        0,
+        Network(from = Endpoint(ip = ada.address, port = 40000), proof),
+        1,
+        path,
+        Wire.MembersRequest
+      ),
+      1
+    ))
+  }
+  Test.assertEqual(None, asking(ada, -120))
+  Test.assertEqual(Some(PermissionDenied), asking(ada, -121))
+  // Bob proves himself at Ada's address.
+  Test.assertEqual(Some(PermissionDenied), asking(bob, 0))
+}
+
+aDeviceThatWaitsSeesItselfAlone[Test, Go]() {
+  (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
+  TestEdge.on(approving([ada], [ada, bob]), () -> {
+    listed = TestEdge.asks(0, bob, 1, Wire.islandMembers, Wire.MembersRequest)
+    Wire.MembersResponse(members, roster, ...) = TestKeys.found(TestEdge.answer(listed, 1))
+    Test.assertEqual([TestKeys.name("bob")], Functor.map(members, (member) -> member.name))
+    Test.assertEqual(None, roster)
+    Test.assertEqual(
+      [Wire.WatchMembersResponse(neighbours = [], roster = None, offers = [], directory = None)],
+      TestEdge.shown(TestEdge.watches(0, bob, 2), 2)
+    )
+    Test.assertEqual(Some(PermissionDenied), TestEdge.refusal(offers(0, bob, 3, ada.publicKey), 3))
+  })
+}
+
+// Keys of the links to the edge
+
+aRotationTakesEffectOnceItIsConfirmed[Test, Go]() {
+  ada = TestEdge.device(10, "ada")
+  TestEdge.on(island([ada]), () -> {
+    (number, next) = rotated(ada)
+    Test.assert(keyOf(ada) == ada.key)
+    Test.assertEqual(Some(FailedPrecondition), TestEdge.refusal(confirms(0, ada, number + 1), 2))
+    Test.assert(TestEdge.isDone(confirms(60, ada, number), 2) && keyOf(ada) == next)
+    // The answer was lost, and the device asks again.
+    Test.assert(TestEdge.isDone(confirms(61, ada, number), 2) && keyOf(ada) == next)
+  })
+}
+
+aRotationIsForgottenAfterAMinute[Test, Go]() {
+  ada = TestEdge.device(10, "ada")
+  TestEdge.on(island([ada]), () -> {
+    (number, _) = rotated(ada)
+    Test.assertEqual(Some(FailedPrecondition), TestEdge.refusal(confirms(61, ada, number), 2))
+    Test.assert(keyOf(ada) == ada.key)
+  })
+}
+
+aRejoinPutsTheLinkOnItsBaseKeyOnce[Test, Go]() {
+  ada = Enrolled(...TestEdge.device(10, "ada"), key = TestKeys.sharedKey(99))
+  rejoin = EdgeLink.rejoin(ada.base, ada.publicKey, TestEdge.later(5), None)
+  request = Wire.RejoinRequest(
+    publicKey = X25519.format(ada.publicKey),
+    issuedUnix = Time.toUnix(rejoin.issued),
+    proof = rejoin.proof
+  )
+  rejoins = (Int second) -> TestEdge.calls(second, abroad, 1, Wire.enrolmentRejoin.path, request)
+  TestEdge.on(island([ada]), () -> {
+    Test.assert(TestEdge.isDone(rejoins(5), 1) && keyOf(ada) == ada.base)
+    Test.assertEqual(Some(PermissionDenied), TestEdge.refusal(rejoins(6), 1))
+  })
+}
+
+aLinkSilentForTenMinutesGoesBackToItsBaseKey[Test, Go]() {
+  ada = Enrolled(...TestEdge.device(10, "ada"), key = TestKeys.sharedKey(99))
+  peers = TestEdge.looked([(ada, Some(TestEdge.later(100)))])
+  TestEdge.on(island([ada]), () -> {
+    _ = TestEdge.happens(700, peers)
+    Test.assert(keyOf(ada) == ada.key)
+    _ = TestEdge.happens(701, peers)
+    Test.assert(keyOf(ada) == ada.base)
+  })
+}
+
+// Pair offers
+
+anOfferGoesToItsPeerAndTheAnswerBack[Test, Go]() {
+  (ada, bob, eve) =
+    (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"), TestEdge.device(12, "eve"))
+  TestEdge.on(island([ada, bob, eve]), () -> {
+    _ = TestEdge.watches(0, bob, 1)
+    _ = TestEdge.happens(0, Taken(Ticket(1)))
+    shown = Monad.flatMap(TestEdge.shown(offers(0, ada, 2, bob.publicKey), 1), (one) -> one.offers)
+    offer = TestKeys.found(Array.get(shown, 0))
+    Test.assertEqual((1, X25519.format(ada.publicKey)), (Array.length(shown), offer.fromKey))
+    reply = Wire.AnswerRequest(
+      offer = offer.offer,
+      kemCiphertext = Bytes.fromArray(Array.repeat(7, 1088)),
+      proof = Bytes.fromString("proof"),
+      ed25519Signature = Empty.empty(),
+      mlDsaSignature = Empty.empty()
+    )
+    meddled = TestEdge.asks(0, eve, 3, Wire.islandAnswer, reply)
+    Test.assertEqual(Some(NotFound), TestEdge.refusal(meddled, 3))
+    answered = TestEdge.asks(0, bob, 4, Wire.islandAnswer, reply)
+    Test.assert(TestEdge.isDone(answered, 2) && TestEdge.isDone(answered, 4))
+  })
+}
+
+anOfferWaitsTenSeconds[Test, Go]() {
+  (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
+  TestEdge.on(island([ada, bob]), () -> {
+    _ = offers(0, ada, 1, bob.publicKey)
+    Test.assertEqual(None, TestEdge.refusal(TestEdge.happens(9, Happened(Looked([]))), 1))
+    Test.assertEqual(
+      Some(Unavailable),
+      TestEdge.refusal(TestEdge.happens(10, Happened(Looked([]))), 1)
+    )
+  })
+}
+
+aLimitedMemberPairsWithHomeAlone[Test, Go]() {
+  (ada, guest) = (TestEdge.device(10, "ada"), TestEdge.device(18, "guest"))
+  TestEdge.on(island([ada, guest]), () -> {
+    pairing = (Enrolled from, PublicKey to) -> TestEdge.refusal(offers(0, from, 1, to), 1)
+    Test.assertEqual(Some(PermissionDenied), pairing(guest, ada.publicKey))
+    Test.assertEqual(Some(PermissionDenied), pairing(ada, guest.publicKey))
+    Test.assertEqual(None, pairing(guest, State.get().settings.hubKey))
+    shown = TestEdge.shown(TestEdge.watches(0, guest, 2), 2)
+    Test.assertEqual([[]], Functor.map(shown, (one) -> one.neighbours))
+  })
+}
+
+// Rosters
+
+aSignedRosterRemovesAMember[Test, Go]() {
+  (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
+  TestEdge.on(island([ada, bob]), () -> {
+    _ = TestEdge.watches(0, bob, 1)
+    without = Roster(...nextRoster(), members = [TestEdge.admitted(ada)])
+    signed = TestEdge.signed(without, [TestEdge.laptop])
+    told = TestEdge.homeAsks(0, 2, Wire.islandSign, message(signed))
+    Test.assert(TestEdge.isDone(told, 2) && Array.contains(told, (Ticket(1), Over)))
+    Test.assertEqual([ada.publicKey], Map.keys(State.get().enrolled))
+  })
+}
+
+aChangeOfKeysWaitsForASecondDevice[Test, Go]() {
+  ada = TestEdge.device(10, "ada")
+  signs = (Int ticket, SignedRoster signed) ->
+    TestEdge.asks(0, ada, ticket, Wire.islandSign, message(signed))
+  TestEdge.on(island([ada]), () -> {
+    fewer = Roster(...nextRoster(), lockKeys = [TestEdge.laptop.key])
+    once = TestEdge.signed(fewer, [TestEdge.laptop])
+    Test.assertEqual(Some(FailedPrecondition), TestEdge.refusal(signs(1, once), 1))
+    Test.assertEqual(Some(once), State.get().proposal)
+    twice = TestEdge.signed(fewer, [TestEdge.laptop, TestEdge.phone])
+    Test.assert(TestEdge.isDone(signs(2, twice), 2))
+    Test.assertEqual(None, State.get().proposal)
+  })
+}
+
+// Streams
+
+aStreamSpeaksOnNewsAndOtherwiseEvery25Seconds[Test, Go]() {
+  ada = TestEdge.device(10, "ada")
+  said = (Array<Told> told) -> Array.length(TestEdge.shown(told, 1))
+  TestEdge.on(island([ada]), () -> {
+    Test.assertEqual(1, said(TestEdge.watches(0, ada, 1)))
+    _ = TestEdge.happens(0, Taken(Ticket(1)))
+    Test.assertEqual(0, said(TestEdge.happens(24, Happened(Looked([])))))
+    Test.assertEqual(1, said(TestEdge.happens(25, Happened(Looked([])))))
+    // The caller is slow: nothing more until it has taken the last one.
+    directory = Wire.SignedDirectory(
+      directory = Bytes.fromString("directory"),
+      ed25519Signature = Empty.empty(),
+      mlDsaSignature = Empty.empty()
+    )
+    published = Wire.PublishRequest(directory = Some(directory))
+    Test.assertEqual(0, said(TestEdge.homeAsks(26, 2, Wire.islandPublish, published)))
+    Test.assertEqual(
+      [Some(directory)],
+      Functor.map(TestEdge.shown(TestEdge.happens(26, Taken(Ticket(1))), 1), (one) -> one.directory)
+    )
+  })
+}
+
+aNewStreamTakesThePlaceOfTheOld[Test, Go]() {
+  ada = TestEdge.device(10, "ada")
+  TestEdge.on(island([ada]), () -> {
+    _ = TestEdge.watches(0, ada, 1)
+    Test.assert(Array.contains(TestEdge.watches(0, ada, 2), (Ticket(1), Over)))
+  })
+}
+
+// What the tests above do more than once
+
+Origin abroad =
+  Network(from = Endpoint(ip = TestKeys.found(Ip.parse("198.51.100.7")), port = 40000), proof = "")
+
+/// An island whose only roster has exactly the devices that joined.
+Edge island[Go](Array<Enrolled> devices) {
+  approving(devices, devices)
+}
+
+/// An edge where `joined` have joined, and the first roster has the members.
+Edge approving[Go](Array<Enrolled> members, Array<Enrolled> joined) {
+  signed = TestEdge.signed(TestEdge.firstRoster(members), [TestEdge.laptop])
+  (_, edge) = runState(TestEdge.joinedBy(joined), () ->
+    TestEdge.homeAsks(0, 0, Wire.islandSign, message(signed))
+  )
+  edge
+}
+
+Roster nextRoster[State<Edge>]() {
+  RosterChange.next(TestKeys.found(State.get().approved))
+}
+
+Wire.SignRequest message(SignedRoster signed) {
+  Wire.SignRequest(roster = Some(RosterMessage.toWire(signed)))
+}
+
+Array<Told> invite[State<Edge>, Go](Int ticket, String slot) {
+  request = Wire.InviteRequest(pin = False, address = "", slot)
+  TestEdge.calls(0, OwnSocket, ticket, Wire.islandInvite.path, request)
+}
+
+/// An invitation from the edge's own command line, for the limited device when it names one.
+Wire.Invitation invited[State<Edge>, Go](String slot) {
+  Wire.InviteResponse(code, ...) = TestKeys.found(TestEdge.answer(invite(1, slot), 1))
+  Wire.Code(code)
+}
+
+/// What a joining device with this number says.
+Wire.EnrolSecrets secretsOf[Go](Int number, String name, Wire.Invitation invitation) {
+  (_, kem) = MlKem.oneTime()
+  Wire.EnrolSecrets(
+    invitation = Some(invitation),
+    name,
+    publicKey = TestKeys.publicKey(number),
+    kemPublicKey = kem
+  )
+}
+
+/// Seals it to the edge's key: the secret that seals the answer too, and the request.
+(Key, Wire.EnrolRequest) sealed[State<Edge>, Go](Wire.EnrolSecrets secrets) {
+  made = MlKem.encapsulate(MlKem.publicOf(State.get().settings.kem))
+  bytes = Protobuf.encode(secrets)
+  seal = Sealed.seal([made.secret], EnrolRequest, Sealing.random(), bytes)
+  (made.secret, Wire.EnrolRequest(edgeKemCiphertext = made.ciphertext, sealed = seal))
+}
+
+Array<Told> enrol[State<Edge>, Go](Int second, Int ticket, Wire.EnrolSecrets secrets) {
+  (_, request) = sealed(secrets)
+  TestEdge.calls(second, abroad, ticket, Wire.enrolmentEnrol.path, request)
+}
+
+Wire.Membership membershipIn(Bytes message) {
+  match try(() -> Protobuf.decode(message)) {
+    Ok(membership) -> membership,
+    Err(error) -> unreachable(Protobuf.errorMessage(error))
+  }
+}
+
+/// Agrees a next key for the device's link, `(number, key)`.
+(UInt64, Key) rotated[State<Edge>, Go](Enrolled device) {
+  (own, kem) = MlKem.oneTime()
+  request = Wire.RotateRequest(kemPublicKey = kem)
+  told = TestEdge.asks(0, device, 1, Wire.islandRotate, request)
+  Wire.RotateResponse(kemCiphertext, rotation) = TestKeys.found(TestEdge.answer(told, 1))
+  secret = TestKeys.found(MlKem.open(own, kemCiphertext))
+  (rotation, EdgeLink.rotated(device.base, secret))
+}
+
+Array<Told> confirms[State<Edge>, Go](Int second, Enrolled device, UInt64 rotation) {
+  TestEdge.asks(second, device, 2, Wire.islandConfirm, Wire.ConfirmRequest(rotation))
+}
+
+/// The key that the device's link runs on at the edge.
+Key keyOf[State<Edge>](Enrolled device) {
+  TestKeys.found(Map.get(State.get().enrolled, device.publicKey)).key
+}
+
+Array<Told> offers[State<Edge>, Go](Int second, Enrolled from, Int ticket, PublicKey to) {
+  (_, kem) = MlKem.oneTime()
+  request = Wire.PairRequest(
+    peerKey = to,
+    kemPublicKey = kem,
+    proof = Bytes.fromString("proof"),
+    issuedUnix = Time.fromUnix(1)
+  )
+  TestEdge.asks(second, from, ticket, Wire.islandPair, request)
+}

@@ -1,0 +1,92 @@
+/// Who may log in as whom, as the protocol's SPEC.md states it under "SSH by identity".
+
+import Island.Name
+import Island.Roster (Member)
+import Island.SshIdentity (Holder, Issued, NamedMachine, Standing)
+import Island.TestKeys
+import Lib.Ssh (Certificate, Kind, PublicKey)
+import Std.Array
+import Std.Test
+import Std.Time (Instant)
+
+aMemberIsCertifiedAsItsRosterName[Test]() {
+  holders = SshIdentity.holders([], [TestKeys.member(20, "Alice Laptop")])
+  Test.assertEqual([Some(["alice-laptop"])], principals(holders, User))
+  Test.assertEqual([None], principals(holders, Host))
+}
+
+aMachineIsAHostUnderItsNamesAndAddress[Test]() {
+  holders = SshIdentity.holders([machine(2, "server")], [])
+  Test.assertEqual([Some(["server"])], principals(holders, User))
+  Test.assertEqual([Some(["server", "server.island", "10.20.0.2"])], principals(holders, Host))
+  Test.assertEqual(["server", "server.island", "10.20.0.2"], SshIdentity.hosts(holders, "island"))
+}
+
+aMemberNeverTakesAMachinesName[Test]() {
+  holders = SshIdentity.holders(
+    [machine(2, "server")],
+    [TestKeys.member(20, "SERVER"), TestKeys.member(21, "phone")]
+  )
+  named = Functor.map(holders, (holder) -> (Name.formatLabel(holder.name), holder.standing))
+  Test.assertEqual([("server", Machine), ("phone", Device)], named)
+}
+
+leavingOrBeingRenamedRevokes[Test]() {
+  laptop = TestKeys.member(20, "laptop")
+  phone = TestKeys.member(21, "phone")
+  ledger = [issued(1, laptop, day(3)), issued(2, phone, day(3)), issued(3, laptop, day(1))]
+  revoked = (Array<Member> members) ->
+    SshIdentity.revoked(ledger, SshIdentity.holders([], members), "island", day(2))
+  Test.assertEqual([], revoked([laptop, phone]))
+  Test.assertEqual([1], revoked([phone]))
+  renamed = Member(...phone, name = TestKeys.name("tablet"))
+  Test.assertEqual([2], revoked([laptop, renamed]))
+}
+
+aCertificateIsRenewedAtHalfItsLife[Test]() {
+  (validFrom, validUntil) = SshIdentity.validity(day(0))
+  Test.assertEqual((Time.add(day(0), Time.minutes(-5)), day(7)), (validFrom, validUntil))
+  held = Certificate(
+    key = sshKey,
+    serial = 1,
+    kind = User,
+    id = "laptop/1",
+    principals = ["laptop"],
+    validFrom,
+    validUntil,
+    authority = sshKey
+  )
+  due = Array.filter([day(0), day(3), day(4), day(8)], (now) -> SshIdentity.isDue(held, now))
+  Test.assertEqual([day(4), day(8)], due)
+}
+
+NamedMachine machine(Int number, String name) {
+  NamedMachine(
+    key = TestKeys.publicKey(number),
+    name = TestKeys.found(Name.parseLabel(name)),
+    address = TestKeys.ip(number)
+  )
+}
+
+Issued issued(UInt64 serial, Member member, Instant validUntil) {
+  Issued(
+    serial,
+    holder = member.publicKey,
+    kind = User,
+    principals = [Name.formatLabel(Name.labelOf(member.name))],
+    validUntil
+  )
+}
+
+Array<Option<Array<String>>> principals(Array<Holder> holders, Kind kind) {
+  Functor.map(holders, (holder) -> SshIdentity.principals(holder, kind, "island"))
+}
+
+Instant day(Int number) {
+  Time.fromUnix(1795700000 + number * 86400)
+}
+
+// The key of thirty-two ones.
+PublicKey sshKey = TestKeys.found(
+  Ssh.parse("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB")
+)

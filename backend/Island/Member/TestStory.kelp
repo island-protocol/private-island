@@ -1,0 +1,329 @@
+/// Stories for the tests of a member: events happen to it at times of the test's choosing, and the
+/// WireGuard beneath it only remembers. Times are seconds after the start.
+
+import Island.Calls (Told)
+import Island.Listing (Listing, Start)
+import Island.Member.Beside (Jobs, Outside, Route, Secrets, Turn, Work)
+import Island.Member.Node (Duty, EdgePins, Node, Settings, Stream)
+import Island.Member.Peers
+import Island.Member.Step (NodeMethod)
+import Island.Member.TestIsland
+import Island.Pair (Offer)
+import Island.Serving (Event)
+import Island.TestKeys
+import Island.TestWireGuard
+import Island.Wire
+import Lib.Ip (Endpoint)
+import Lib.Key (Key)
+import Lib.MlKem
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (Peer, PeerChange)
+import Lib.X25519
+import Std.Array
+import Std.Chan (Chan)
+import Std.Log (Log)
+import Std.Map (Map)
+import Std.Time (Instant)
+
+/// A device in a story, its WireGuard, which peers were started afresh, and when, and the work that
+/// it has begun.
+type Story(Node node, Array<Peer> peers, Array<(Int, Int)> restarts, Map<Int, Work> works)
+
+/// What others are asked for.
+type Question =
+  | OfDirectory(Array<Endpoint> candidates, Start start)
+  | OfMembers
+  | OfRejoin(Wire.RejoinRequest request)
+  | OfEdgeKey
+  | OfConfirmation(UInt64 number)
+  | OfKey(Route)
+  | OfAnswer(UInt64 number)
+  | OfHomeHistory(UInt64 after)
+  | OfEdgeHistory(UInt64 after)
+
+/// What they say to that.
+type Reply =
+  /// On a stream, which goes on.
+  | DirectoryCame(Wire.SignedDirectory)
+  | MembersCame(Wire.WatchMembersResponse)
+  /// A new key for the link to the edge, under this number.
+  | EdgeKeyCame(UInt64 number)
+  | Agrees(Wire.PairResponse fn[Go](Offer))
+  | HistoryCame(Array<Wire.SignedRoster>)
+  /// Yes, to all that need no other answer.
+  | Done
+  | Failed(RpcError)
+
+Instant start = Time.fromUnix(1795700000)
+
+Instant at(Int second) {
+  Time.add(start, Time.seconds(second))
+}
+
+/// Runs the action on a device that has only just started.
+a of[Go, r](Settings settings, Option<EdgePins> edge, a fn[State<Story>, r]() action) {
+  device = TestIsland.wireGuard(10)
+  story = Story(
+    node = Node.start(settings, edge, device, start),
+    peers = device.peers,
+    restarts = [],
+    works = Empty.empty()
+  )
+  (result, _) = runState(story, action)
+  result
+}
+
+/// Runs the action on member 10 of an island with these other members, which has started, is paired
+/// and has read the roster and the directory.
+a settled[Go, Async, r](Array<(Int, Listing)> others, a fn[State<Story>, r]() action) {
+  of(TestIsland.settings(10), Some(TestIsland.pins(10)), () -> {
+    // Its links have settled when the story begins.
+    comesOnto(-6, ["192.168.7.21"])
+    comesBack(-6, Rejoining, Done)
+    shakes(-6, TestIsland.home)
+    shakes(-6, TestIsland.edge)
+    looks(-5)
+    looks(-1)
+    answers(0, HomeKey, TestIsland.home)
+    shakes(0, TestIsland.home)
+    shakes(0, TestIsland.edge)
+    looks(1)
+    members = [10] ++ Functor.map(others, ((device, _)) -> device)
+    comesBack(
+      1,
+      Following(FromEdge),
+      MembersCame(Wire.WatchMembersResponse(
+        neighbours = [],
+        roster = Some(TestIsland.firstRoster(members)),
+        offers = [],
+        directory = None
+      ))
+    )
+    homeLists(1, others)
+    action()
+  })
+}
+
+/// The event happens, and WireGuard is changed as the device wants it.
+Array<Told> happens[State<Story>, Go](Int second, Event<Turn, NodeMethod> event) {
+  before = State.get()
+  ((told, node), works) = runState(before.works, () ->
+    match Step.step(before.node, at(second), event) {
+      Jobs.start(number, work) -> State.update((all) -> Map.insert(all, number, work)),
+      Jobs.cancel(number) -> State.update((all) -> Map.remove(all, number)),
+      Secrets.secretFor(key) -> MlKem.encapsulate(key),
+      Log.write(_, _, _) -> ()
+    }
+  )
+  changes = Peers.between(before.node, node, before.peers)
+  removed = Array.filterMap(changes, (change) -> match change {
+    RemovePeer(publicKey) -> _numberOf(publicKey),
+    SetPeer(...) -> None
+  })
+  State.update((_) -> Story(
+    node,
+    peers = TestWireGuard.changed(before.peers, changes),
+    restarts = before.restarts ++ Functor.map(removed, (device) -> (second, device)),
+    works
+  ))
+  told
+}
+
+/// The device looks at its WireGuard.
+looks[State<Story>, Go](Int second) {
+  _ = happens(second, Happened(Step.looked(State.get().peers)))
+}
+
+/// It looks once a second, from one time up to another.
+passes[State<Story>, Go](Int from, Int to) {
+  Foldable.forEach(Array.range(from, to), looks)
+}
+
+/// The system says that it is awake again.
+awakes[State<Story>, Go](Int second) {
+  _ = happens(second, Happened(Step.awoke))
+}
+
+/// It is on a network with these addresses now.
+comesOnto[State<Story>, Go](Int second, Array<String> addresses) {
+  held = Functor.map(addresses, (text) -> TestKeys.found(Ip.parse(text)))
+  _ = happens(second, Happened(Step.networkIs(held)))
+}
+
+/// Those who are asked by the work with this duty reply. Nothing happens when there is none.
+comesBack[State<Story>, Go, Async](Int second, Duty duty, Reply reply) {
+  (_, turns) = _done(duty, reply)
+  Foldable.forEach(turns, (turn) -> { _ = happens(second, Happened(turn)) })
+}
+
+/// The other end takes the offer that is out for this duty.
+answers[State<Story>, Go, Async](Int second, Duty duty, Int device) {
+  comesBack(
+    second,
+    duty,
+    Agrees((offer) -> {
+      (response, _) = TestIsland.answerOf(device, offer)
+      response
+    })
+  )
+}
+
+/// What the work with this duty asks others for, one after the other while nobody is there.
+Array<Question> asks[State<Story>, Go, Async](Duty duty) {
+  (questions, _) = _done(duty, Failed(RpcError(status = Unavailable, message = "nobody is there")))
+  questions
+}
+
+// Does the work: what it asks, and the turns that it gives.
+(Array<Question>, Array<Turn>) _done[State<Story>, Go, Async](Duty duty, Reply reply) {
+  story = State.get()
+  given = Chan.make(16)
+  work = Monad.flatMap(Map.get(story.node.busy, duty), (number) -> Map.get(story.works, number))
+  (_, questions) = runState([], () -> Foldable.forEach(work, (Work(run)) ->
+    match run((turn) -> Chan.send(given, turn)) {
+      Outside.watchDirectory(candidates, start, hear) -> {
+        _asked(OfDirectory(candidates, start))
+        match reply {
+          DirectoryCame(signed) -> {
+            hear(signed)
+            abort ()
+          },
+          else -> _said(reply, ())
+        }
+      },
+      Outside.watchMembers(hear) -> {
+        _asked(OfMembers)
+        match reply {
+          MembersCame(message) -> {
+            hear(message)
+            abort ()
+          },
+          else -> _said(reply, ())
+        }
+      },
+      Outside.rejoin(request) -> {
+        _asked(OfRejoin(request))
+        _said(reply, Wire.RejoinResponse)
+      },
+      Outside.rotate(request) -> {
+        _asked(OfEdgeKey)
+        match reply {
+          EdgeKeyCame(number) -> {
+            MlKem.Encapsulated(ciphertext, ...) = MlKem.encapsulate(request.kemPublicKey)
+            Ok(Wire.RotateResponse(kemCiphertext = ciphertext, rotation = number))
+          },
+          else -> _refused(reply)
+        }
+      },
+      Outside.confirm(request) -> {
+        _asked(OfConfirmation(number = request.rotation))
+        _said(reply, Wire.ConfirmResponse)
+      },
+      Outside.pair(offer, route) -> {
+        _asked(OfKey(route))
+        match reply {
+          Agrees(answer) -> Ok(answer(offer)),
+          else -> _refused(reply)
+        }
+      },
+      Outside.answer(request) -> {
+        _asked(OfAnswer(number = request.offer))
+        _said(reply, Wire.AnswerResponse)
+      },
+      Outside.homeHistory(after) -> {
+        _asked(OfHomeHistory(after))
+        _rosters(reply)
+      },
+      Outside.edgeHistory(after) -> {
+        _asked(OfEdgeHistory(after))
+        _rosters(reply)
+      }
+    }
+  ))
+  Chan.close(given)
+  (_, turns) =
+    runState([], () -> Chan.forEach(given, (turn) -> State.update((all) -> all ++ [turn])))
+  (questions, turns)
+}
+
+_asked[State<Array<Question>>](Question question) {
+  State.update((all) -> all ++ [question])
+}
+
+Result<RpcError, a> _said(Reply reply, a answer) {
+  match reply {
+    Done -> Ok(answer),
+    else -> _refused(reply)
+  }
+}
+
+Result<RpcError, a> _refused(Reply reply) {
+  match reply {
+    Failed(error) -> Err(error),
+    else -> unreachable("this is no answer to what is asked")
+  }
+}
+
+Result<RpcError, Array<Wire.SignedRoster>> _rosters(Reply reply) {
+  match reply {
+    HistoryCame(rosters) -> Ok(rosters),
+    else -> _refused(reply)
+  }
+}
+
+/// Home's directory lists these devices.
+homeLists[State<Story>, Go, Async](Int second, Array<(Int, Listing)> devices) {
+  directory = TestIsland.directory(at(second), 1, devices)
+  comesBack(second, Following(FromHome), DirectoryCame(TestIsland.fromHome(directory)))
+}
+
+/// WireGuard has a handshake with the device.
+shakes[State<Story>](Int second, Int device) {
+  State.update((story) -> Story(
+    ...story,
+    peers = Functor.map(story.peers, (peer) ->
+      if peer.publicKey == TestIsland.keyOf(device) {
+        Peer(...peer, handshake = Some(Time.add(at(second), Time.milliseconds(100))))
+      } else {
+        peer
+      }
+    )
+  ))
+}
+
+/// Whether the device has something done elsewhere for this duty.
+Bool isBusy[State<Story>](Duty duty) {
+  Map.contains(State.get().node.busy, duty)
+}
+
+Option<Peer> peer[State<Story>](Int device) {
+  Foldable.find(State.get().peers, (one) -> one.publicKey == TestIsland.keyOf(device))
+}
+
+/// Where WireGuard looks for the device.
+Option<Endpoint> endpoint[State<Story>](Int device) {
+  Monad.flatMap(peer(device), (one) -> one.endpoint)
+}
+
+Option<Key> keyWith[State<Story>](Int device) {
+  Monad.flatMap(peer(device), (one) -> one.presharedKey)
+}
+
+/// Whether the device's address is reached straight.
+Bool isDirect[State<Story>](Int device) {
+  match peer(device) {
+    Some(one) -> one.allowed == [Ip.alone(TestKeys.ip(device))],
+    None -> False
+  }
+}
+
+/// When the peer was started afresh, from this time on.
+Array<Int> restartsOf[State<Story>](Int device, Int from) {
+  Array.filterMap(State.get().restarts, ((second, one)) ->
+    if one == device && second >= from { Some(second) } else { None }
+  )
+}
+
+Option<Int> _numberOf(X25519.PublicKey publicKey) {
+  Foldable.find(Array.range(1, 31), (device) -> TestIsland.keyOf(device) == publicKey)
+}

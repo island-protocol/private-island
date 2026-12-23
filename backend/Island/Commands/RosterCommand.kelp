@@ -1,0 +1,166 @@
+/// `island roster`: shows the roster that home holds, or signs a change to it.
+
+import Island.Approval (Approved, Refusal, Trust)
+import Island.Commands.LockFolder
+import Island.Commands.Operator (Operator)
+import Island.Commands.Signing (Rosters, Signers)
+import Island.Digest (RosterDigest)
+import Island.LockKey (Fingerprint, LockKey, Role)
+import Island.Name (Name)
+import Island.Roster (Member, Roster)
+import Island.RosterChange (ChangeError)
+import Island.Trouble (Trouble)
+import Lib.Hex
+import Lib.X25519 (PublicKey)
+import Std.Array
+
+type Change =
+  | Admit(Member)
+  | Remove(PublicKey)
+  /// The lock key whose public half is in the folder.
+  | TrustLock(String folder, Bool isRecovery)
+  | UntrustLock(Fingerprint)
+  | Rename(PublicKey publicKey, Name name)
+
+/// Shows the roster, and then makes the change when there is one and the operator agrees.
+run[Operator, Rosters, Go, Fail<Trouble>](Trust trust, Signers signers, Option<Change> change) {
+  held = Signing.chain(trust)
+  current = _current(trust, held)
+  Operator.say(
+    "the hub holds roster version ${current.version}, verified from the pinned lock keys"
+  )
+  match held {
+    Some(approved) -> {
+      RosterDigest(digest) = Approval.digestOf(approved.signed)
+      Operator.say("  digest ${Hex.encode(digest)}")
+    },
+    None -> ()
+  }
+  Foldable.forEach(_content(current), (line) -> Operator.say("  ${line}"))
+  Foldable.forEach(change, (wanted) -> _make(trust, signers, held, current, wanted))
+}
+
+_make[Operator, Rosters, Go, Fail<Trouble>](
+  Trust trust,
+  Signers signers,
+  Option<Approved> held,
+  Roster current,
+  Change change
+) {
+  base = match held {
+    Some(approved) -> RosterChange.next(approved),
+    None -> Roster(...current, version = 1)
+  }
+  next = _changed(base, change)
+  Operator.say("this change:")
+  Foldable.forEach(differences(current, next), (line) -> Operator.say("  ${line}"))
+  Signing.confirm()
+  signed = Signing.sign(next, signers)
+  _ = Trouble.saying(Signing.refusalMessage, () -> Approval.approve(trust, held, signed))
+  Signing.deliver(signed)
+  Operator.say("the hub took roster version ${next.version}")
+}
+
+// Before the first roster nobody is a member, and the pinned lock keys are the trusted ones.
+Roster _current(Trust trust, Option<Approved> held) {
+  match held {
+    Some(approved) -> approved.signed.roster,
+    None ->
+      Roster(version = 0, members = [], lockKeys = trust.genesis, previous = None, network = None)
+  }
+}
+
+Roster _changed[Go, Fail<Trouble>](Roster roster, Change change) {
+  match change {
+    Admit(member) -> {
+      if Foldable.any(roster.members, (other) -> other.publicKey == member.publicKey) {
+        Trouble.trouble("this device is already in the roster")
+      }
+      RosterChange.admitting(roster, member)
+    },
+    Remove(publicKey) -> _allowed(() -> RosterChange.removing(roster, publicKey)),
+    Rename(publicKey, name) -> {
+      renamed = _allowed(() -> RosterChange.renaming(roster, publicKey, name))
+      if renamed.members == roster.members { Trouble.trouble("this device already has this name") }
+      renamed
+    },
+    TrustLock(folder, isRecovery) -> {
+      added = LockFolder.read(folder, if isRecovery { Recovery } else { Device })
+      if _isTrusted(roster, LockKey.fingerprintOf(added)) {
+        Trouble.trouble("this lock key is already trusted")
+      }
+      RosterChange.trusting(roster, added)
+    },
+    UntrustLock(fingerprint) -> {
+      if !_isTrusted(roster, fingerprint) {
+        Trouble.trouble("no trusted lock key has this fingerprint")
+      }
+      RosterChange.untrusting(roster, fingerprint)
+    }
+  }
+}
+
+Bool _isTrusted(Roster roster, Fingerprint fingerprint) {
+  Foldable.any(roster.lockKeys, (key) -> LockKey.fingerprintOf(key) == fingerprint)
+}
+
+Roster _allowed[Fail<Trouble>, r](Roster fn[Fail<ChangeError>, r]() change) {
+  Trouble.saying(
+    (error) -> match error {
+      NotAMember(...) -> "this device is not in the roster",
+      LabelInUse(...) -> "another member already has this name"
+    },
+    change
+  )
+}
+
+Array<String> _content(Roster roster) {
+  Functor.map(roster.members, _member) ++ Functor.map(roster.lockKeys, _lockKey)
+}
+
+/// What one roster has and the other has not, a line for each. A member or a lock key that only got
+/// another name is one line.
+Array<String> differences(Roster before, Roster after) {
+  _between(
+    before.members,
+    after.members,
+    _member,
+    (old, new) -> Member(...old, name = new.name) == new,
+    (old, new) -> "member ${old.name} is renamed ${new.name}"
+  ) ++
+    _between(
+      before.lockKeys,
+      after.lockKeys,
+      _lockKey,
+      (old, new) -> LockKey(...old, name = new.name) == new,
+      (old, new) -> "lock key ${old.name} is renamed ${new.name}"
+    )
+}
+
+Array<String> _between[Eq<a>](
+  Array<a> before,
+  Array<a> after,
+  String fn(a) line,
+  Bool fn(a, a) isSameButName,
+  String fn(a, a) renaming
+) {
+  gone = Array.filter(before, (one) -> !Array.contains(after, one))
+  new = Array.filter(after, (one) -> !Array.contains(before, one))
+  renamed = Monad.flatMap(gone, (old) ->
+    Array.filterMap(new, (one) -> if isSameButName(old, one) { Some((old, one)) } else { None })
+  )
+  added = Array.filter(new, (one) -> !Foldable.any(renamed, ((_, other)) -> other == one))
+  removed = Array.filter(gone, (one) -> !Foldable.any(renamed, ((other, _)) -> other == one))
+  Functor.map(renamed, ((old, one)) -> renaming(old, one)) ++
+    Functor.map(added, (one) -> "+ ${line(one)}") ++
+    Functor.map(removed, (one) -> "- ${line(one)}")
+}
+
+String _member(Member member) {
+  "member ${member.name} ${member.address} ${member.publicKey}"
+}
+
+String _lockKey(LockKey key) {
+  role = if key.role == Recovery { " (recovery)" } else { "" }
+  "lock key ${key.name}${role} ${Textual.format(LockKey.fingerprintOf(key))}"
+}

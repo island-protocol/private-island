@@ -1,0 +1,94 @@
+/// `island-agent install`: home's agent on a machine without NixOS.
+
+import Island.Commands.Install (Unit)
+import Island.Commands.Operator (Operator)
+import Island.Commands.ServerOptions
+import Island.Home.Config (Written)
+import Island.Home.Home (Machine)
+import Island.Trouble (Trouble)
+import Lib.Command (Commands)
+import Lib.Flags (Detail)
+import Lib.Ip (Ip)
+import Std.Array
+import Std.Json
+
+type Installing(
+  ServerOptions.ServerOptions server,
+  Option<Ip> coordinator,
+  UInt16 port,
+  UInt16 deliver,
+  String domain,
+  Int rotateEvery,
+  Option<String> edgePskFile,
+  Array<String> sources as "public-address-source",
+  UInt16 hubPort,
+  Option<String> directoryKey
+)
+
+Array<Detail> details =
+  ServerOptions.details ++
+  [
+    Flags.withDefault("private-key-file", "/etc/island/agent.key", "Made when missing"),
+    Flags.about("coordinator", "The edge's island address"),
+    Flags.withDefault("port", "7401", "The coordinator's port for the agent"),
+    Flags.withDefault("deliver", "740", "Where members bring rosters to the hub"),
+    Flags.withDefault("domain", "island", "The domain of the members' names"),
+    Flags.withDefault("rotate-every", "120", "How many `SECONDS` the key to the edge is used"),
+    Flags.about("edge-psk-file", "The `FILE` with the pre-shared key of the edge's peer"),
+    Flags.about(
+      "public-address-source",
+      "The `URL` of a service that answers the hub's public IPv4 address"
+    ),
+    Flags.withDefault("hub-port", "51820", "This machine's public WireGuard port"),
+    Flags.about("directory-key", "The `FINGERPRINT` of the key that signs the directory")
+  ]
+
+/// Two services that belong to different companies, since the agent believes only what both say.
+Array<String> usualSources = ["https://api.ipify.org", "https://ipv4.icanhazip.com"]
+
+Unit unit = Unit(
+  name = "island-agent",
+  description = "Keep the hub's island peers equal to the members",
+  folder = "island-agent",
+  sharedFolder = Some("island-names"),
+  keepsRuntime = True,
+  capabilities = ["CAP_NET_ADMIN", "CAP_NET_BIND_SERVICE"],
+  memoryMax = Some("512M"),
+  config = "/etc/island/agent.json"
+)
+
+run[Operator, Commands, Go, Fail<Trouble>](Installing installing) {
+  Install.install(unit, Json.encode(configuration(installing)), installing.server.runtime)
+}
+
+/// The configuration that the options say, with what is missing asked of the operator.
+Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
+  server = installing.server
+  Written(
+    ...ServerOptions.settle(server),
+    coordinator = Install.needed("coordinator", installing.coordinator),
+    port = installing.port,
+    deliver = installing.deliver,
+    machines = Functor.map(server.machines, (one) -> Machine(...one, name = None)),
+    hubAddress = Install.needed("hub-address", server.hubAddress),
+    names = "/var/lib/island-names/members",
+    domain = installing.domain,
+    rotateEvery = installing.rotateEvery,
+    edgeKeyFile = installing.edgePskFile,
+    edge = Machine(
+      publicKey = Install.needed("edge-key", server.edgeKey),
+      address = Install.needed("edge-address", server.edgeAddress),
+      name = None
+    ),
+    state = "/var/lib/island-agent",
+    publicAddressSources =
+      if Array.isEmpty(installing.sources) { usualSources } else { installing.sources },
+    hubPort = installing.hubPort,
+    directoryKey = installing.directoryKey,
+    prefix = Functor.map(server.tunnelAddress, Ip.bits),
+    services = None,
+    limited = None,
+    name = None,
+    drain = None
+  )
+}

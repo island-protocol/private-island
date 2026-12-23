@@ -1,0 +1,74 @@
+/// Finding the address at which a neighbour answers.
+///
+/// A member tries the neighbour's endpoints one after the other, ten seconds each: first the
+/// candidates on a network it is on itself, then where home sees the neighbour, then the rest. After
+/// the last it rests on the public endpoint for two minutes and starts again. A handshake ends the
+/// search, and the endpoint stays as WireGuard has it.
+
+import Island.Candidates
+import Lib.Ip (Endpoint, Ip)
+import Std.Array
+import Std.Set
+import Std.Time (Duration, Instant)
+
+/// What to try, in order, and where to rest afterwards.
+type Ladder(Array<Endpoint> rungs, Endpoint rest)
+
+/// A search under way: the rung being tried comes first in `left`, and none are left while resting.
+type Trial(Ladder ladder, Array<Endpoint> left, Instant since)
+
+Duration perRung = Time.seconds(10)
+
+Duration resting = Time.minutes(2)
+
+/// The ladder to a neighbour for a device that holds the addresses `own`, `None` when there is
+/// nothing to try. `seen` is where home sees the neighbour, `reported` what it said of itself.
+Option<Ladder> to(Array<Ip> own, Option<Endpoint> seen, Array<Endpoint> reported) {
+  public = Monad.flatMap(seen, (endpoint) -> Candidates.usableSighting(endpoint, reported))
+  // An address the device holds itself, such as a container bridge's, leads back to it.
+  theirs = Array.filter(reported, (candidate) -> !Array.contains(own, candidate.ip))
+  isClose = (Endpoint candidate) -> Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip))
+  close = Array.filter(theirs, isClose)
+  far = Array.filter(theirs, (candidate) -> !isClose(candidate))
+  between = match public {
+    Some(endpoint) -> [endpoint],
+    None -> []
+  }
+  rungs = Set.toArray(Set.fromArray(close ++ between ++ far))
+  match rungs {
+    [first, ...] -> Some(Ladder(rungs, rest = getOr(public, first))),
+    [] -> None
+  }
+}
+
+Trial start(Ladder ladder, Instant now) {
+  Trial(ladder, left = ladder.rungs, since = now)
+}
+
+/// The search as it stands now, while the neighbour does not answer. It starts again when there is
+/// another ladder.
+Trial climb(Trial trial, Ladder ladder, Instant now) {
+  if trial.ladder != ladder {
+    start(ladder, now)
+  } else if now < deadline(trial) {
+    trial
+  } else {
+    match trial.left {
+      [_, ...left] -> Trial(ladder, left, since = now),
+      [] -> start(ladder, now)
+    }
+  }
+}
+
+/// When the search moves on by itself.
+Instant deadline(Trial trial) {
+  Time.add(trial.since, if Array.isEmpty(trial.left) { resting } else { perRung })
+}
+
+/// Where to look for the neighbour now.
+Endpoint target(Trial trial) {
+  match trial.left {
+    [rung, ...] -> rung,
+    [] -> trial.ladder.rest
+  }
+}

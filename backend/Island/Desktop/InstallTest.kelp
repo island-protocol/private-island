@@ -1,0 +1,40 @@
+/// What the helper may do on a machine, as its unit and its polkit action say.
+
+import Island.Desktop.Install
+import Island.Desktop.Policy
+import Std.Array
+import Std.String
+
+theHelperMayChangeTheNetworkAndNothingElse[Test]() {
+  lines = String.lines(Install.unitText("/usr/local/bin/island"))
+  Foldable.forEach(
+    [
+      "ExecStart=/usr/local/bin/island tunneld run --group island",
+      "Group=island",
+      "CapabilityBoundingSet=CAP_NET_ADMIN",
+      "AmbientCapabilities=CAP_NET_ADMIN",
+      "NoNewPrivileges=true",
+      "ProtectSystem=strict",
+      "UMask=0077",
+      "RuntimeDirectory=island",
+      "RuntimeDirectoryMode=0750",
+      "StateDirectory=island-tunnel",
+      "StateDirectoryMode=0700"
+    ],
+    (line) -> Test.assertEqual((line, True), (line, Array.contains(lines, line)))
+  )
+}
+
+theHelperSeesTheProcessesThatAsk[Test]() {
+  Test.assert(!String.contains(Install.unitText("/usr/local/bin/island"), "ProtectProc"))
+}
+
+// `auth_self` is the user's own password. Nothing is remembered, or a second change would be signed
+// without a question.
+everySignatureAsksItsOwnUser[Test]() {
+  Foldable.forEach(["allow_any", "allow_inactive", "allow_active"], (who) ->
+    Test.assert(String.contains(Policy.text, "<${who}>auth_self</${who}>"))
+  )
+  Test.assert(!String.contains(Policy.text, "keep"))
+  Test.assert(String.contains(Policy.text, "<message>$(reason)</message>"))
+}

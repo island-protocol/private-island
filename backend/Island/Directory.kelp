@@ -1,0 +1,76 @@
+/// What home tells about where everybody is. Home signs it, so a device believes it whoever brings
+/// it, for five minutes.
+
+import Island.Digest (RosterDigest)
+import Island.Limited
+import Island.Links
+import Island.Listing (Listing)
+import Lib.Ip (Endpoint, Ip)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Set (Set)
+import Std.Time (Duration, Instant)
+
+type Directory(
+  Instant issued,
+  /// The devices with a live link to home, and where they are.
+  Array<Seen> seen,
+  /// When home last had a handshake with each device, alive or not.
+  Array<Heard> heard,
+  UInt64 rosterVersion,
+  Option<RosterDigest> roster,
+  /// Home's public endpoint, `None` while home does not know it.
+  Option<Endpoint> home,
+  /// Home's addresses on its own networks.
+  Array<Endpoint> homeCandidates,
+  String homeName,
+  Array<Service> services,
+  Option<LogDrain> logDrain
+)
+
+type Seen(PublicKey publicKey, Listing listing)
+
+type Heard(PublicKey publicKey, Option<Instant> handshake)
+
+/// Something a device can open, on the member or machine at the address.
+type Service(Ip address, String name, String url)
+
+/// Where devices send their logs, and the keys to seal them to.
+type LogDrain(String url, Bytes x25519, Bytes kem)
+
+/// Who reads the directory, and what decides which parts it is shown.
+type Reader(PublicKey publicKey, PublicKey hub, Set<PublicKey> limited)
+
+/// How long a device goes by a directory.
+Duration lifetime = Time.minutes(5)
+
+/// The directory as the reader is shown it: with no device that it may not pair with.
+Directory shownTo(Reader reader, Directory directory) {
+  Reader(publicKey, hub, limited) = reader
+  seen = Limited.visibleTo(publicKey, limited, hub, directory.seen, (one) -> one.publicKey)
+  Directory(...directory, seen)
+}
+
+/// Whether the reader should be sent the directory of now, given the one it was sent last. A
+/// handshake is news only when it brings a link to life, and its absence when it ends one.
+Bool isNews(Reader reader, Directory last, Directory current) {
+  _told(reader, last) != _told(reader, current)
+}
+
+/// Whether a device still goes by the directory.
+Bool isCurrent(Directory directory, Instant now) {
+  now < Time.add(directory.issued, lifetime) && directory.issued < Time.add(now, lifetime)
+}
+
+// What matters of a directory: without its time, and with only which links were alive then.
+Directory _told(Reader reader, Directory directory) {
+  Reader(publicKey, hub, limited) = reader
+  heard = Limited.visibleTo(publicKey, limited, hub, directory.heard, (one) -> one.publicKey)
+  alive = Array.filter(heard, (one) -> Links.isFresh(one.handshake, directory.issued))
+  Directory(
+    ...shownTo(reader, directory),
+    issued = Time.fromUnix(0),
+    heard = Functor.map(alive, (one) -> Heard(...one, handshake = None))
+  )
+}

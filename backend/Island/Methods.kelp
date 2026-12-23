@@ -1,0 +1,113 @@
+/// The methods of the protocol that a server answers, as a table: the messages of each, who may
+/// call it, and the function that answers.
+
+import Island.Calls (Call, Callers, Delivery)
+import Lib.Protobuf (Described, Message, ProtobufError)
+import Lib.Rpc (RpcError, Status, Streaming, Unary)
+import Lib.Rpc.Server (Route)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.String
+
+/// `identity` says who calls, `standing` what they are to the server, and `r` what else answering
+/// takes.
+type Method<identity, standing, r>(
+  String path,
+  Kind kind,
+  Array<standing> callers,
+  /// Reads the request and does what it asks.
+  fn[Callers, Fail<RpcError>, r](Call<identity>, Bytes) answer
+)
+
+/// How a method is answered: the route for it, around what takes the bytes of a request and gives
+/// those of the answer.
+type Kind =
+  | Once(Route<Serving> fn(Bytes fn[Go, Async, Fail<RpcError>, Serving](Server.Call, Bytes)))
+  | InTurn(Route<Serving> fn(ByTurns))
+
+/// Answers a stream: it is given what sends one message.
+type ByTurns = fn[Go, Async, Fail<RpcError>, Serving](
+  Server.Call,
+  Bytes,
+  fn[Go, Async, Fail<RpcError>](Bytes)
+)
+
+/// What `Island.Serving` gives its routes: the number of the next ticket.
+type Serving = [State<Int>]
+
+/// A method that is answered at once.
+Method<identity, standing, r> unary[Message<q>, Described<q>, Message<a>, Described<a>](
+  Unary<q, a> method,
+  Array<standing> callers,
+  a fn[Callers, Fail<RpcError>, r](Call<identity>, q) answer
+) {
+  later(method, callers, (call, request) ->
+    Callers.tell(call.ticket, Answered(Ok(Protobuf.encode(answer(call, request)))))
+  )
+}
+
+/// A method whose answer comes when something else happens. `begin` keeps the ticket.
+Method<identity, standing, r> later[Message<q>, Described<q>, Described<a>](
+  Unary<q, a> method,
+  Array<standing> callers,
+  fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
+) {
+  _method(method.path, Once((serve) -> Server.unaryBytes(method, serve)), callers, begin)
+}
+
+/// A method that is answered with a stream. `open` keeps the ticket.
+Method<identity, standing, r> stream[Message<q>, Described<q>, Described<a>](
+  Streaming<q, a> method,
+  Array<standing> callers,
+  fn[Callers, Fail<RpcError>, r](Call<identity>, q) open
+) {
+  _method(method.path, InTurn((serve) -> Server.streamingBytes(method, serve)), callers, open)
+}
+
+/// Answers a call, or refuses it to who may not make it. Gives the refusal, for the log. What a call
+/// changed before it was refused stays.
+Option<RpcError> answer[Eq<standing>, Callers, r](
+  Method<identity, standing, r> method,
+  Call<identity> call,
+  standing caller,
+  Bytes request
+) {
+  outcome = try(() -> {
+    if !Array.contains(method.callers, caller) {
+      Calls.refuse(PermissionDenied, "this call is for approved island members")
+    }
+    method.answer(call, request)
+  })
+  match outcome {
+    Ok(()) -> None,
+    Err(refusal) -> {
+      Callers.tell(call.ticket, Answered(Err(refusal)))
+      Some(refusal)
+    }
+  }
+}
+
+/// What the protocol calls it, without its service: `History`.
+String nameOf(Method<identity, standing, r> method) {
+  getOr(Array.last(String.split(method.path, "/")), method.path)
+}
+
+Method<identity, standing, r> _method[Message<q>](
+  String path,
+  Kind kind,
+  Array<standing> callers,
+  fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
+) {
+  Method(
+    path,
+    kind,
+    callers,
+    answer = (call, bytes) -> begin(
+      call,
+      mapError(
+        (error) -> RpcError(status = InvalidArgument, message = Protobuf.errorMessage(error)),
+        () -> Protobuf.decode(bytes)
+      )
+    )
+  )
+}

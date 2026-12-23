@@ -1,0 +1,112 @@
+/// Work that takes long runs beside the owner of the state, and carries what the owner does with its
+/// result. So a call and what follows from its answer stand in one place, and the owner never waits.
+
+import Island.Listing (Start)
+import Island.Member.Node (Duty, Node)
+import Island.Pair (Offer)
+import Island.Wire
+import Lib.Ip (Endpoint, Ip)
+import Lib.MlKem (Encapsulated)
+import Lib.Rpc (RpcError)
+import Std.Log (Log)
+import Std.Map
+import Std.Time (Instant)
+
+/// Something that happens to the device: what the owner does about it, at the moment it gets to it.
+type Turn(fn[Deciding](Instant))
+
+/// Work beside the owner, which gives the owner a turn for each result.
+type Work(fn[Go, Async, Outside](fn[Async](Turn)))
+
+/// What deciding takes.
+type Deciding = [State<Node>, Jobs, Secrets, Log]
+
+/// Starts and ends work, once all that follows from a turn is in the kernel.
+effect Jobs {
+  start(Int number, Work work),
+  cancel(Int number)
+}
+
+effect Secrets {
+  /// A new secret for the owner of the key, and what tells it to them.
+  Encapsulated secretFor(MlKem.PublicKey key)
+}
+
+/// How an offer reaches its other end.
+type Route =
+  /// Over the link to home.
+  | ToHome
+  /// To the machine at this address of the island.
+  | ToMachine(Ip)
+  | ThroughEdge
+
+/// Everybody whom a device asks for something: home, the edge, and the machines.
+effect Outside {
+  /// Runs the action on each directory that home sends, until the stream ends.
+  Result<RpcError, ()> watchDirectory(
+    Array<Endpoint> candidates,
+    Start start,
+    fn[Async](Wire.SignedDirectory) hear
+  ),
+  Result<RpcError, ()> watchMembers(fn[Async](Wire.WatchMembersResponse) hear),
+  Result<RpcError, Wire.RejoinResponse> rejoin(Wire.RejoinRequest request),
+  Result<RpcError, Wire.RotateResponse> rotate(Wire.RotateRequest request),
+  Result<RpcError, Wire.ConfirmResponse> confirm(Wire.ConfirmRequest request),
+  Result<RpcError, Wire.PairResponse> pair(Offer offer, Route route),
+  Result<RpcError, Wire.AnswerResponse> answer(Wire.AnswerRequest request),
+  /// The rosters after a version, from home or from the edge.
+  Result<RpcError, Array<Wire.SignedRoster>> homeHistory(UInt64 after),
+  Result<RpcError, Array<Wire.SignedRoster>> edgeHistory(UInt64 after)
+}
+
+/// Does the work beside, in place of any other with this duty, and then this with its result.
+begin[State<Node>, Jobs](
+  Duty duty,
+  a fn[Go, Async, Outside]() work,
+  fn[Deciding](a, Instant) then
+) {
+  follow(duty, (fn[Async](()) _) -> work(), (_, _) -> (), then)
+}
+
+/// The same for work that has something to say as it goes: `hear` gets that.
+follow[State<Node>, Jobs](
+  Duty duty,
+  b fn[Go, Async, Outside](fn[Async](a)) work,
+  fn[Deciding](a, Instant) hear,
+  fn[Deciding](b, Instant) then
+) {
+  stop(duty)
+  number = State.get().lastWork + 1
+  State.update((node) ->
+    Node(...node, busy = Map.insert(node.busy, duty, number), lastWork = number)
+  )
+  // Of work that was ended, a turn may still be on its way.
+  counts = (Node node) -> Map.get(node.busy, duty) == Some(number)
+  Jobs.start(
+    number,
+    Work((give) -> {
+      result = work((said) -> give(Turn((now) -> if counts(State.get()) { hear(said, now) })))
+      give(Turn((now) ->
+        if counts(State.get()) {
+          _forget(duty)
+          then(result, now)
+        }
+      ))
+    })
+  )
+}
+
+/// Ends the work with this duty. Whatever comes back from it is not heard.
+stop[State<Node>, Jobs](Duty duty) {
+  Foldable.forEach(Map.get(State.get().busy, duty), Jobs.cancel)
+  _forget(duty)
+}
+
+/// Whether work with this duty is under way.
+Bool isBusy(Node node, Duty duty) {
+  Map.contains(node.busy, duty)
+}
+
+_forget[State<Node>](Duty duty) {
+  State.update((node) -> Node(...node, busy = Map.remove(node.busy, duty)))
+}

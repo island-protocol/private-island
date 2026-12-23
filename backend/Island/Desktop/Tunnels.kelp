@@ -1,0 +1,452 @@
+/// The rules of the tunnel.
+///
+/// - It starts only with the edge's address, since the filter against the edge needs that, and only
+///   for a user who has island turned on.
+/// - An interface that goes away while island is on is made again.
+/// - Names go to home's resolvers while home's link is alive, and to the network's otherwise, so an
+///   unreachable home never takes the internet away.
+/// - When no app has said anything for a while, the tunnel keeps only home and the edge: nobody would
+///   tell it of a neighbour that was removed from the island.
+
+import Island.Desktop.Diary (Kind)
+import Island.Desktop.Helper (Callers, Delivery, Files, Helper, Ticket, Tunnel, User, Work)
+import Island.Desktop.Kept
+import Island.Desktop.News
+import Island.Desktop.Problem
+import Island.Desktop.Reply (Reply, TunnelState)
+import Island.EdgeFilter
+import Island.Links (Change, Reading, Transition)
+import Island.TunnelConfig (ConfigError, TunnelConfig)
+import Island.TunnelReport
+import Lib.Hash
+import Lib.Hex
+import Lib.Ip (Ip)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes
+import Std.File
+import Std.Log (Log)
+import Std.Map (Map)
+import Std.SortedMap
+import Std.String
+import Std.Time (Duration, Instant)
+
+/// How long a tunnel that did not start again is left alone, unless the network changes first. The
+/// same for a resolver that did not switch.
+Duration patience = Time.minutes(1)
+
+/// How often the log gets the age of every handshake.
+Duration betweenAges = Time.minutes(1)
+
+// ---------------------------------------------------------------------------
+// What is asked
+
+/// Applies a configuration: first the addresses of its endpoints are found, where they are names.
+apply[State<Helper>, Callers, Files, Log](
+  User owner,
+  Ticket ticket,
+  String text,
+  Option<String> edge,
+  Instant now
+) {
+  match (try(() -> TunnelConfig.parse(text)), Monad.flatMap(edge, EdgeFilter.parse)) {
+    (_, None) if getOr(edge, "") == "" ->
+      _refuse(ticket, "the tunnel does not start without the edge's address"),
+    (_, None) -> _refuse(ticket, "the edge's address ${getOr(edge, "")} is not an IPv4 address"),
+    (Err(error), _) -> _failed(owner, ticket, _wordsFor(error), now),
+    (Ok(config), Some(service)) -> {
+      digest = Hex.encode(Hash.sha256(Bytes.fromString(text)))
+      tunnel =
+        Tunnel(config, digest, edge = service, places = Empty.empty(), owner, isTrimmed = False)
+      hosts = Array.filterMap(config.peers, (peer) -> Functor.map(peer.endpoint, (at) -> at.host))
+      match Array.filter(hosts, (host) -> Ip.parse(host) == None) {
+        [] -> start(ticket, tunnel, now),
+        else names -> Callers.tell(ticket, Locate(tunnel, hosts = names))
+      }
+    }
+  }
+}
+
+/// Starts the tunnel, or changes the one that runs to it, once its endpoints were looked for.
+located[State<Helper>, Callers, Files, Log](
+  Ticket ticket,
+  Tunnel tunnel,
+  Result<String, Map<String, Ip>> places,
+  Instant now
+) {
+  match places {
+    Ok(found) -> start(ticket, Tunnel(...tunnel, places = found), now),
+    Err(why) -> _failed(tunnel.owner, ticket, why, now)
+  }
+}
+
+start[State<Helper>, Callers, Files, Log](Ticket ticket, Tunnel tunnel, Instant now) {
+  if Kept.isOn(tunnel.owner) {
+    State.update((helper) -> {
+      running = if helper.interface == None { None } else { helper.tunnel }
+      Helper(...helper, work = Some(Start(tunnel, running, cause = Helper.AskedBy(ticket))))
+    })
+  } else {
+    said = "not starting the tunnel: the owner turned island off"
+    Diary.note(tunnel.owner, "follow", Information, said, now)
+    Callers.tell(ticket, Answer(Reply.Applied(started = False)))
+  }
+}
+
+/// Takes the tunnel down, whoever's it is.
+stop[State<Helper>, Callers, Files, Log](User user, Ticket ticket, Instant now) {
+  match (State.get().tunnel, State.get().interface) {
+    (None, None) -> (),
+    else -> Diary.note(user, "tunnel", Information, "stop: asked by the app", now)
+  }
+  State.update((before) -> Helper(...before, tunnel = None, work = Some(Stop(ticket))))
+}
+
+/// Notes whether the user wants island. What runs stays: the app stops it.
+Reply choose[State<Helper>, Callers, Files, Log](User user, Bool on, Instant now) {
+  wasOn = Kept.isOn(user)
+  match Kept.turn(user, on) {
+    Ok(()) -> {
+      if wasOn != on {
+        said = if on { "turned on by the owner" } else { "turned off by the owner" }
+        Diary.note(user, "follow", Information, said, now)
+      }
+      Reply.Done
+    },
+    Err(error) -> Reply.Error(
+      code = Problem.Tunnel,
+      message = "the choice cannot be kept: ${File.errorMessage(error)}"
+    )
+  }
+}
+
+/// The digest of the configuration that runs as it was given, `None` when none does.
+Reply running(Helper helper) {
+  Reply.Digest(digest = match (helper.tunnel, helper.interface) {
+    (Some(tunnel), Some(_)) if !tunnel.isTrimmed -> Some(tunnel.digest),
+    else -> None
+  })
+}
+
+Reply handshakes(Helper helper) {
+  peers = match helper.interface {
+    Some(interface) -> Map.toArray(interface.handshakes),
+    None -> []
+  }
+  Reply.Handshakes(handshakes = SortedMap.fromArray(
+    Functor.map(peers, ((key, handshake)) -> ("${key}", _seconds(handshake) * 1000))
+  ))
+}
+
+/// Tells the connection the news from now on, beginning with how things are.
+watch[State<Helper>, Callers, Files](User user, Ticket ticket) {
+  helper = State.get()
+  State.update((before) -> Helper(...before, watchers = Map.insert(before.watchers, ticket, user)))
+  Callers.tell(ticket, Answer(Reply.Watching))
+  Callers.tell(ticket, Tell(News.State(state = state(helper))))
+  if Functor.map(helper.tunnel, (tunnel) -> tunnel.owner) == Some(user) {
+    Foldable.forEach(Map.toArray(helper.told), ((key, handshake)) ->
+      Callers.tell(ticket, Tell(_link(key, handshake)))
+    )
+  }
+}
+
+TunnelState state[Files](Helper helper) {
+  match (helper.interface, helper.tunnel) {
+    (Some(_), _) -> Connected,
+    (None, Some(tunnel)) -> if Kept.isOn(tunnel.owner) { Connecting } else { Disconnected },
+    (None, None) -> Disconnected
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What the kernel shows
+
+/// Takes in how the interface is now, with the news of its links.
+observe[State<Helper>, Callers, Files, Log](Option<Helper.Interface> interface, Instant now) {
+  State.update((helper) -> Helper(...helper, interface))
+  match (interface, State.get().tunnel) {
+    (Some(found), Some(tunnel)) -> _followLinks(found, tunnel, now),
+    else -> State.update((helper) ->
+      Helper(...helper, links = Empty.empty(), told = Empty.empty(), names = None)
+    )
+  }
+  announce()
+}
+
+/// Tells everybody the state of the tunnel, when it is another than they know.
+announce[State<Helper>, Callers, Files]() {
+  now = state(State.get())
+  if State.get().shown != Some(now) {
+    State.update((helper) -> Helper(...helper, shown = Some(now)))
+    Diary.tell(News.State(state = now), None)
+  }
+}
+
+_followLinks[State<Helper>, Callers, Files, Log](
+  Helper.Interface interface,
+  Tunnel tunnel,
+  Instant now
+) {
+  Tunnel(config, edge, owner, ...) = tunnel
+  readings = Array.filterMap(config.peers, (peer) ->
+    Functor.map(Map.get(interface.handshakes, peer.publicKey), (handshake) ->
+      Reading(peer = peer.publicKey, endpoint = None, handshake)
+    )
+  )
+  transitions = State.modify((helper) -> {
+    (seen, links) = Links.read(helper.links, now, readings)
+    (seen, Helper(...helper, links))
+  })
+  Foldable.forEach(config.peers, (peer) -> {
+    handshake = getOr(Map.get(interface.handshakes, peer.publicKey), None)
+    changes = Array.filterMap(transitions, (one) ->
+      if one.peer == peer.publicKey { _turnOf(one.change) } else { None }
+    )
+    Foldable.forEach(changes, (turn) -> {
+      name = TunnelReport.nameOf(config, edge.address, peer)
+      said = "${name} is ${turn}: last handshake ${_age(handshake, now)}"
+      Diary.note(owner, "tunnel", Information, said, now)
+    })
+    if !Array.isEmpty(changes) || Map.get(State.get().told, peer.publicKey) != Some(handshake) {
+      Diary.tell(_link(peer.publicKey, handshake), Some(owner))
+    }
+  })
+  told = Map.fromArray(Functor.map(readings, (reading) -> (reading.peer, reading.handshake)))
+  State.update((helper) -> Helper(...helper, told))
+}
+
+Option<String> _turnOf(Change change) {
+  match change {
+    CameAlive -> Some("alive"),
+    WentSilent -> Some("silent"),
+    MovedTo(_) | Handshook(_) | Forgotten -> None
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What the helper does by itself
+
+/// The next thing to do to the system, once there is nothing else being done to it.
+proceed[State<Helper>, Callers, Files, Log](Instant now) {
+  helper = State.get()
+  match (helper.work, helper.tunnel, helper.interface) {
+    (None, Some(tunnel), None) -> if now >= helper.startAgain && Kept.isOn(tunnel.owner) {
+      said = "the tunnel's interface is gone while island is on: starting it again"
+      Diary.note(tunnel.owner, "tunnel", Information, said, now)
+      _do(Start(tunnel, running = None, cause = Helper.InterfaceGone))
+    },
+    (None, Some(tunnel), Some(interface)) -> match _switchOfNames(helper, tunnel, interface, now) {
+      Some(work) -> _do(work),
+      None -> if _isForgotten(helper, tunnel, now) {
+        peers = Array.slice(tunnel.config.peers, 0, _essential)
+        kept = Tunnel(...tunnel, config = TunnelConfig(...tunnel.config, peers), isTrimmed = True)
+        _do(Start(tunnel = kept, running = Some(tunnel), cause = Helper.AppSilent))
+      }
+    },
+    else -> ()
+  }
+}
+
+/// Logs the ages of the handshakes, now and then.
+logAges[State<Helper>, Callers, Files, Log](Instant now) {
+  helper = State.get()
+  match (helper.tunnel, helper.interface) {
+    (Some(tunnel), Some(interface)) if now >= Time.add(helper.agesLogged, betweenAges) -> {
+      State.update((before) -> Helper(...before, agesLogged = now))
+      ages = Functor.map(tunnel.config.peers, (peer) -> {
+        handshake = getOr(Map.get(interface.handshakes, peer.publicKey), None)
+        "${TunnelReport.nameOf(tunnel.config, tunnel.edge.address, peer)} ${_age(handshake, now)}"
+      })
+      names = if helper.names == None { "from the network" } else { "through home" }
+      said = "handshakes: ${String.join(ages, ", ")}; DNS ${names}"
+      Diary.note(tunnel.owner, "tunnel", Information, said, now)
+    },
+    else -> ()
+  }
+}
+
+// Home and the edge, which the app writes first.
+Int _essential = 2
+
+Bool _isForgotten(Helper helper, Tunnel tunnel, Instant now) {
+  isSilent =
+    Map.isEmpty(helper.watchers) && now > Time.add(helper.heard, helper.settings.forgetAfter)
+  isSilent && !tunnel.isTrimmed && Array.length(tunnel.config.peers) > _essential
+}
+
+Option<Work> _switchOfNames(Helper helper, Tunnel tunnel, Helper.Interface interface, Instant now) {
+  alive = match TunnelReport.home(tunnel.config) {
+    Some(home) -> Links.isFresh(getOr(Map.get(interface.handshakes, home.publicKey), None), now),
+    None -> False
+  }
+  wanted = if alive {
+    Some(Helper.HomeNames(index = interface.index, resolvers = tunnel.config.resolvers))
+  } else {
+    None
+  }
+  if wanted == helper.names || now < helper.switchAgain {
+    None
+  } else {
+    match wanted {
+      Some(names) -> Some(NamesToHome(names)),
+      None -> Some(NamesToNetwork(index = interface.index))
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What came of it
+
+/// Takes in how the work on the system ended.
+worked[State<Helper>, Callers, Files, Log](Result<String, ()> result, Instant now) {
+  helper = State.get()
+  State.update((before) -> Helper(...before, work = None))
+  match (helper.work, result) {
+    (Some(Start(tunnel, running, cause)), Ok(())) -> {
+      State.update((before) ->
+        Helper(...before, tunnel = Some(tunnel), failure = None, startAgain = now)
+      )
+      _started(tunnel, running, cause, now)
+    },
+    (Some(Start(tunnel, cause, ...)), Err(why)) -> _notStarted(tunnel, cause, why, now),
+    (Some(Stop(ticket)), Ok(())) -> Callers.tell(ticket, Answer(Reply.Done)),
+    (Some(Stop(ticket)), Err(why)) -> _refuse(ticket, why),
+    (Some(NamesToHome(names)), Ok(())) -> {
+      State.update((before) -> Helper(...before, names = Some(names)))
+      _sayOfNames(
+        Information,
+        (since) -> "DNS through home's resolver: home's last handshake ${since}",
+        now
+      )
+    },
+    (Some(NamesToNetwork(...)), Ok(())) -> {
+      State.update((before) -> Helper(...before, names = None))
+      _sayOfNames(
+        Information,
+        (since) -> "DNS from the network: home's last handshake ${since}, island names do not resolve until home is back",
+        now
+      )
+    },
+    (Some(NamesToHome(_)), Err(why)) -> _notSwitched("to home", why, now),
+    (Some(NamesToNetwork(...)), Err(why)) -> _notSwitched("to the network", why, now),
+    (None, _) -> unreachable("nothing was being done")
+  }
+}
+
+_started[State<Helper>, Callers, Files, Log](
+  Tunnel tunnel,
+  Option<Tunnel> running,
+  Helper.Cause cause,
+  Instant now
+) {
+  names = TunnelReport.started(tunnel.config, tunnel.edge.address)
+  later = "DNS stays with the network until home answers"
+  match cause {
+    Helper.AskedBy(ticket) -> {
+      said = match running {
+        Some(old) -> "applied in place: ${TunnelReport.changes(old.config, tunnel.config, tunnel.edge.address)}",
+        None -> "started: ${names}; ${later}"
+      }
+      Diary.note(tunnel.owner, "tunnel", Information, said, now)
+      Callers.tell(ticket, Answer(Reply.Applied(started = True)))
+    },
+    Helper.InterfaceGone ->
+      Diary.note(tunnel.owner, "tunnel", Information, "started again: ${names}; ${later}", now),
+    Helper.AppSilent -> {
+      dropped = match running {
+        Some(old) -> Array.length(old.config.peers) - Array.length(tunnel.config.peers),
+        None -> 0
+      }
+      // The words of the Haskell helper, which the machine test reads. They are right for
+      // the usual time and stay the same for any other.
+      said = "the app has not spoken for five minutes: keeping only home and the edge, dropping ${dropped} neighbours"
+      Diary.note(tunnel.owner, "watchdog", Information, said, now)
+    }
+  }
+}
+
+_notStarted[State<Helper>, Callers, Files, Log](
+  Tunnel tunnel,
+  Helper.Cause cause,
+  String why,
+  Instant now
+) {
+  match cause {
+    Helper.AskedBy(ticket) -> _failed(tunnel.owner, ticket, why, now),
+    Helper.InterfaceGone -> {
+      State.update((helper) ->
+        Helper(...helper, failure = Some(why), startAgain = Time.add(now, patience))
+      )
+      said = "starting again failed, again on the next network event or in a minute: ${why}"
+      Diary.note(tunnel.owner, "tunnel", Failure, said, now)
+    },
+    Helper.AppSilent -> {
+      // The next try comes when as much time has passed again.
+      State.update((helper) -> Helper(...helper, heard = now))
+      said = "the neighbours could not be dropped: ${why}"
+      Diary.note(tunnel.owner, "watchdog", Failure, said, now)
+    }
+  }
+}
+
+_notSwitched[State<Helper>, Callers, Files, Log](String where, String why, Instant now) {
+  State.update((helper) -> Helper(...helper, switchAgain = Time.add(now, patience)))
+  _sayOfNames(Failure, (_) -> "DNS could not switch ${where}: ${why}", now)
+}
+
+_sayOfNames[State<Helper>, Callers, Files, Log](Kind kind, String fn(String) said, Instant now) {
+  helper = State.get()
+  match helper.tunnel {
+    Some(tunnel) -> {
+      home = TunnelReport.home(tunnel.config)
+      handshake = Monad.flatMap(home, (peer) -> getOr(Map.get(helper.told, peer.publicKey), None))
+      Diary.note(tunnel.owner, "tunnel", kind, said(_age(handshake, now)), now)
+    },
+    None -> ()
+  }
+}
+
+_failed[State<Helper>, Callers, Files, Log](User owner, Ticket ticket, String why, Instant now) {
+  State.update((helper) -> Helper(...helper, failure = Some(why)))
+  Diary.note(owner, "tunnel", Failure, "applying failed: ${why}", now)
+  _refuse(ticket, why)
+}
+
+_refuse[Callers](Ticket ticket, String why) {
+  Callers.tell(ticket, Answer(Reply.Error(code = Problem.Tunnel, message = why)))
+}
+
+_do[State<Helper>](Work work) {
+  State.update((helper) -> Helper(...helper, work = Some(work)))
+}
+
+News.News _link(PublicKey key, Option<Instant> handshake) {
+  News.Link(handshake = _seconds(handshake), key = "${key}")
+}
+
+Int _seconds(Option<Instant> handshake) {
+  match handshake {
+    Some(at) -> Time.toUnix(at),
+    None -> 0
+  }
+}
+
+String _age(Option<Instant> handshake, Instant now) {
+  match handshake {
+    None -> "never",
+    Some(at) -> {
+      seconds = Ord.max(Time.toUnix(now) - Time.toUnix(at), 0)
+      if seconds < 120 { "${seconds} s ago" } else { "${seconds / 60} min ago" }
+    }
+  }
+}
+
+String _wordsFor(ConfigError error) {
+  match error {
+    NoInterface -> "the configuration has no [Interface]",
+    Missing(field) -> "the configuration has no ${field}",
+    Malformed(field) -> "the configuration's ${field} does not read",
+    DefaultRoute -> "the island never carries a default route"
+  }
+}

@@ -1,0 +1,79 @@
+/// What may pass between a device and the edge: TCP connections that the device itself opened, to
+/// the coordinator and to SSH. The edge is a rented machine and may turn hostile, so everything else
+/// to and from its address is dropped.
+
+import Island.Destination (Destination)
+import Lib.Ip (Ip)
+import Lib.PacketRules (Layer, PacketTest, Relation, Rule, Size)
+import Std.Bytes
+import Std.Int
+import Std.String
+
+/// The edge's island address, and the port of the coordinator there.
+type EdgeService(Ip address, UInt16 port)
+
+/// Reads `10.20.0.3` and `10.20.0.3:7500`. Without a port it is the usual one, 7400.
+Option<EdgeService> parse(String text) {
+  named = if String.contains(text, ":") { text } else { "${text}:${usualPort}" }
+  destination = Destination.parse(named)
+  match Monad.flatMap(destination, (one) -> Ip.parse(one.host)) {
+    Some(address) if Ip.isV4(address) && Ip.format(address) != "0.0.0.0" ->
+      Functor.map(destination, (one) -> EdgeService(address, port = one.port)),
+    else -> None
+  }
+}
+
+UInt16 usualPort = 7400
+
+/// The rules for packets from the edge.
+Array<Rule> inbound(EdgeService edge) {
+  isFromEdge = _test(NetworkHeader, 12, FourBytes, Is, _number(edge.address))
+  opensConnection = PacketTest(
+    layer = TransportHeader,
+    offset = 13,
+    size = OneByte,
+    mask = _syn + _ack,
+    relation = Is,
+    values = [_syn]
+  )
+  Functor.map(_strange(edge, 0) ++ [opensConnection], (test) -> Rule(tests = [isFromEdge, test]))
+}
+
+/// The rules for packets to the edge.
+Array<Rule> outbound(EdgeService edge) {
+  isToEdge = _test(NetworkHeader, 16, FourBytes, Is, _number(edge.address))
+  Functor.map(_strange(edge, 2), (test) -> Rule(tests = [isToEdge, test]))
+}
+
+// What no packet of the two services has: another protocol than TCP, the place of a later fragment,
+// which would hide the ports, or another port of the edge, which is at `portOffset`.
+Array<PacketTest> _strange(EdgeService edge, UInt8 portOffset) {
+  isNotTcp = _test(NetworkHeader, 9, OneByte, IsNot, 6)
+  isLaterFragment = PacketTest(..._test(NetworkHeader, 6, TwoBytes, IsNot, 0), mask = 0x1FFF)
+  isOtherPort = PacketTest(
+    layer = TransportHeader,
+    offset = portOffset,
+    size = TwoBytes,
+    mask = 0xFFFF,
+    relation = IsNot,
+    values = [Num.fromInt(Int.fromUInt16(edge.port)), _sshPort]
+  )
+  [isNotTcp, isLaterFragment, isOtherPort]
+}
+
+PacketTest _test(Layer layer, UInt8 offset, Size size, Relation relation, UInt32 value) {
+  PacketTest(layer, offset, size, mask = 0xFFFFFFFF, relation, values = [value])
+}
+
+UInt32 _number(Ip address) {
+  Foldable.fold(Bytes.toArray(Ip.toBytes(address)), 0, (number, byte) ->
+    number * 256 + Num.fromInt(Int.fromUInt8(byte))
+  )
+}
+
+UInt32 _sshPort = 22
+
+// Flags of TCP. A packet with the first alone opens a connection.
+UInt32 _syn = 0x02
+
+UInt32 _ack = 0x10

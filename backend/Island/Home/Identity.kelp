@@ -1,0 +1,32 @@
+/// Who calls home. Every call comes through a WireGuard link, so the island address it comes from is
+/// proven, and nothing that the caller says of itself counts.
+
+import Island.Calls (Origin)
+import Island.Home.Home (Home)
+import Lib.Ip (Endpoint)
+import Lib.X25519 (PublicKey)
+
+/// `device` is the key of a member, or of a machine that the host configures. It is `None` for home
+/// itself, the edge, and whoever home does not know.
+type Identity(Endpoint from, Option<PublicKey> device)
+
+type Standing = AsDevice | AsAnother
+
+Identity identify(Home home, Endpoint from) {
+  members = Functor.map(Home.members(home), (one) -> (one.address, one.publicKey))
+  machines = Functor.map(Home.takingPart(home), (one) -> (one.address, one.publicKey))
+  found = Foldable.find(members ++ machines, ((address, _)) -> address == from.ip)
+  Identity(from, device = Functor.map(found, ((_, publicKey)) -> publicKey))
+}
+
+Standing standingOf(Identity identity) {
+  if identity.device == None { AsAnother } else { AsDevice }
+}
+
+/// The key of a caller that stands as a device.
+PublicKey keyOf(Identity identity) {
+  match identity.device {
+    Some(publicKey) -> publicKey,
+    None -> unreachable("the table of methods lets only devices get here")
+  }
+}

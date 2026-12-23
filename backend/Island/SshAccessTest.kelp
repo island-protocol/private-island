@@ -1,0 +1,64 @@
+/// The lines sshd reads to decide who may log in, checked by reading them back as sshd does.
+
+import Island.SshAccess (Access, AccessError)
+import Std.Array
+import Std.String
+import Std.Test
+
+aLineSaysWhoWithWhatAndFromWhere[Test]() {
+  Test.assertEqual(Ok("alice-laptop\n"), try(() -> SshAccess.format([alice])))
+  restricted = Access(
+    principal = "gateway",
+    command = Some("say \"hi\""),
+    from = Some(["10.20.0.*", "!10.20.0.9"])
+  )
+  Test.assertEqual(
+    Ok("command=\"say \\\"hi\\\"\",from=\"10.20.0.*,!10.20.0.9\" gateway\n"),
+    try(() -> SshAccess.format([restricted]))
+  )
+}
+
+anyCommandReadsBackAsItWasWritten[Test]() {
+  signs = ["a", " ", "-", "/", "\\", "\"", "'", "$", ";", "|", ","]
+  Test.forAll((Array<Int> choices) -> {
+    picked = Array.filterMap(choices, (choice) -> Array.get(signs, Num.abs(choice % 11)))
+    command = "x${String.join(picked, "")}x"
+    written = try(() -> SshAccess.format([Access(...alice, command = Some(command))]))
+    Test.assertEqual(Ok(Some(command)), Functor.map(written, commandIn))
+  })
+}
+
+whatSshdWouldMisreadIsRefused[Test]() {
+  refused = (Access access) -> try(() -> SshAccess.format([access]))
+  Foldable.forEach(["", "a b", "#a", "a,b", "a\"", "é"], (principal) ->
+    Test.assertEqual(Err(UnsafePrincipal(text = principal)), refused(Access(...alice, principal)))
+  )
+  Foldable.forEach(["", "echo\n", "echo\r", "echo\0", "echo\u{7f}", "echo \\"], (command) ->
+    Test.assertEqual(
+      Err(UnsafeCommand(text = command)),
+      refused(Access(...alice, command = Some(command)))
+    )
+  )
+  Test.assertEqual(
+    Err(UnsafePattern(text = "10.0.0.1\",x")),
+    refused(Access(...alice, from = Some(["10.0.0.1\",x"])))
+  )
+}
+
+Access alice = Access(principal = "alice-laptop", command = None, from = None)
+
+// The command as sshd reads it: up to the first quote that no backslash precedes.
+Option<String> commandIn(String line) {
+  match String.stripPrefix(line, "command=\"") {
+    Some(rest) -> Some(unquoted(String.toArray(rest), "")),
+    None -> None
+  }
+}
+
+String unquoted(Array<Char> rest, String sofar) {
+  match rest {
+    ['\\', '"', ...more] -> unquoted(more, sofar ++ "\""),
+    ['"', ...] | [] -> sofar,
+    [character, ...more] -> unquoted(more, sofar ++ String.fromArray([character]))
+  }
+}

@@ -1,0 +1,204 @@
+/// An island for the tests of a member: home, the edge and other devices, played by their keys.
+/// Every message is a real one, with real proofs and signatures.
+
+import Island.Approval (SignedRoster, Trust)
+import Island.Directory (Directory, Seen)
+import Island.DirectoryMessage
+import Island.HomeSignature
+import Island.Listing (Listing, Start)
+import Island.LockKey (Fingerprint)
+import Island.Member.Node (EdgePins, Settings)
+import Island.Network (DirectoryKey, Hub)
+import Island.Pair (Offer)
+import Island.PairMessage
+import Island.Pool (Pool)
+import Island.Roster (Member, Policy, Roster)
+import Island.RosterMessage
+import Island.TestKeys (Signer)
+import Island.Wire
+import Lib.Ip (Endpoint, Ip)
+import Lib.Key (Key)
+import Lib.MlKem (Encapsulated)
+import Lib.WireGuard (Peer)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes
+import Std.Map (Map)
+import Std.Set
+import Std.Time (Instant)
+
+/// Home is device 1 and the edge device 3.
+Int home = 1
+
+Int edge = 3
+
+/// A key that has its private half, unlike those of `TestKeys`.
+PublicKey keyOf(Int device) {
+  X25519.publicOf(TestKeys.privateKey(device))
+}
+
+Signer signer = TestKeys.signer(101, "phone", LockKey.Device)
+
+Signer homeSigner = TestKeys.signer(102, "home", LockKey.Device)
+
+Trust trust = Trust(
+  policy = Policy(
+    pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(30)),
+    reservedKeys = Set.fromArray([keyOf(home), keyOf(edge)]),
+    reservedAddresses = Set.fromArray([TestKeys.ip(home), TestKeys.ip(edge)]),
+    floor = 0
+  ),
+  genesis = [signer.key],
+  pinned = None
+)
+
+/// The settings of a member.
+Settings settings(Int device) {
+  Settings(
+    privateKey = TestKeys.privateKey(device),
+    publicKey = keyOf(device),
+    start = Start(Bytes.fromArray([1])),
+    listenPort = 51820,
+    hub = Hub(
+      publicKey = keyOf(home),
+      address = TestKeys.ip(home),
+      port = 740,
+      directoryKey = DirectoryKey(ed25519 = homeSigner.key.ed25519, mlDsa = homeSigner.key.mlDsa)
+    ),
+    subnet = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
+    trust,
+    network = None,
+    machines = Map.fromArray([(keyOf(2), TestKeys.ip(2))]),
+    fixed = Set.fromArray([keyOf(home), keyOf(edge)]),
+    limited = Empty.empty(),
+    every = Time.minutes(2)
+  )
+}
+
+/// The edge for a member, whose link to it began on the shared key of its number.
+EdgePins pins(Int device) {
+  EdgePins(publicKey = keyOf(edge), base = TestKeys.sharedKey(device), canRejoin = True)
+}
+
+/// The machine, device 2.
+Settings machine() {
+  Settings(...settings(2), machines = Empty.empty())
+}
+
+/// The WireGuard of a device that knows home and the edge, both on its shared key.
+WireGuard.Device wireGuard(Int device) {
+  WireGuard.Device(
+    privateKey = Some(TestKeys.privateKey(device)),
+    listenPort = 51820,
+    peers = [
+      peer(home, device, "203.0.113.1:51820", "10.20.0.0/24"),
+      peer(edge, device, "203.0.113.3:51820", "10.20.0.3/32")
+    ]
+  )
+}
+
+Peer peer(Int device, Int shared, String at, String allowed) {
+  Peer(
+    publicKey = keyOf(device),
+    presharedKey = Some(TestKeys.sharedKey(shared)),
+    endpoint = Some(endpoint(at)),
+    handshake = None,
+    received = 0,
+    sent = 0,
+    allowed = [TestKeys.found(Ip.parsePrefix(allowed))],
+    keepalive = Some(Time.seconds(5))
+  )
+}
+
+/// The first roster, with these devices as members.
+Wire.SignedRoster firstRoster[Go](Array<Int> devices) {
+  signed(Roster(
+    version = 1,
+    members = Functor.map(devices, admitted),
+    lockKeys = [signer.key],
+    previous = None,
+    network = None
+  ))
+}
+
+Member admitted(Int device) {
+  Member(
+    name = TestKeys.name("device ${device}"),
+    publicKey = keyOf(device),
+    address = TestKeys.ip(device),
+    approvedBy = Fingerprint(Empty.empty())
+  )
+}
+
+Wire.SignedRoster signed[Go](Roster roster) {
+  bytes = RosterMessage.encode(roster)
+  signature = LockKey.sign(signer.signing, Approval.signedBytes(bytes))
+  RosterMessage.toWire(
+    SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
+  )
+}
+
+/// What home says of where these devices are, when it holds this version of the roster.
+Directory directory(Instant now, UInt64 rosterVersion, Array<(Int, Listing)> devices) {
+  Directory(
+    issued = now,
+    seen = Functor.map(devices, ((device, listing)) -> Seen(publicKey = keyOf(device), listing)),
+    heard = [],
+    rosterVersion,
+    roster = None,
+    home = Some(endpoint("203.0.113.1:51820")),
+    homeCandidates = [],
+    homeName = "",
+    services = [],
+    logDrain = None
+  )
+}
+
+/// A device seen at an address, with the local ones it reported.
+Listing at(String seen, Array<String> candidates) {
+  Listing(
+    seen = endpoint(seen),
+    candidates = Functor.map(candidates, endpoint),
+    start = Some(Start(Bytes.fromArray([1])))
+  )
+}
+
+Wire.SignedDirectory fromHome[Go](Directory directory) {
+  bytes = DirectoryMessage.encode(directory)
+  signature = LockKey.sign(homeSigner.signing, DirectoryMessage.signedBytes(bytes))
+  DirectoryMessage.toWire(bytes, HomeSignature.of(signature))
+}
+
+/// The answer of a device to an offer, and the key that the pair then has. Home signs its own.
+(Wire.PairResponse, Key) answerOf[Go](Int device, Offer offer) {
+  Encapsulated(secret, ciphertext) = MlKem.encapsulate(offer.kem)
+  proofKey = TestKeys.found(Pair.proofKey(TestKeys.privateKey(device), offer.from))
+  answer = Pair.answer(offer, proofKey, ciphertext)
+  signature = if device == home {
+    covered = Pair.answerBytes(offer, ciphertext)
+    Some(HomeSignature.of(LockKey.sign(homeSigner.signing, covered)))
+  } else {
+    None
+  }
+  key = Pair.presharedKey(offer.from, offer.to, secret)
+  (PairMessage.toResponse(answer, signature), key)
+}
+
+Endpoint endpoint(String text) {
+  TestKeys.found(Ip.parseEndpoint(text))
+}
+
+/// A device whose key comes after this one's, so that this one makes the offers.
+Int after(Int device) {
+  _found(device, (one) -> X25519.format(keyOf(device)) < X25519.format(keyOf(one)))
+}
+
+/// A device whose key comes before this one's, and which so makes the offers.
+Int before(Int device) {
+  _found(device, (one) -> X25519.format(keyOf(one)) < X25519.format(keyOf(device)))
+}
+
+Int _found(Int device, Bool fn(Int) isRight) {
+  others = Array.filter(Array.range(11, 30), (one) -> one != device && isRight(one))
+  TestKeys.found(Array.get(others, 0))
+}

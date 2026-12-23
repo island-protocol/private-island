@@ -1,0 +1,88 @@
+/// What to change on the interface so that it has the peers of a configuration.
+
+import Island.Desktop.Helper (Tunnel)
+import Island.TunnelConfig (TunnelConfig, TunnelPeer)
+import Lib.Ip (Endpoint)
+import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Std.Array
+import Std.Int
+import Std.Map
+import Std.Time (Duration)
+
+/// The changes from what the interface has to what the tunnel wants. `running` is the configuration
+/// that it had last, `None` when that is not known.
+///
+/// WireGuard follows a peer that moves, so an endpoint is set only where the configuration names
+/// another than before. Such a peer is removed first: its next packet then starts a handshake at the
+/// new place, instead of waiting for the old session to end.
+Array<PeerChange> between(Array<Peer> present, Option<TunnelConfig> running, Tunnel tunnel) {
+  wanted = tunnel.config.peers
+  stale =
+    Array.filter(present, (old) -> !Foldable.any(wanted, (peer) -> peer.publicKey == old.publicKey))
+  Functor.map(stale, (old) -> RemovePeer(publicKey = old.publicKey)) ++
+    Monad.flatMap(wanted, (peer) -> {
+      old = Foldable.find(present, (one) -> one.publicKey == peer.publicKey)
+      match old {
+        None -> [_set(peer, _endpoint(tunnel, peer))],
+        Some(there) -> _changed(there, _isUnmoved(running, peer), tunnel, peer)
+      }
+    })
+}
+
+Array<PeerChange> _changed(Peer there, Bool isUnmoved, Tunnel tunnel, TunnelPeer peer) {
+  endpoint = _endpoint(tunnel, peer)
+  losesKey = peer.presharedKey == None && there.presharedKey != None
+  isSame =
+    peer.presharedKey == there.presharedKey &&
+    peer.allowed == there.allowed &&
+    _keepalive(peer) == getOr(there.keepalive, Time.seconds(0))
+  if isUnmoved && losesKey {
+    [RemovePeer(publicKey = peer.publicKey), _set(peer, there.endpoint)]
+  } else if isUnmoved {
+    if isSame { [] } else { [_set(peer, None)] }
+  } else if endpoint != None || losesKey {
+    [RemovePeer(publicKey = peer.publicKey), _set(peer, endpoint)]
+  } else {
+    [_set(peer, None)]
+  }
+}
+
+// Whether the configuration that ran had the peer at the same place.
+Bool _isUnmoved(Option<TunnelConfig> running, TunnelPeer peer) {
+  match running {
+    Some(config) -> Foldable.any(config.peers, (old) ->
+      old.publicKey == peer.publicKey && old.endpoint == peer.endpoint
+    ),
+    None -> False
+  }
+}
+
+PeerChange _set(TunnelPeer peer, Option<Endpoint> endpoint) {
+  SetPeer(
+    publicKey = peer.publicKey,
+    settings = PeerSettings(
+      presharedKey = peer.presharedKey,
+      endpoint,
+      allowed = Some(peer.allowed),
+      keepalive = Some(_keepalive(peer))
+    )
+  )
+}
+
+// None is written as 0, which turns off what was there.
+Duration _keepalive(TunnelPeer peer) {
+  Time.seconds(match peer.keepalive {
+    Some(seconds) -> Int.fromUInt16(seconds),
+    None -> 0
+  })
+}
+
+Option<Endpoint> _endpoint(Tunnel tunnel, TunnelPeer peer) {
+  Monad.flatMap(peer.endpoint, (destination) -> {
+    ip = match Ip.parse(destination.host) {
+      Some(address) -> Some(address),
+      None -> Map.get(tunnel.places, destination.host)
+    }
+    Functor.map(ip, (address) -> Endpoint(ip = address, port = destination.port))
+  })
+}

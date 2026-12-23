@@ -1,0 +1,157 @@
+/// What passes between a device and the edge, packet by packet.
+
+import Island.EdgeFilter (EdgeService)
+import Island.TestKeys
+import Lib.Ip (Ip)
+import Lib.PacketRules (Rule)
+import Std.Array
+import Std.Bits (Bits)
+import Std.Bytes (Bytes)
+import Std.Int
+import Std.Test
+
+theDevicesOwnConnectionsPass[Test]() {
+  Foldable.forEach([7400, 22], (port) -> {
+    Test.assert(passes(outbound, tcp(device, 51000, edge, port, syn)))
+    Test.assert(passes(inbound, tcp(edge, port, device, 51000, syn + ack)))
+    Test.assert(passes(inbound, tcp(edge, port, device, 51000, ack)))
+    Test.assert(passes(inbound, tcp(edge, port, device, 51000, fin + ack)))
+    Test.assert(passes(inbound, tcp(edge, port, device, 51000, rst)))
+  })
+}
+
+theEdgeOpensNoConnection[Test]() {
+  Foldable.forEach([7400, 22, 40000], (port) ->
+    Test.assert(!passes(inbound, tcp(edge, port, device, 22, syn)))
+  )
+}
+
+theEdgesOtherPortsAreClosed[Test]() {
+  Test.assert(!passes(inbound, tcp(edge, 7401, device, 51000, ack)))
+  Test.assert(!passes(outbound, tcp(device, 51000, edge, 443, syn)))
+}
+
+onlyTcpPasses[Test]() {
+  Foldable.forEach([udp, icmp], (protocol) -> {
+    segment = [28, 232, 0, 53, 0, 8, 0, 0]
+    Test.assert(!passes(inbound, packet(edge, device, protocol, segment)))
+    Test.assert(!passes(outbound, packet(device, edge, protocol, segment)))
+  })
+}
+
+aFragmentWithoutPortsIsDropped[Test]() {
+  answer = tcp(edge, 7400, device, 51000, ack)
+  Test.assert(passes(inbound, fragment(answer, 0x2000)))
+  Test.assert(!passes(inbound, fragment(answer, 0x2001)))
+  Test.assert(!passes(outbound, fragment(tcp(device, 51000, edge, 7400, ack), 1)))
+}
+
+theLengthOfTheHeaderIsHeeded[Test]() {
+  answer = Bytes.toArray(tcp(edge, 7400, device, 51000, ack))
+  beginning = (Byte first) -> Bytes.fromArray([first] ++ Array.slice(answer, 1, 40))
+  options = [0x46] ++ Array.slice(answer, 1, 20) ++ [1, 1, 1, 0] ++ Array.slice(answer, 20, 40)
+  Test.assert(passes(inbound, Bytes.fromArray(options)))
+  Test.assert(!passes(inbound, beginning(0x44)))
+  Test.assert(!passes(inbound, beginning(0x4F)))
+}
+
+aPacketCutShortIsDropped[Test]() {
+  answer = tcp(edge, 7400, device, 51000, ack)
+  Foldable.forEach(Array.range(1, 34), (length) ->
+    Test.assert(!passes(inbound, Bytes.slice(answer, 0, length)))
+  )
+}
+
+everybodyElsePasses[Test]() {
+  Test.forAll(((Byte, Bytes) carried) -> {
+    (protocol, segment) = carried
+    content = Bytes.toArray(segment)
+    Test.assert(passes(inbound, packet(neighbour, device, protocol, content)))
+    Test.assert(passes(outbound, packet(device, neighbour, protocol, content)))
+  })
+}
+
+theCoordinatorMayHaveAnotherPort[Test]() {
+  moved = EdgeFilter.inbound(EdgeService(address = edge, port = 7500))
+  Test.assert(passes(moved, tcp(edge, 7500, device, 51000, ack)))
+  Test.assert(!passes(moved, tcp(edge, 7400, device, 51000, ack)))
+}
+
+theSettingIsAnAddressWithOrWithoutAPort[Test]() {
+  Test.assertEqual(Some(service), EdgeFilter.parse("10.20.0.3"))
+  Test.assertEqual(
+    Some(EdgeService(address = edge, port = 7500)),
+    EdgeFilter.parse("10.20.0.3:7500")
+  )
+  Foldable.forEach(
+    [
+      "",
+      "10.20.0.3:0",
+      "10.20.0.3:70000",
+      "10.20.0.3:",
+      "0.0.0.0",
+      "fd00::3",
+      "[fd00::3]:1",
+      "edge"
+    ],
+    (text) -> Test.assertEqual(None, EdgeFilter.parse(text))
+  )
+}
+
+Ip edge = TestKeys.ip(3)
+
+Ip device = TestKeys.ip(7)
+
+Ip neighbour = TestKeys.ip(9)
+
+EdgeService service = EdgeService(address = edge, port = 7400)
+
+Array<Rule> inbound = EdgeFilter.inbound(service)
+
+Array<Rule> outbound = EdgeFilter.outbound(service)
+
+Bool passes(Array<Rule> rules, Bytes bytes) {
+  !PacketRules.drops(rules, (index) -> Bytes.get(bytes, index))
+}
+
+// Flags of TCP and protocols of IP.
+
+Byte fin = 0x01
+
+Byte syn = 0x02
+
+Byte rst = 0x04
+
+Byte ack = 0x10
+
+Byte icmp = 1
+
+Byte udp = 17
+
+Bytes tcp(Ip from, Int fromPort, Ip to, Int toPort, Byte flags) {
+  packet(
+    from,
+    to,
+    6,
+    twoBytes(fromPort) ++
+      twoBytes(toPort) ++
+      Array.repeat(0, 8) ++
+      [0x50, flags] ++
+      Array.repeat(0, 6)
+  )
+}
+
+// A packet with the shortest header.
+Bytes packet(Ip from, Ip to, Byte protocol, Array<Byte> content) {
+  start = [0x45, 0] ++ twoBytes(20 + Array.length(content)) ++ [0, 0, 0, 0, 64, protocol, 0, 0]
+  Bytes.fromArray(start) ++ Ip.toBytes(from) ++ Ip.toBytes(to) ++ Bytes.fromArray(content)
+}
+
+// The packet with this in the field for fragments.
+Bytes fragment(Bytes whole, Int field) {
+  Bytes.slice(whole, 0, 6) ++ Bytes.fromArray(twoBytes(field)) ++ Bytes.slice(whole, 8, 40)
+}
+
+Array<Byte> twoBytes(Int number) {
+  [Num.fromInt(number / 256), Num.fromInt(Bits.and(number, 0xFF))]
+}

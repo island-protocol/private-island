@@ -1,0 +1,186 @@
+/// The coordinator's configuration file, as the NixOS module and `install` write it, and the keys
+/// that it names.
+
+import Island.Approval (Trust)
+import Island.Coordinator.Edge (Settings)
+import Island.Digest (RosterDigest)
+import Island.LockKey (LockKey)
+import Island.OwnTunnel (OwnTunnel)
+import Island.Pool (Pool)
+import Island.Roster (Policy)
+import Lib.Certificate (Identity)
+import Lib.Hash
+import Lib.Hex
+import Lib.Ip (Endpoint, Ip)
+import Lib.Key (Key)
+import Lib.MlKem (StoredKey)
+import Lib.Rpc.Server (Listen)
+import Lib.X25519 (PublicKey)
+import Std.Bytes
+import Std.File (FileError)
+import Std.Json (JsonError)
+import Std.Map (Map)
+import Std.Set
+import Std.String
+import Std.Time (Clock)
+
+type Config(
+  Settings settings,
+  /// The edge's WireGuard interface.
+  String interface,
+  /// What to make it from, when the host does not.
+  Option<OwnTunnel> tunnel,
+  /// Where the coordinator serves devices, home's agent, its own command line, and joining devices.
+  Listen devices,
+  Listen home,
+  Listen ownSocket,
+  Listen enrolment,
+  String database,
+  /// The operator's network descriptor.
+  Option<String> network
+)
+
+type ConfigError =
+  | Unreadable(FileError)
+  | NotJson(JsonError)
+  /// The file does not hold the key that it should.
+  | NoKey(String path)
+
+/// The file itself, which the NixOS module or `install` writes.
+type Written(
+  String interface,
+  WrittenMachine hub,
+  WrittenMachine edge,
+  String edgeHost,
+  UInt16 edgePort,
+  Array<WrittenMachine> machines,
+  Int prefix,
+  Pool pool,
+  String dns,
+  UInt16 listen,
+  WrittenEnrolment enrolment,
+  String database,
+  Option<String> hubKeyFile,
+  UInt16 agentListen,
+  String adminSocket,
+  Array<LockKey> lockKeys,
+  String enrolmentKem,
+  Option<UInt64> minRosterVersion,
+  Option<RosterDigest> rosterDigest,
+  Option<OwnTunnel> tunnel,
+  Option<String> network,
+  Option<Map<String, Ip>> limited
+)
+
+type WrittenMachine(Ip address, PublicKey publicKey)
+
+type WrittenEnrolment(Ip host, UInt16 port, Option<String> certificate, Option<String> key)
+
+/// Reads the file and the keys. The key that enrolment is sealed to, and its certificate, are made at
+/// the first start.
+Config load[Go, Fail<ConfigError>](String path) {
+  text = mapError(Unreadable, () -> File.read(path))
+  Written written = mapError(NotJson, () -> Json.decode(text))
+  tls = match (written.enrolment.certificate, written.enrolment.key) {
+    (Some(certificate), Some(key)) -> Some((certificate, key)),
+    else -> None
+  }
+  Foldable.forEach(tls, ((certificateFile, keyFile)) ->
+    _ensureCertificate(certificateFile, keyFile)
+  )
+  Config(
+    settings = _settings(written),
+    interface = written.interface,
+    tunnel = written.tunnel,
+    devices = _listen(tls, written.edge.address, written.listen),
+    home = _listen(None, written.edge.address, written.agentListen),
+    ownSocket = UnixSocket(path = written.adminSocket, mode = 0o600),
+    enrolment = _listen(tls, written.enrolment.host, written.enrolment.port),
+    database = written.database,
+    network = written.network
+  )
+}
+
+String errorMessage(ConfigError error) {
+  match error {
+    Unreadable(reason) -> File.errorMessage(reason),
+    NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
+    NoKey(path) -> "${path} does not hold the key it should"
+  }
+}
+
+Settings _settings[Go, Fail<ConfigError>](Written written) {
+  fixed = [written.hub, written.edge] ++ written.machines
+  policy = Policy(
+    pool = written.pool,
+    reservedKeys = Set.fromArray(Functor.map(fixed, (machine) -> machine.publicKey)),
+    reservedAddresses = Set.fromArray(Functor.map(fixed, (machine) -> machine.address)),
+    floor = getOr(written.minRosterVersion, 0)
+  )
+  Settings(
+    hubKey = written.hub.publicKey,
+    hubAddress = written.hub.address,
+    hubBase = Functor.map(written.hubKeyFile, _sharedKey),
+    kem = kemKey(written.enrolmentKem),
+    edgeKey = written.edge.publicKey,
+    edgeAddress = written.edge.address,
+    host = written.edgeHost,
+    wireGuardPort = written.edgePort,
+    port = written.listen,
+    prefix = written.prefix,
+    dns = written.dns,
+    trust = Trust(policy, genesis = written.lockKeys, pinned = written.rosterDigest),
+    limited = getOr(written.limited, Empty.empty())
+  )
+}
+
+Listen _listen(Option<(String, String)> tls, Ip ip, UInt16 port) {
+  match tls {
+    Some((certificateFile, keyFile)) ->
+      Tls(endpoint = Endpoint(ip, port), certificateFile, keyFile),
+    None -> Plain(Endpoint(ip, port))
+  }
+}
+
+Key _sharedKey[Go, Fail<ConfigError>](String path) {
+  text = mapError(Unreadable, () -> File.read(path))
+  orFail(Key.parse(secret(String.trim(text))), NoKey(path))
+}
+
+/// The key in the folder that enrolment is sealed to. It is made when it is missing.
+StoredKey kemKey[Go, Fail<ConfigError>](String folder) {
+  path = "${folder}/kem.key"
+  bytes = mapError(Unreadable, () -> {
+    if File.info(path) == None {
+      made = MlKem.stored()
+      File.createPrivateFolder(folder)
+      File.writePrivate(path, expose(MlKem.storedToBytes(made)))
+      File.writeBytes("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)))
+    }
+    File.readBytes(path)
+  })
+  orFail(MlKem.parseStored(secret(bytes)), NoKey(path))
+}
+
+// Devices pin the certificate itself, so it says nothing of value and is good for ten years. Its
+// SHA-256 is written beside it, for an operator to compare.
+_ensureCertificate[Go, Fail<ConfigError>](String certificateFile, String keyFile) {
+  pem = mapError(Unreadable, () -> {
+    if _isMissing(certificateFile) || _isMissing(keyFile) {
+      now = Time.runClock(() -> Clock.now())
+      Identity(certificate, privateKey) =
+        Certificate.selfSigned("island", now, Time.hours(24 * 3650))
+      File.writePrivate(keyFile, Bytes.fromString(expose(privateKey)))
+      File.write(certificateFile, Certificate.format(certificate))
+    }
+    File.read(certificateFile)
+  })
+  certificate = orFail(Certificate.parse(pem), NoKey(path = certificateFile))
+  digest = String.toUpper(Hex.encode(Hash.sha256(Certificate.toDer(certificate))))
+  name = getOr(String.stripSuffix(certificateFile, ".crt"), certificateFile)
+  mapError(Unreadable, () -> File.write("${name}.sha256", "${digest}\n"))
+}
+
+Bool _isMissing[Go, Fail<FileError>](String path) {
+  Foldable.all(File.info(path), (found) -> found.size == 0)
+}

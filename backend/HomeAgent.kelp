@@ -1,0 +1,135 @@
+/// `island-agent`: home's side of the island, and its log drain. `Island.Commands.HomeCommands` has
+/// its command line.
+
+import Island.Commands.HomeCommands
+import Island.Commands.HomeInstall
+import Island.Commands.Operator
+import Island.Home.Config (Config)
+import Island.EdgeCall (EdgeAccess)
+import Island.Home.Asking (Others)
+import Island.Home.Beside (Outside, Secrets, Turn)
+import Island.Home.Dialling
+import Island.Home.PublicAddress
+import Island.Home.LogDrain
+import Island.Home.Server
+import Island.Home.Signing
+import Island.Home.Store
+import Island.Journal
+import Island.Trouble (Trouble)
+import Island.Ssh.Authority
+import Island.Ssh.Keygen
+import Lib.Command (Commands)
+import Lib.Flags (Argument)
+import Lib.Http (ClientOptions)
+import Lib.Ip
+import Lib.Key
+import Lib.MlKem
+import Lib.Network (Interface)
+import Lib.Rpc.Client (Security)
+import Lib.WireGuard (Device, WireGuard)
+import Lib.X25519 (PrivateKey)
+import Linux.OwnInterface
+import Std.Array
+import Std.Log (Log)
+import Std.Task
+import Std.Time (Clock)
+
+main[Go, Async]() {
+  request = Flags.run(HomeCommands.commandLine)
+  Trouble.runProgram(() -> match request {
+    HomeCommands.Run(Argument(configuration)) -> _run(configuration),
+    HomeCommands.Drain(Argument(configuration)) -> _drain(configuration),
+    HomeCommands.Install(installing) ->
+      Operator.run(() -> Command.run(() -> HomeInstall.run(installing)))
+  })
+}
+
+_run[Go, Async, Fail<Trouble>](String path) {
+  config = Config.load(path)
+  Foldable.forEach(config.tunnel, (tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
+    Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
+  ))
+  Journal.run(() -> Command.run(() -> _prepareAuthority(Store.sshFolder(config.places))))
+  _really(config, () -> {
+    (privateKey, device) = _untilKeyed(config.interface, False)
+    settings = config.settings(privateKey)
+    edge = Foldable.find(device.peers, (peer) -> peer.publicKey == settings.edge.publicKey)
+    inUse = Monad.flatMap(edge, (peer) -> peer.presharedKey)
+    home = Store.load(config.places, settings, config.edgeBase, inUse, Clock.now())
+    Server.run(config, home, (give) -> _watchNetwork(config.interface, give))
+  })
+}
+
+_drain[Go, Async, Fail<Trouble>](String path) {
+  Journal.run(() -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
+}
+
+// The real world behind the server's effects.
+a _really[Go, Async, r](Config config, a fn[Secrets, Outside, WireGuard, Clock, Log, r]() action) {
+  edge = EdgeAccess(
+    address = config.edge.ip,
+    port = config.edge.port,
+    security = Plaintext,
+    base = config.edgeBase
+  )
+  others = Others(
+    edge,
+    addressServices = config.addressSources,
+    sshFolder = Store.sshFolder(config.places)
+  )
+  Journal.run(() -> Time.runClock(() -> WireGuard.run(() -> Command.run(() ->
+    Http.run(_answerLimit, () -> Asking.really(others, () -> match action() {
+      Secrets.unguessable() -> Key.random(),
+      Secrets.secretFor(key) -> MlKem.encapsulate(key),
+      Secrets.sign(message) -> Signing.sign(config.signing, message)
+    }))
+  ))))
+}
+
+// Home does without certificates when `ssh-keygen` does not run, and says so.
+_prepareAuthority[Go, Commands, Log](String folder) {
+  match try(() -> Authority.prepare(folder)) {
+    Ok(_) -> (),
+    Err(error) ->
+      Log.error("the SSH certificate authority is not ready: ${Keygen.errorMessage(error)}", [])
+  }
+}
+
+// The host may still be making the interface when the agent starts.
+(PrivateKey, Device) _untilKeyed[Async, WireGuard, Log](String interface, Bool isTold) {
+  read = WireGuard.read(interface)
+  match read {
+    Ok(Device(privateKey = Some(key), ...) as device) -> (key, device),
+    else -> {
+      reason = match read {
+        Err(error) -> WireGuard.errorMessage(error),
+        Ok(_) -> "it has no key"
+      }
+      if !isTold { Log.warning("waiting for ${interface}: ${reason}", []) }
+      Task.sleep(Time.seconds(1))
+      _untilKeyed(interface, True)
+    }
+  }
+}
+
+// Home's addresses, and every change of an address or a route. The kernel tells a burst of them.
+_watchNetwork[Go, Async, Fail<Trouble>](String interface, fn[Async](Turn) give) {
+  settle = Time.seconds(1)
+  Trouble.saying(Network.errorMessage, () -> Task.scope(() -> {
+    Task.start(() -> Network.watchRoutes(settle, () ->
+      give(Turn((now) -> PublicAddress.ask("a network change", now)))
+    ))
+    Network.watch(settle, (interfaces) ->
+      give(Turn((_) -> Dialling.moved(_addressesOf(interface, interfaces))))
+    )
+  }))
+}
+
+Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
+  others = Array.filter(interfaces, (one) -> one.name != island)
+  usable = Array.filter(Monad.flatMap(others, (one) -> one.addresses), (one) -> one.isUsable)
+  Functor.map(usable, (one) -> Ip.address(one.address))
+}
+
+// More than any of the services has to say, and from no other address than the one asked.
+ClientOptions _answerLimit = ClientOptions(...Http.clientDefaults, body = 1024, redirects = 0)

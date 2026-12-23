@@ -150,7 +150,7 @@ See `nixos/module.nix` for every option.
 ### Any Linux
 
 `nix build .#release` produces three single-file programs for the Linux
-machine's architecture, with every library inside them: `island-agent`,
+machine's architecture, which need no library: `island-agent`,
 `island-coordinator` and `island`. They need nothing from Nix on the machine
 that runs them. Each tagged release attaches them for x86_64 and aarch64
 Linux, the `island` command for Apple silicon Macs, the signed Android app
@@ -310,15 +310,23 @@ build keeps using until `flutter clean`.
 Everything goes through the flake:
 
 ```sh
-nix flake check        # Haskell tests, lint, formatting, VM tests
+nix flake check        # the backend's tests, formatting, VM tests; on Linux
 nix run .#fmt          # format
 nix run .#codegen      # regenerate protobuf code
+nix develop .#backend  # a shell for backend/, with Kelp and Go: kelp test Island
+nix run .#deps         # after an import in backend/ that needs a Go module
 (cd mobile && flutter test)
 ```
 
 The NixOS VM tests start an edge, a hub and members, move the hub to a new
-address mid-test, enrol devices, play a hostile edge and check that the
-single-file bundles work on a machine without Nix.
+address mid-test, enrol devices, play a hostile edge, take an island over from
+the programs before Kelp, and check that the single files work without Nix.
+
+The backend is written in [Kelp](https://github.com/purplenoodlesoop/kelp), a
+pure functional language that compiles to Go. Kelp is young, so the flake pins
+the compiler that these sources need. An island on the earlier programs in
+Haskell changes its hosts one after the other, and nobody joins again:
+[DESIGN.md](DESIGN.md#taking-over-from-the-haskell) has the steps.
 
 ### Releasing the Mac app
 
@@ -346,7 +354,7 @@ CI fetches the patched-Go `libwg-go` behind the APK from the island-vpn cache, w
 
 | Path | What it is |
 | --- | --- |
-| `backend/` | Haskell: the coordinator, the hub agent and the `island` CLI |
+| `backend/` | Kelp: the coordinator, the hub agent and the `island` CLI |
 | `mobile/` | Flutter: the app for Android, macOS and Linux |
 | `nix/` | Builds, checks and tasks, one file per concern |
 | `nixos/module.nix` | The NixOS modules: coordinator, agent and the app's tunnel helper |

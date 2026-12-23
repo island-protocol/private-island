@@ -1,8 +1,9 @@
 {
   lib,
+  module,
   pkgs,
+  programs,
   protocol,
-  self,
   ...
 }:
 let
@@ -20,8 +21,6 @@ let
     edgePrivate
     ;
 
-  island = self.packages.${pkgs.stdenv.hostPlatform.system}.island;
-
   machinePrivate = "MMU7SGVy+qsSkTrbajNp32ZqtcF3c1vUG06k4Fik038=";
   machineKey = "VP+pg0wkMLZpMtY6QedzJET/2I6+hc6sNZMDgIdd1jI=";
   trustFile = trustFileWith twoLockKeys;
@@ -30,8 +29,8 @@ let
     pkgs.writeText "island-machine-psk" "CwiFBZYYBrpEkbg+y57uF2+NAnEz9j2qPQRpnNs4+7k="
   );
 
-  common = {
-    imports = [ self.nixosModules.island ];
+  common = island: {
+    imports = [ module ];
     networking.firewall.enable = false;
     networking.useDHCP = false;
     environment.systemPackages = [
@@ -64,7 +63,7 @@ let
 
   lanMember = address: {
     imports = [
-      common
+      (common programs.member)
       (wan [ 2 ])
       (placed "eth1" address "192.168.7.1")
     ];
@@ -73,7 +72,7 @@ let
   nodes = {
     edge = {
       imports = [
-        common
+        (common programs.edge)
         (wan [ 1 ])
         (placed "eth1" "203.0.113.3" null)
       ];
@@ -92,7 +91,7 @@ let
       };
       services.island.coordinator = {
         enable = true;
-        package = island;
+        package = programs.edge;
         hub = {
           address = "10.20.0.1";
           publicKey = hubKey;
@@ -121,7 +120,7 @@ let
 
     hub = {
       imports = [
-        common
+        (common programs.hub)
         (wan [
           1
           2
@@ -159,7 +158,7 @@ let
       boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
       services.island.agent = {
         enable = true;
-        package = island;
+        package = programs.hub;
         coordinator = "10.20.0.3";
         hubAddress = "10.20.0.1";
         rotateEvery = 10;
@@ -189,7 +188,7 @@ let
 
     router = {
       imports = [
-        common
+        (common programs.member)
         (wan [
           1
           2
@@ -231,7 +230,7 @@ let
       };
       services.island.machine = {
         enable = true;
-        package = island;
+        package = programs.member;
         network = "/var/lib/island-machine/network.json";
       };
     };
@@ -242,7 +241,7 @@ let
 
   farRouter = {
     imports = [
-      common
+      (common programs.member)
       (wan [
         1
         3
@@ -268,7 +267,7 @@ let
 
   farMember = {
     imports = [
-      common
+      (common programs.member)
       (wan [ 3 ])
       (placed "eth1" "192.168.8.30" "192.168.8.1")
     ];
@@ -575,52 +574,50 @@ let
   '';
 in
 {
-  flake.output.checks = {
-    island-lan-direct-vm = pkgs.testers.runNixOSTest {
-      name = "island-lan-direct";
-      nodes = nodes // {
-        gamma = lanMember "192.168.7.23";
-      };
-      testScript = lib.concatStringsSep "\n" [
-        setup
-        enrolled
-        linked
-        hairpin
-        fallback
-        startedAgain
-        chain
-        dialled
-      ];
+  island-lan-direct-vm = pkgs.testers.runNixOSTest {
+    name = "island-lan-direct";
+    nodes = nodes // {
+      gamma = lanMember "192.168.7.23";
     };
+    testScript = lib.concatStringsSep "\n" [
+      setup
+      enrolled
+      linked
+      hairpin
+      fallback
+      startedAgain
+      chain
+      dialled
+    ];
+  };
 
-    island-nat-direct-vm = pkgs.testers.runNixOSTest {
-      name = "island-nat-direct";
-      nodes = nodes // {
-        router = {
-          imports = [ nodes.router ];
-          networking.firewall.enable = lib.mkForce true;
-        };
-        far = farRouter;
-        delta = farMember;
+  island-nat-direct-vm = pkgs.testers.runNixOSTest {
+    name = "island-nat-direct";
+    nodes = nodes // {
+      router = {
+        imports = [ nodes.router ];
+        networking.firewall.enable = lib.mkForce true;
       };
-      testScript = lib.concatStringsSep "\n" [
-        setup
-        enrolled
-        natLinked
-      ];
+      far = farRouter;
+      delta = farMember;
     };
+    testScript = lib.concatStringsSep "\n" [
+      setup
+      enrolled
+      natLinked
+    ];
+  };
 
-    island-lan-machine-vm = pkgs.testers.runNixOSTest {
-      name = "island-lan-machine";
-      inherit nodes;
-      testScript = lib.concatStringsSep "\n" [
-        setup
-        enrolled
-        descriptor
-        machineLinked
-        machineStartedAgain
-        machineLeaves
-      ];
-    };
+  island-lan-machine-vm = pkgs.testers.runNixOSTest {
+    name = "island-lan-machine";
+    inherit nodes;
+    testScript = lib.concatStringsSep "\n" [
+      setup
+      enrolled
+      descriptor
+      machineLinked
+      machineStartedAgain
+      machineLeaves
+    ];
   };
 }

@@ -1,0 +1,223 @@
+/// `island follow` and `island machine`: from their options and pins to a running member or machine.
+///
+/// Both go by a network descriptor and take up the next one when the roster names it.
+
+import Island.Approval (Trust)
+import Island.Chain
+import Island.Deployment
+import Island.EdgeCall (EdgeAccess)
+import Island.Interface (KeyedDevice)
+import Island.Listing (Start)
+import Island.Member.Asking (Access)
+import Island.Member.Beside (Secrets)
+import Island.Member.Node (EdgePins, Settings)
+import Island.Member.Server (Source)
+import Island.Member.Step (NodeMethod)
+import Island.Network (DirectoryKey, Hub, Network)
+import Island.Trouble (Trouble)
+import Lib.Ed25519
+import Lib.Ip (Endpoint, Ip, Prefix)
+import Lib.Key (Key)
+import Lib.MlDsa
+import Lib.Rpc (Address)
+import Lib.Rpc.Client (Security, SourcePort, Target)
+import Lib.Rpc.Server as RpcServer (Listen)
+import Lib.WireGuard (WireGuard)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File
+import Std.Json
+import Std.Log (Log)
+import Std.Map
+import Std.Random (Random)
+import Std.Set
+import Std.Time (Clock, Duration)
+import Std.UInt8
+
+/// What `island follow` is told.
+type Following(
+  Pins pins,
+  String interface,
+  /// The key that enrolment gave the link to the edge.
+  Key edgeBase,
+  Duration rotateEvery
+)
+
+type Pins =
+  /// The file of the network descriptor, which is replaced when the roster names another.
+  | Described(String path)
+  /// Each pin by itself. The signing folder has home's directory key, and the trust file says where
+  /// the chain of rosters starts.
+  | Given(GivenPins)
+
+type GivenPins(
+  Ip host,
+  UInt16 port,
+  PublicKey hubKey,
+  PublicKey edgeKey,
+  String hubSigning,
+  String trust
+)
+
+/// What `island machine` is told.
+type Serving(
+  /// The file of the network descriptor.
+  String network,
+  String interface,
+  /// Peers that the host configures besides those of the network.
+  Array<PublicKey> keep,
+  /// The addresses of the members that pair only with home.
+  Array<Ip> limited
+)
+
+/// What both work with.
+type Working = [Go, Async, WireGuard, Secrets, Clock, Log, Fail<Trouble>]
+
+type Sources = Array<Source<[Fail<Trouble>]>>
+
+/// Follows home as a member until the program is told to stop.
+follow[Working](Following options, Sources sources) {
+  own = Interface.whenKeyed(options.interface)
+  (settings, edge, access) = match options.pins {
+    Described(path) -> _described(own, Deployment.load(path), options.edgeBase),
+    Given(pins) -> _pinned(own, pins, options.edgeBase)
+  }
+  start = Server.Start(
+    settings = Settings(...settings, every = options.rotateEvery),
+    edge = Some(edge),
+    interface = options.interface,
+    device = own.device
+  )
+  match (options.pins, _run(start, access, [], sources)) {
+    (Described(path), Some(network)) -> {
+      Trouble.withFiles(() -> File.writePrivate(path, network))
+      Log.info("the roster names another network descriptor: following it", [])
+      follow(options, sources)
+    },
+    else -> ()
+  }
+}
+
+/// Takes part as a machine until the program is told to stop. The file of the descriptor stays as
+/// the host wrote it.
+machine[Working](Serving options, Sources sources) {
+  _machine(options, Deployment.load(options.network), sources)
+}
+
+_machine[Working](Serving options, Network network, Sources sources) {
+  own = Interface.whenKeyed(options.interface)
+  settings =
+    _settings(own, network.hub, network.edge.publicKey, network.subnet, Chain.trustOf(network))
+  address = match Foldable.find(network.machines, (one) -> one.publicKey == settings.publicKey) {
+    Some(found) -> found.address,
+    None -> Trouble.trouble("this machine's WireGuard key is not among the network's machines")
+  }
+  others = Functor.map(network.machines, (one) -> one.publicKey)
+  start = Server.Start(
+    settings = Settings(
+      ...settings,
+      network = Some(network),
+      fixed = settings.fixed ++ Set.fromArray(others ++ options.keep),
+      limited = Set.fromArray(options.limited)
+    ),
+    edge = None,
+    interface = options.interface,
+    device = own.device
+  )
+  port = network.hub.port
+  access = Access(home = network.hub.address, port, edge = None, enrolment = None)
+  Log.info("taking part in direct links as ${address}, always reachable through the hub", [])
+  next = _run(start, access, [(Plain(Endpoint(ip = address, port)), Step.machine)], sources)
+  Foldable.forEach(next, (bytes) -> {
+    Log.info("the roster names another network descriptor: taking part with it", [])
+    _machine(options, Trouble.saying(Network.errorMessage, () -> Network.decode(bytes)), sources)
+  })
+}
+
+Option<Bytes> _run[Working](
+  Server.Start start,
+  Access access,
+  Array<(Listen, Array<NodeMethod>)> servers,
+  Sources sources
+) {
+  Trouble.saying(
+    (error) -> "it cannot serve: ${Rpc.errorMessage(error)}",
+    () -> Asking.really(access, () -> Server.run(start, servers, sources))
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Pins
+
+(Settings, EdgePins, Access) _described[Go](KeyedDevice own, Network network, Key base) {
+  Network(hub, edge, machines, subnet, ...) = network
+  security = if Bytes.isEmpty(edge.certificate) { Plaintext } else { Pinned(edge.certificate) }
+  settings = Settings(
+    ..._settings(own, hub, edge.publicKey, subnet, Chain.trustOf(network)),
+    network = Some(network),
+    machines = Map.fromArray(Functor.map(machines, (one) -> (one.publicKey, one.address)))
+  )
+  access = Access(
+    home = hub.address,
+    port = hub.port,
+    edge = Some(EdgeAccess(address = edge.address, port = edge.port, security, base)),
+    enrolment = Some(Target(
+      address = Host(host = edge.enrolment.host, port = edge.enrolment.port),
+      security,
+      source = AnyPort
+    ))
+  )
+  (settings, EdgePins(publicKey = edge.publicKey, base, canRejoin = True), access)
+}
+
+// Nobody says how large the island is, so it is a /24 as islands are, nor where the edge is in public.
+(Settings, EdgePins, Access) _pinned[Go, Fail<Trouble>](KeyedDevice own, GivenPins pins, Key base) {
+  GivenPins(host, port, hubKey, edgeKey, hubSigning, trust) = pins
+  written = Trouble.withFiles(() -> File.read(trust))
+  Chain.Pinned(trust = start, hubAddress, hubPort) = Trouble.saying(
+    (error) -> "the trust file does not read: ${Json.errorMessage(error)}",
+    () -> Chain.parse(written)
+  )
+  hub = Hub(
+    publicKey = hubKey,
+    address = hubAddress,
+    port = hubPort,
+    directoryKey = _directoryKey(hubSigning)
+  )
+  subnet = orFail(Ip.prefix(hubAddress, 24), Trouble(words = "${hubAddress} has no /24"))
+  edge = EdgeAccess(address = host, port, security = Plaintext, base)
+  (
+    _settings(own, hub, edgeKey, Ip.network(subnet), start),
+    EdgePins(publicKey = edgeKey, base, canRejoin = False),
+    Access(home = hubAddress, port = hubPort, edge = Some(edge), enrolment = None)
+  )
+}
+
+Settings _settings[Go](KeyedDevice own, Hub hub, PublicKey edgeKey, Prefix subnet, Trust trust) {
+  drawn = Random.run(() ->
+    Functor.map(Array.range(0, 16), (_) -> getOr(UInt8.fromInt(Random.between(0, 256)), 0))
+  )
+  Settings(
+    privateKey = own.privateKey,
+    publicKey = X25519.publicOf(own.privateKey),
+    start = Start(Bytes.fromArray(drawn)),
+    listenPort = own.device.listenPort,
+    hub,
+    subnet,
+    trust,
+    network = None,
+    machines = Empty.empty(),
+    fixed = Set.fromArray([hub.publicKey, edgeKey]),
+    limited = Empty.empty(),
+    every = Time.minutes(2)
+  )
+}
+
+DirectoryKey _directoryKey[Go, Fail<Trouble>](String folder) {
+  half = (String name) -> Trouble.withFiles(() -> File.readBytes("${folder}/${name}.pub"))
+  match (Ed25519.parse(half("ed25519")), MlDsa.parse(half("ml-dsa"))) {
+    (Some(ed25519), Some(mlDsa)) -> DirectoryKey(ed25519, mlDsa),
+    else -> Trouble.trouble("${folder} does not hold home's directory key")
+  }
+}

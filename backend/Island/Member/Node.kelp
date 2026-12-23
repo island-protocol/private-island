@@ -1,0 +1,201 @@
+/// What one device of the island knows: a member, or a machine that takes part in direct links.
+///
+/// Both follow the roster and home's directory and dial their neighbours. A member also looks after
+/// its links to home and to the edge, whose keys it agrees itself. A machine's link to home is its
+/// operator's, and it has none to the edge.
+
+import Island.Approval (Approved, Trust)
+import Island.EdgeKeys (EdgeKeys)
+import Island.Ladder (Trial)
+import Island.Links (Links)
+import Island.Listing (Listing, Start)
+import Island.Member.PairKey (PairKey)
+import Island.Member.Restarts (Restarts)
+import Island.Network (Hub, Network)
+import Island.Watching (Watching)
+import Island.WantedPeer (Aim)
+import Lib.Ip (Ip, Prefix)
+import Lib.Key (Key)
+import Lib.WireGuard (Device, Peer)
+import Lib.X25519 (PrivateKey, PublicKey)
+import Std.Bytes (Bytes)
+import Std.Map (Map)
+import Std.Set (Set)
+import Std.Time (Duration, Instant)
+
+/// This is the truth, and WireGuard follows it (`Island.Member.Peers`).
+type Node(
+  Settings settings,
+  /// The roster in force, `None` before the first.
+  Option<Approved> roster,
+  /// The addresses the device holds outside the island, `None` until it was told.
+  Option<Array<Ip>> addresses,
+  /// The peers of its WireGuard as last read, when that was, and how the links are.
+  Array<Peer> peers,
+  Instant looked,
+  Links links,
+  /// When it last began anew, as after a sleep.
+  Instant began,
+  /// `None` for a machine, whose operator looks after its link to home.
+  Option<HomeLink> home,
+  /// `None` for a machine, which has no link to the edge.
+  Option<EdgeSide> edge,
+  Map<Stream, Watching> streams,
+  Map<PublicKey, Neighbour> neighbours,
+  /// What home last said of each device, and when home signed the latest directory.
+  Map<PublicKey, Listing> listings,
+  Instant directed,
+  /// The machines that take part in direct links, as home lists them.
+  Set<PublicKey> taking,
+  /// The offers that were answered, by their keys, until nobody could take them any more.
+  Map<Bytes, Instant> answered,
+  /// The number of the work under way for each duty, and the last one given.
+  Map<Duty, Int> busy,
+  Int lastWork,
+  /// The network descriptor to follow from now on, once the roster names another.
+  Option<Bytes> moved
+)
+
+type Settings(
+  PrivateKey privateKey,
+  PublicKey publicKey,
+  /// Drawn at each start, so that the others learn that this device has no sessions any more.
+  Start start,
+  /// Where the device listens, in all its networks.
+  UInt16 listenPort,
+  Hub hub,
+  /// The network of the island's addresses.
+  Prefix subnet,
+  Trust trust,
+  /// The descriptor that the device goes by, `None` when its operator gave the pins one by one.
+  Option<Network> network,
+  /// The machines a member may link with, by key.
+  Map<PublicKey, Ip> machines,
+  /// The peers that somebody else configures.
+  Set<PublicKey> fixed,
+  /// The members that pair only with home.
+  Set<Ip> limited,
+  /// How often keys are replaced.
+  Duration every
+)
+
+/// The edge as a member's pins name it. `canRejoin` is false when nobody said where it can be reached
+/// without the island.
+type EdgePins(PublicKey publicKey, Key base, Bool canRejoin)
+
+type HomeLink(
+  PairKey keys,
+  /// `Peers` starts the link over whenever the count in it differs.
+  Restarts restarts,
+  /// Home's public endpoint, as home signed it.
+  Option<Aim> aim,
+  /// How often pairing failed in a row, and when to pair next.
+  Int failures,
+  Instant due
+)
+
+type EdgeSide(
+  EdgePins pins,
+  EdgeKeys keys,
+  /// `Peers` starts the link over whenever the count in it differs.
+  Restarts restarts,
+  /// When the last rejoin was issued.
+  Option<Instant> rejoined
+)
+
+/// Another member, or a machine that takes part.
+type Neighbour(
+  PublicKey publicKey,
+  Ip address,
+  /// `None` until the two have agreed a key. Only then does WireGuard have a peer for it.
+  Option<PairKey> keys,
+  /// The search for an endpoint that answers, `None` while the link is direct.
+  Option<Trial> trial,
+  /// When it moved or started again: only a later handshake counts.
+  Option<Instant> left,
+  /// How often its peer was started afresh: `Peers` does so whenever this differs.
+  Int starts,
+  /// Whether a new key is wanted in place of the one there is.
+  Bool isStale,
+  /// When to pair again after a failure.
+  Option<Instant> retry
+)
+
+/// What tells the device of changes: home's directory, and the edge's news of its members.
+type Stream = FromHome | FromEdge
+
+/// What a device has done elsewhere, one thing at a time for each.
+type Duty =
+  | Following(Stream)
+  | Rejoining
+  | EdgeKey
+  | HomeKey
+  | NeighbourKey(PublicKey)
+  | Answering(PublicKey)
+  | History
+
+/// A device that starts with the peers its WireGuard has. `edge` is there for a member.
+Node start(Settings settings, Option<EdgePins> edge, Device device, Instant now) {
+  // The key that the host gave a peer. Without one, no handshake succeeds until the two pair.
+  keyOf = (PublicKey publicKey, Key other) -> {
+    peer = Foldable.find(device.peers, (one) -> one.publicKey == publicKey)
+    getOr(Monad.flatMap(peer, (one) -> one.presharedKey), other)
+  }
+  Node(
+    settings,
+    roster = None,
+    addresses = None,
+    peers = device.peers,
+    looked = now,
+    links = Empty.empty(),
+    began = now,
+    home = Functor.map(edge, (pins) -> HomeLink(
+      keys = PairKey.first(keyOf(settings.hub.publicKey, pins.base), now),
+      restarts = Restarts.none,
+      aim = None,
+      failures = 0,
+      due = now
+    )),
+    edge = Functor.map(edge, (pins) -> EdgeSide(
+      pins,
+      keys = EdgeKeys.start(pins.base, keyOf(pins.publicKey, pins.base), [], now),
+      restarts = Restarts.none,
+      rejoined = None
+    )),
+    streams = Empty.empty(),
+    neighbours = Empty.empty(),
+    listings = Empty.empty(),
+    directed = Time.fromUnix(0),
+    taking = Empty.empty(),
+    answered = Empty.empty(),
+    busy = Empty.empty(),
+    lastWork = 0,
+    moved = None
+  )
+}
+
+/// The last handshake with a peer, as WireGuard last said.
+Option<Instant> handshakeWith(Node node, PublicKey publicKey) {
+  peer = Foldable.find(node.peers, (one) -> one.publicKey == publicKey)
+  Monad.flatMap(peer, (one) -> one.handshake)
+}
+
+/// Whether the peer is the edge.
+Bool isEdge(Node node, PublicKey publicKey) {
+  Foldable.any(node.edge, (edge) -> edge.pins.publicKey == publicKey)
+}
+
+changeHome[State<Node>](HomeLink fn(HomeLink) change) {
+  State.update((node) -> Node(...node, home = Functor.map(node.home, change)))
+}
+
+changeEdge[State<Node>](EdgeSide fn(EdgeSide) change) {
+  State.update((node) -> Node(...node, edge = Functor.map(node.edge, change)))
+}
+
+changeNeighbour[State<Node>](PublicKey publicKey, Neighbour fn(Neighbour) change) {
+  State.update((node) -> Node(
+    ...node,
+    neighbours = Map.update(node.neighbours, publicKey, (one) -> Functor.map(one, change))
+  ))
+}

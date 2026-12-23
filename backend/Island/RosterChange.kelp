@@ -1,0 +1,63 @@
+/// Changes to a roster, each giving the next one of the chain, ready to be signed.
+
+import Island.Approval (Approved)
+import Island.LockKey (Fingerprint, LockKey, Role)
+import Island.Name (Label, Name)
+import Island.Roster (Member, Roster)
+import Lib.X25519 (PublicKey)
+import Std.Array
+
+type ChangeError =
+  | NotAMember(PublicKey publicKey)
+  /// Another member already answers to this label.
+  | LabelInUse(Label label)
+
+/// The roster that follows the one held and says the same.
+Roster next(Approved held) {
+  current = held.signed.roster
+  Roster(...current, version = current.version + 1, previous = Some(Approval.digestOf(held.signed)))
+}
+
+Roster admitting(Roster roster, Member member) {
+  Roster(...roster, members = roster.members ++ [member])
+}
+
+Roster removing[Fail<ChangeError>](Roster roster, PublicKey publicKey) {
+  _ = _memberOf(roster, publicKey)
+  left = Array.filter(roster.members, (member) -> member.publicKey != publicKey)
+  Roster(...roster, members = left)
+}
+
+/// Gives a member another name, and also the lock key of its device, which goes by the old one.
+Roster renaming[Fail<ChangeError>](Roster roster, PublicKey publicKey, Name name) {
+  old = Name.labelOf(_memberOf(roster, publicKey).name)
+  label = Name.labelOf(name)
+  isTaken = (Member other) -> other.publicKey != publicKey && Name.labelOf(other.name) == label
+  if Foldable.any(roster.members, isTaken) { fail(LabelInUse(label)) }
+  members = Functor.map(roster.members, (member) ->
+    if member.publicKey == publicKey { Member(...member, name) } else { member }
+  )
+  lockKeys = Functor.map(roster.lockKeys, (key) -> {
+    isTheDevices =
+      key.role == Device && Functor.map(Name.parse(key.name), Name.labelOf) == Some(old)
+    if isTheDevices { LockKey(...key, name = Name.format(name)) } else { key }
+  })
+  Roster(...roster, members, lockKeys)
+}
+
+/// Trusts another lock key. There is one recovery key at most, so a new one takes the old one's
+/// place.
+Roster trusting(Roster roster, LockKey added) {
+  kept = Array.filter(roster.lockKeys, (key) -> key.role != Recovery || added.role != Recovery)
+  Roster(...roster, lockKeys = kept ++ [added])
+}
+
+Roster untrusting(Roster roster, Fingerprint fingerprint) {
+  kept = Array.filter(roster.lockKeys, (key) -> LockKey.fingerprintOf(key) != fingerprint)
+  Roster(...roster, lockKeys = kept)
+}
+
+Member _memberOf[Fail<ChangeError>](Roster roster, PublicKey publicKey) {
+  found = Foldable.find(roster.members, (member) -> member.publicKey == publicKey)
+  orFail(found, NotAMember(publicKey))
+}

@@ -1,0 +1,60 @@
+/// The devices as peers of the edge's WireGuard: what to change there when the edge knows something
+/// new, or finds the interface other than it should be.
+
+import Island.Coordinator.Edge (Edge, Enrolled)
+import Lib.Ip
+import Lib.Key (Key)
+import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.X25519 (PublicKey)
+import Std.Array
+import Std.Map (Map)
+
+/// What the interface needs after the edge came from one state to another. A link that gets another
+/// key keeps everything else: giving it its address again would drop the packets of that moment.
+Array<PeerChange> between(Edge before, Edge after) {
+  gone = Array.filter(Map.keys(before.enrolled), (key) -> !Map.contains(after.enrolled, key))
+  devices = Array.filterMap(Map.values(after.enrolled), (device) ->
+    match Map.get(before.enrolled, device.publicKey) {
+      None -> Some(_peer(device)),
+      Some(old) if old.key != device.key -> Some(_rekeyed(device.publicKey, device.key)),
+      Some(_) -> None
+    }
+  )
+  home = match after.homeKey {
+    Some(key) if before.homeKey != after.homeKey -> [_rekeyed(after.settings.hubKey, key)],
+    else -> []
+  }
+  Functor.map(gone, (publicKey) -> RemovePeer(publicKey)) ++ devices ++ home
+}
+
+/// What the interface needs when these are its peers. The machines that the host itself configures
+/// are left alone.
+Array<PeerChange> repairs(Edge edge, Array<Peer> peers) {
+  present = Map.fromArray(Functor.map(peers, (peer) -> (peer.publicKey, peer)))
+  wrong = Array.filter(Map.values(edge.enrolled), (device) ->
+    match Map.get(present, device.publicKey) {
+      Some(peer) ->
+        peer.presharedKey != Some(device.key) || peer.allowed != [Ip.alone(device.address)],
+      None -> True
+    }
+  )
+  strange = Array.filter(Map.keys(present), (key) ->
+    !Edge.isFixed(edge, key) && !Map.contains(edge.enrolled, key)
+  )
+  Functor.map(strange, (publicKey) -> RemovePeer(publicKey)) ++ Functor.map(wrong, _peer)
+}
+
+PeerChange _peer(Enrolled device) {
+  SetPeer(
+    publicKey = device.publicKey,
+    settings = PeerSettings(
+      ...WireGuard.unchanged,
+      presharedKey = Some(device.key),
+      allowed = Some([Ip.alone(device.address)])
+    )
+  )
+}
+
+PeerChange _rekeyed(PublicKey publicKey, Key key) {
+  SetPeer(publicKey, settings = PeerSettings(...WireGuard.unchanged, presharedKey = Some(key)))
+}

@@ -1,0 +1,174 @@
+/// The network descriptors that the edge serves.
+///
+/// Before the first roster nobody can approve anything, and the operator's own descriptor is the
+/// one in force. From then on it is the one that the roster names, or the first one served under a
+/// roster while no roster names any. When the operator's differs from that, it is offered for
+/// approval, as those are that members bring.
+
+import Island.Approval (CarriedNetwork)
+import Island.Calls
+import Island.Coordinator.Edge (Deployment, Descriptors, Edge, Settings)
+import Island.Deployment (DeploymentError)
+import Island.Digest (NetworkDigest)
+import Island.Network (Network)
+import Island.NetworkChange
+import Island.Wire (OfferNetworkRequest, OfferNetworkResponse)
+import Lib.Hex
+import Lib.MlKem
+import Lib.Rpc (RpcError, Status)
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.File (FileError)
+import Std.Log (Log)
+import Std.Map
+
+/// The descriptor in force, `None` when there is none yet or the edge does not have it.
+Option<Bytes> inForce[State<Edge>, Deployment, Log]() {
+  edge = State.get()
+  Descriptors(known, first, ...) = edge.descriptors
+  named = Monad.flatMap(edge.approved, (approved) -> approved.signed.roster.network)
+  match (edge.approved, named, first) {
+    (None, _, _) -> Functor.map(Deployment.configured(), Network.encode),
+    (_, Some(digest), _) | (_, None, Some(digest)) -> Map.get(known, digest),
+    (Some(_), None, None) -> Functor.map(Deployment.configured(), _keepFirst)
+  }
+}
+
+/// What waits for approval: the operator's descriptor when it says something else than the one in
+/// force, then those that members offered.
+Array<Bytes> offers[State<Edge>, Deployment, Log]() {
+  offered = State.get().descriptors.offered
+  match _configuredOffer() {
+    Some(bytes) -> [bytes] ++ Array.filter(offered, (other) -> other != bytes),
+    None -> offered
+  }
+}
+
+/// Says at the start what the operator's descriptor would change, when it waits for approval.
+announce[State<Edge>, Deployment, Log]() {
+  match _configuredOffer() {
+    Some(bytes) -> {
+      Log.info(
+        "the configured network descriptor differs from the approved one, so it is offered as ${_named(bytes)} and waits for two trusted devices to approve it; until then devices keep the approved one",
+        []
+      )
+      match (Monad.flatMap(inForce(), read), read(bytes)) {
+        (Some(before), Some(after)) ->
+          Foldable.forEach(NetworkChange.between(before, after), (line) ->
+            Log.info("  ${line}", [])
+          ),
+        else -> ()
+      }
+    },
+    None -> ()
+  }
+}
+
+/// Takes a descriptor from a member, to be shown to those who may approve it.
+OfferNetworkResponse offer[State<Edge>, Deployment, Log, Fail<RpcError>](
+  OfferNetworkRequest request
+) {
+  bytes = request.network
+  network = match read(bytes) {
+    Some(network) if Bytes.length(bytes) <= _largest -> network,
+    else -> Calls.refuse(InvalidArgument, "not a network descriptor")
+  }
+  isKnown = Foldable.any(inForce(), (current) -> _saysTheSame(current, network))
+  if !isKnown {
+    _change((descriptors) -> {
+      others = Array.filter(descriptors.offered, (other) -> other != bytes)
+      Descriptors(...descriptors, offered = Array.slice([bytes] ++ others, 0, _mostOffered))
+    })
+    Log.info(
+      "a member offered a network descriptor; it waits for two trusted devices to approve it",
+      []
+    )
+  }
+  OfferNetworkResponse
+}
+
+/// Keeps the descriptor that a new roster brought into force. What was offered before is settled.
+approve[State<Edge>](CarriedNetwork network) {
+  CarriedNetwork(bytes, digest, ...) = network
+  _change((descriptors) ->
+    Descriptors(...descriptors, known = Map.insert(descriptors.known, digest, bytes), offered = [])
+  )
+}
+
+/// Whether the edge can stand behind the descriptor: it names the edge's own keys and home's.
+Bool isOfThisEdge(Network network, Settings settings) {
+  network.edge.kem == MlKem.toBytes(MlKem.publicOf(settings.kem)) &&
+    network.edge.publicKey == settings.edgeKey &&
+    network.hub.publicKey == settings.hubKey
+}
+
+/// The operator's descriptor in a file. It is read whenever it is asked for, since the operator may
+/// put it in place while the program runs.
+Option<Network> configuredIn[Go, Log](String path) {
+  read = try(() -> File.read(path))
+  match Functor.map(read, (text) -> try(() -> Deployment.parse(text))) {
+    Ok(Ok(network)) -> Some(network),
+    Ok(Err(error)) -> {
+      Log.error("the network descriptor in ${path} cannot be used: ${error}", [])
+      None
+    },
+    Err(FileNotFound(...)) -> None,
+    Err(error) -> {
+      Log.error(File.errorMessage(error), [])
+      None
+    }
+  }
+}
+
+Bytes _keepFirst[State<Edge>, Log](Network network) {
+  bytes = Network.encode(network)
+  digest = Network.digestOf(bytes)
+  _change((descriptors) -> Descriptors(
+    ...descriptors,
+    known = Map.insert(descriptors.known, digest, bytes),
+    first = Some(digest)
+  ))
+  Log.info(
+    "the configured network descriptor is the island's first: from now on a change to it waits for two trusted devices",
+    []
+  )
+  bytes
+}
+
+// The operator's descriptor as one that replaces the one in force.
+Option<Bytes> _configuredOffer[State<Edge>, Deployment, Log]() {
+  if State.get().approved == None {
+    None
+  } else {
+    match (inForce(), Deployment.configured()) {
+      (Some(bytes), Some(network)) if !_saysTheSame(bytes, network) ->
+        Some(Network.encode(Network(...network, previous = Some(Network.digestOf(bytes))))),
+      else -> None
+    }
+  }
+}
+
+Bool _saysTheSame(Bytes bytes, Network network) {
+  Foldable.any(read(bytes), (current) -> NetworkChange.isSame(current, network))
+}
+
+/// The network in the bytes, `None` when they are none.
+Option<Network> read(Bytes bytes) {
+  match try(() -> Network.decode(bytes)) {
+    Ok(network) -> Some(network),
+    Err(_) -> None
+  }
+}
+
+String _named(Bytes bytes) {
+  NetworkDigest(digest) = Network.digestOf(bytes)
+  Hex.encode(digest)
+}
+
+_change[State<Edge>](Descriptors fn(Descriptors) change) {
+  State.update((edge) -> Edge(...edge, descriptors = change(edge.descriptors)))
+}
+
+Int _largest = 64 * 1024
+
+Int _mostOffered = 4

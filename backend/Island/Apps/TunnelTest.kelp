@@ -1,0 +1,177 @@
+/// The library as Go uses it: a device behind the guard.
+
+import Island.Apps.Packet
+import Island.Apps.Resolver (Diversion, Question)
+import Island.Apps.Tunnel (Device, Tunnel)
+import Island.Destination
+import Island.EdgeFilterTest
+import Lib.Udp
+import Std.Array
+import Std.Bytes (Bytes)
+import Std.Chan (Chan)
+import Std.Go
+import Std.Task
+import Std.Time
+import go "bytes" as GoBytes
+import go "errors" as Errors
+import go "net" as Net
+
+theFilterFollowsTheSetting[Test, Go, Async]() {
+  fromEdge = EdgeFilterTest.packet(EdgeFilterTest.edge, EdgeFilterTest.device, 1, [8, 0])
+  Tunnel.library(() -> {
+    written = Chan.make(9)
+    device = Tunnel.guard(line([], written))
+    Test.assertEqual(Some(fromEdge), afterWriting(device, fromEdge, written))
+    Test.assert(Tunnel.setEdge("10.20.0.3"))
+    Test.assertEqual(None, afterWriting(device, fromEdge, written))
+    // What is no address changes nothing.
+    Test.assert(!Tunnel.setEdge("the edge"))
+    Test.assertEqual(None, afterWriting(device, fromEdge, written))
+    Test.assert(Tunnel.setEdge(""))
+    Test.assertEqual(Some(fromEdge), afterWriting(device, fromEdge, written))
+  })
+}
+
+/// Today's Go reads these. One address has one spelling here.
+anotherSpellingOfAnAddressIsRefused[Test, Go, Async]() {
+  Tunnel.library(() -> {
+    Test.assert(Tunnel.setEdge("10.20.0.3:7400"))
+    Foldable.forEach(["[10.20.0.3]:7400", "::ffff:10.20.0.3", "[::ffff:10.20.0.3]:7400"], (edge) ->
+      Test.assertEqual((edge, False), (edge, Tunnel.setEdge(edge)))
+    )
+    Test.assert(Tunnel.setDns("10.20.0.1", "192.0.2.53, fe80::1%wlan0"))
+    Foldable.forEach(
+      [
+        ("::ffff:10.20.0.1", "192.0.2.53"),
+        ("10.20.0.1", "fe80::1%"),
+        ("10.20.0.1", "192.0.2.53%wlan0"),
+        ("10.20.0.1", ",")
+      ],
+      ((resolver, servers)) -> Test.assertEqual(
+        (resolver, servers, False),
+        (resolver, servers, Tunnel.setDns(resolver, servers))
+      )
+    )
+  })
+}
+
+/// The reader gets the next packet, and the end of the device as it is.
+whatMayNotLeaveIsPassedOver[Test, Go, Async]() {
+  toEdge = EdgeFilterTest.packet(EdgeFilterTest.device, EdgeFilterTest.edge, 1, [8, 0])
+  toHome = EdgeFilterTest.packet(EdgeFilterTest.device, EdgeFilterTest.neighbour, 1, [8, 0])
+  Tunnel.library(() -> {
+    Test.assert(Tunnel.setEdge("10.20.0.3"))
+    device = Tunnel.guard(line([toEdge, toHome, toEdge], Chan.make(1)))
+    Test.assertEqual(Ok(toHome), read(device))
+    Test.assertEqual(Err("the end"), read(device))
+  })
+}
+
+/// The answer comes back into the tunnel, as if from home's resolver.
+aQuestionIsAnsweredByAnother[Test, Go, Async]() {
+  home = Packet.addressNumber(EdgeFilterTest.neighbour)
+  text = Bytes.fromArray([0x12, 0x34] ++ Array.repeat(0, 10)) ++ Bytes.fromString("example")
+  // A question is made as an answer is, the other way round.
+  question = Resolver.reply(
+    Question(
+      diversion = Diversion(resolver = Packet.addressNumber(EdgeFilterTest.device), servers = []),
+      client = home,
+      clientPort = 53,
+      text = Empty.empty()
+    ),
+    text
+  )
+  answered(text ++ Bytes.fromString("!"), (server) -> {
+    diversion = Some(Diversion(resolver = home, servers = [server]))
+    Tunnel.holding(None, () -> Tunnel.holding(diversion, () -> Tunnel.answering(() -> {
+      written = Chan.make(1)
+      device = Tunnel.guarded(line([question], written))
+      Test.assertEqual(Err("the end"), read(device))
+      match Task.timeout(Time.seconds(20), () -> Chan.receive(written)) {
+        Some(Some(packet)) -> {
+          Test.assertEqual(
+            text ++ Bytes.fromString("!"),
+            Bytes.slice(packet, 28, Bytes.length(packet))
+          )
+          Test.assertEqual(Bytes.slice(question, 12, 16), Bytes.slice(packet, 16, 20))
+          Test.assertEqual(Bytes.slice(question, 16, 20), Bytes.slice(packet, 12, 16))
+          Test.assertEqual(0, Resolver.checksum(Bytes.slice(packet, 0, 20)))
+        },
+        else -> unreachable("no answer came")
+      }
+    })))
+  })
+}
+
+// A device that has these packets for its reader, and gives away what is written to it.
+Device line[Go, Async](Array<Bytes> packets, Chan<Bytes> written) {
+  coming = Chan.make(Array.length(packets))
+  Foldable.forEach(packets, (packet) -> Chan.send(coming, packet))
+  Chan.close(coming)
+  (
+    Read = (buffer, offset) -> match Chan.receive(coming) {
+      Some(packet) -> {
+        before = Bytes.fromArray(Array.repeat(0, offset))
+        GoBytes.NewReader(Go.fromBytes(before ++ packet)).Read(buffer) - offset
+      },
+      None -> fail(Errors.New("the end"))
+    },
+    Write = (buffer, offset) -> {
+      bytes = Go.toBytes(buffer)
+      Chan.send(written, Bytes.slice(bytes, offset, Bytes.length(bytes)))
+      Bytes.length(bytes) - offset
+    }
+  )
+}
+
+// The next packet, or why there is none.
+Result<String, Bytes> read[Go](Device device) {
+  buffer = Go.fromBytes(Bytes.fromArray(Array.repeat(0, 1500)))
+  match device.Read(buffer, 16) {
+    Fail.raise(error) -> abort Err(Go.errorMessage(error)),
+    else size -> Ok(Bytes.slice(Go.toBytes(buffer), 16, 16 + size))
+  }
+}
+
+// What comes out behind the guard when the packet is written to it.
+Option<Bytes> afterWriting[Go, Async](Device device, Bytes packet, Chan<Bytes> written) {
+  buffer = Go.fromBytes(Bytes.fromArray(Array.repeat(0, 16)) ++ packet)
+  match device.Write(buffer, 16) {
+    Fail.raise(error) -> abort unreachable(Go.errorMessage(error)),
+    else size -> if size != Bytes.length(packet) { unreachable("a packet was cut") }
+  }
+  // Whatever came out is before this.
+  Chan.send(written, Empty.empty())
+  match Chan.receive(written) {
+    Some(first) if Bytes.length(first) > 0 -> {
+      _ = Chan.receive(written)
+      Some(first)
+    },
+    else -> None
+  }
+}
+
+// Runs the action with a server that gives this answer, once.
+answered[Go, Async, r](Bytes answer, fn[r](Udp.Address) action) {
+  served = try(() -> using(
+    () -> Net.ListenPacket("udp", "127.0.0.1:0"),
+    (server) -> server.Close(),
+    (server) -> Task.scope(() -> {
+      Task.start(() -> {
+        (_, client) = server.ReadFrom(Go.fromBytes(Bytes.fromArray(Array.repeat(0, 512))))
+        _ = server.WriteTo(Go.fromBytes(answer), client)
+      })
+      address = Monad.flatMap(Destination.parse(server.LocalAddr().String()), (at) ->
+        Udp.address(at.host, at.port)
+      )
+      match address {
+        Some(found) -> action(found),
+        None -> unreachable("the server has an address")
+      }
+    })
+  ))
+  match served {
+    Ok(_) -> (),
+    Err(error) -> unreachable(Go.errorMessage(error))
+  }
+}

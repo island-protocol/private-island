@@ -1,0 +1,32 @@
+/// The long code of an invitation. Whoever knows it may join, once.
+
+import Island.Statement
+import Lib.Hash
+import Lib.Hex
+import Lib.Key
+import Std.Bytes (Bytes)
+import Std.String
+
+/// It has no `Show`.
+opaque type Code(String text)
+
+/// What the edge knows a code by. A device shows it to prove that it holds the code, which it does
+/// not send.
+type Token(Bytes)
+
+/// `None` when there is no text.
+Option<Code> parse(String text) {
+  if String.isEmpty(text) { None } else { Some(Code(text)) }
+}
+
+String format(Code code) {
+  code.text
+}
+
+Code random[Go]() {
+  Code(text = Hex.encode(Bytes.slice(expose(Key.toBytes(Key.random())), 0, 24)))
+}
+
+Token tokenOf(Code code) {
+  Token(Hash.sha256(Statement.about("network request", [Bytes.fromString(code.text)])))
+}

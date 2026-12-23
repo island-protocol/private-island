@@ -1,0 +1,49 @@
+/// The key that a device shares with home or a neighbour, on this device's side.
+///
+/// A new key is used at once, but only a handshake proves that the other end has it too. When none
+/// comes for three minutes, the link goes back to the last key that worked.
+///
+/// Which handshakes prove a key depends on how WireGuard got it. A peer that is started afresh with
+/// the key has forgotten every older handshake, so `since` is the moment of the change. A live link
+/// that is only given the key may end a handshake on the old one just then, so there `since` is a
+/// second later, long after the kernel has the key.
+
+import Island.Links
+import Lib.Key (Key)
+import Std.Time (Instant)
+
+type PairKey(
+  Key key,
+  /// A handshake after this moment was made on the key.
+  Instant since,
+  /// The last key that worked, `None` once this one did or when there was none.
+  Option<Key> fallback
+)
+
+/// The first key of a pair.
+PairKey first(Key key, Instant since) {
+  PairKey(key, since, fallback = None)
+}
+
+/// The pair agreed a new key.
+PairKey replaced(PairKey old, Key key, Instant since) {
+  PairKey(key, since, fallback = if old.fallback == None { Some(old.key) } else { old.fallback })
+}
+
+/// The key as it is after a look at the link's last handshake: proven, or given up for the fallback.
+PairKey look(PairKey pair, Option<Instant> handshake, Instant now) {
+  isProven = match handshake {
+    Some(at) -> at > pair.since,
+    None -> False
+  }
+  match pair.fallback {
+    Some(_) if isProven -> PairKey(...pair, fallback = None),
+    Some(old) if Time.add(pair.since, Links.silence) <= now -> first(old, now),
+    else -> pair
+  }
+}
+
+/// Whether the other end is known to have the key.
+Bool isProven(PairKey pair) {
+  pair.fallback == None
+}

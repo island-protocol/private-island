@@ -1,0 +1,17 @@
+/// `island` on a Mac: the commands that join, sign and keep certificates. The Mac's own tunnel is the
+/// app's, with Apple's network extension.
+
+import Island.Commands.Program (Services)
+import Island.Trouble (Trouble)
+
+main[Go, Async]() {
+  Program.run(Services(
+    follow = (_) -> _needsLinux("follow"),
+    machine = (_) -> _needsLinux("machine"),
+    tunneld = (_) -> _needsLinux("tunneld")
+  ))
+}
+
+_needsLinux[Fail<Trouble>](String command) {
+  Trouble.trouble("island ${command} changes the network of a Linux machine; on a Mac the app does")
+}

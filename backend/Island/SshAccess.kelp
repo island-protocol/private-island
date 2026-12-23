@@ -1,0 +1,73 @@
+/// The lines of an `AuthorizedPrincipalsFile`: which certified names may log in as a local user, and
+/// with what restrictions.
+///
+/// sshd reads each line as options, a space and a name. A line that it would read in any other way
+/// than it was meant is refused rather than escaped.
+
+import Std.Array
+import Std.Char
+import Std.String
+
+/// Lets a name in. The fields are as the NixOS module writes them.
+type Access(
+  String principal,
+  /// The only command it may run.
+  Option<String> command,
+  /// The only addresses it may come from, as sshd's patterns.
+  Option<Array<String>> from
+)
+
+type AccessError =
+  | UnsafePrincipal(String text)
+  | UnsafeCommand(String text)
+  | UnsafePattern(String text)
+
+/// The whole file, a line for each.
+String format[Fail<AccessError>](Array<Access> accesses) {
+  String.join(Functor.map(accesses, (access) -> "${_line(access)}\n"), "")
+}
+
+String errorMessage(AccessError error) {
+  match error {
+    UnsafePrincipal(text) -> "\"${text}\" is not the name of a principal",
+    UnsafeCommand(text) -> "sshd would not read this command as it is written: ${text}",
+    UnsafePattern(text) -> "\"${text}\" is not a pattern of addresses"
+  }
+}
+
+String _line[Fail<AccessError>](Access access) {
+  patterns = getOr(access.from, [])
+  if !_isPlain(access.principal, "._@-") { fail(UnsafePrincipal(text = access.principal)) }
+  Foldable.forEach(patterns, (pattern) ->
+    if !_isPlain(pattern, "._@-:/*?!") { fail(UnsafePattern(text = pattern)) }
+  )
+  command = match access.command {
+    Some(text) -> ["command=\"${_quoted(text)}\""],
+    None -> []
+  }
+  from = if Array.isEmpty(patterns) { [] } else { ["from=\"${String.join(patterns, ",")}\""] }
+  match command ++ from {
+    [] -> access.principal,
+    else options -> "${String.join(options, ",")} ${access.principal}"
+  }
+}
+
+// Letters, digits and the given signs, which sshd never takes apart. A `#` would begin a comment.
+Bool _isPlain(String text, String signs) {
+  !String.isEmpty(text) &&
+    Foldable.all(String.toArray(text), (character) ->
+      character <= '~' && Char.isLetter(character) ||
+      Char.isDigit(character) ||
+      String.contains(signs, String.fromArray([character]))
+    )
+}
+
+// A backslash at the end would take the closing quote with it.
+String _quoted[Fail<AccessError>](String command) {
+  hasControl =
+    Foldable.any(String.toArray(command), (character) -> character < ' ' || character == '\u{7f}')
+  if String.isEmpty(command) || hasControl || String.endsWith(command, "\\") {
+    fail(UnsafeCommand(text = command))
+  }
+  String.replace(command, "\"", "\\\"")
+}

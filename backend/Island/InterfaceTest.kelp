@@ -1,0 +1,38 @@
+/// What callers are told when WireGuard fails.
+
+import Island.Calls (Delivery, Ticket)
+import Island.Interface
+import Island.TestKeys
+import Lib.Rpc (RpcError, Status)
+import Lib.WireGuard (PeerChange, WireGuard, WireGuardError)
+import Std.Log (Log)
+
+noCallWasASuccessWhenWireGuardFailed[Test]() {
+  success = (Ticket(1), Answered(Ok(Empty.empty())))
+  others = [
+    (Ticket(2), Answered(Err(RpcError(status = NotFound, message = "nobody")))),
+    (Ticket(3), More(Empty.empty())),
+    (Ticket(4), Over)
+  ]
+  Test.assertEqual([success] ++ others, Interface.honest([success] ++ others, True))
+  Test.assertEqual(others, Interface.honest(others, False))
+  match Interface.honest([success], False) {
+    [(Ticket(1), Answered(Err(error)))] -> Test.assertEqual(Internal, error.status),
+    else -> Test.assert(False)
+  }
+}
+
+aChangeThatTheKernelRefusesIsSaid[Test]() {
+  Test.assert(!_isMade([RemovePeer(publicKey = TestKeys.publicKey(1))]))
+  // Nothing to change needs no kernel.
+  Test.assert(_isMade([]))
+}
+
+// Whether the change is made, by a kernel that refuses all.
+Bool _isMade(Array<PeerChange> peers) {
+  match Interface.change("island", peers) {
+    WireGuard.change(_, _) -> Err(NoSuchInterface(interface = "island")),
+    WireGuard.read(_) -> Err(NoSuchInterface(interface = "island")),
+    Log.write(_, _, _) -> ()
+  }
+}

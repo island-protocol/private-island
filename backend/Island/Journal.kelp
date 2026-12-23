@@ -1,0 +1,16 @@
+/// The log of a program that systemd runs: one plain line for each entry on standard error, which
+/// the journal dates. Operators and the machine tests read these lines, so they stay the ones
+/// that the Haskell programs wrote.
+
+import Std.Log (Log)
+import Std.Process
+
+/// Handles `Log` with plain lines. What an entry has besides its message follows it.
+a run[Go, r](a fn[Log, r]() action) {
+  match action() {
+    Log.write(_, message, values) -> {
+      details = Functor.map(values, ((name, value)) -> " ${name}=${value}")
+      Process.printError(Foldable.fold(details, message, (line, detail) -> line ++ detail))
+    }
+  }
+}

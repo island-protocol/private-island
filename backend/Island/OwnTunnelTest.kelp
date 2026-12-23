@@ -1,0 +1,54 @@
+/// The tunnel in a server's configuration, as `install` writes it.
+
+import Island.Destination (Destination)
+import Island.OwnTunnel (OwnPeer, OwnTunnel)
+import Island.TestKeys
+import Lib.Ip
+import Lib.WireGuard (PeerChange, PeerSettings)
+import Lib.X25519
+import Std.Json (JsonError)
+import Std.Time
+
+aTunnelReadsWithAndWithoutWhatMayBeLeftOut[Test]() {
+  key = TestKeys.publicKey(1)
+  island = TestKeys.found(Ip.parsePrefix("10.20.0.0/24"))
+  bare = OwnPeer(
+    publicKey = key,
+    allowedIps = [island],
+    endpoint = None,
+    presharedKeyFile = None,
+    persistentKeepalive = None
+  )
+  full = OwnPeer(
+    ...bare,
+    endpoint = Some(Destination(host = "home.example", port = 51820)),
+    persistentKeepalive = Some(25)
+  )
+  text = """
+    {
+      "privateKeyFile": "/etc/island/coordinator.key",
+      "listenPort": 51820,
+      "address": "10.20.0.3",
+      "prefix": 24,
+      "peers": [
+        { "publicKey": "${X25519.format(key)}", "allowedIps": ["10.20.0.0/24"] },
+        {
+          "publicKey": "${X25519.format(key)}",
+          "allowedIps": ["10.20.0.0/24"],
+          "endpoint": "home.example:51820",
+          "presharedKeyFile": null,
+          "persistentKeepalive": 25
+        }
+      ]
+    }
+    """
+  Result<JsonError, OwnTunnel> read = try(() -> Json.decode(text))
+  Test.assertEqual(Ok([bare, full]), Functor.map(read, (tunnel) -> tunnel.peers))
+  settings = PeerSettings(
+    presharedKey = None,
+    endpoint = None,
+    allowed = Some([island]),
+    keepalive = Some(Time.seconds(25))
+  )
+  Test.assert(OwnTunnel.added(full, None, None) == SetPeer(publicKey = key, settings))
+}
