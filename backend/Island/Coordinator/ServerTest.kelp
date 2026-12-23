@@ -15,6 +15,7 @@ import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
+import Lib.Unix (Callers)
 import Lib.WireGuard (Device, WireGuard)
 import Std.File (FileError)
 import Std.Log (Log)
@@ -87,7 +88,7 @@ serve[Go, Async](String folder, String socket) {
     tunnel = None,
     devices = local,
     home = local,
-    ownSocket = UnixSocket(path = socket, mode = 0o600),
+    ownSocket = UnixSocket(path = socket, callers = OwnUser),
     enrolment = local,
     database = "${folder}/members.db",
     network = None

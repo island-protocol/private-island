@@ -13,7 +13,7 @@ import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
 import Lib.Ed25519
-import Lib.Flags (Argument, Command, Detail)
+import Lib.Flags (Argument, Command, Detail, FromFlag)
 import Lib.Ip (Ip)
 import Lib.MlDsa
 import Lib.MlKem
@@ -46,76 +46,101 @@ type Inviting(
   Option<Ip> address
 )
 
+instance FromFlag<Inviting> {
+  form(_) {
+    Flags.described((inviting) -> (
+      ...inviting,
+      socket = _socket,
+      hasPin = Flags.about("Also accept four digits"),
+      address = Flags.about("Enrol the invited device at this free address in the pool")
+    ))
+  }
+}
+
 type Revoking(String socket, PublicKey publicKey)
 
+instance FromFlag<Revoking> {
+  form(_) { Flags.described((revoking) -> (...revoking, socket = _socket)) }
+}
+
 type Listing(String socket)
+
+instance FromFlag<Listing> {
+  form(_) { Flags.described((listing) -> (...listing, socket = _socket)) }
+}
 
 /// Offers the lock key in the folder as the recovery key.
 type Offering(String socket, String folder as "lock")
 
+instance FromFlag<Offering> {
+  form(_) {
+    Flags.described((offering) ->
+      (...offering, socket = _socket, folder = Flags.of("FOLDER", "The lock key"))
+    )
+  }
+}
+
 type Folder(String folder as "out")
+
+instance FromFlag<Folder> {
+  form(_) { Flags.described((folder) -> (...folder, folder = Flags.of("FOLDER", "Where it goes"))) }
+}
 
 type Described(String path as "deployment")
 
+instance FromFlag<Described> {
+  form(_) {
+    Flags.described((described) ->
+      (...described, path = Flags.of("FILE", "The network, in the app's deployment.json form"))
+    )
+  }
+}
+
 type _Configured(Argument<String> configuration)
 
-Detail _socket =
-  Flags.withDefault("socket", "/run/island/admin.sock", "The coordinator's own `SOCKET`")
+instance FromFlag<_Configured> {
+  form(_) {
+    Flags.described((configured) ->
+      (...configured, configuration = Flags.of("CONFIG", "The configuration file"))
+    )
+  }
+}
+
+Detail<String> _socket =
+  Flags.of("SOCKET", "The coordinator's own socket") |> Flags.or("/run/island/admin.sock")
 
 Command<Request> commandLine = Flags.group(
   "island-coordinator",
   "Tell the island's members where the hub is.",
   [
-    Flags.command(
-      "run",
-      "Serve the coordinator on the edge.",
-      [Flags.about("configuration", "The `CONFIG` file")],
-      (_Configured(configuration)) -> Run(configuration)
+    Flags.command("run", "Serve the coordinator on the edge.", (_Configured(configuration)) ->
+      Run(configuration)
     ),
     Flags.command(
       "install",
       "Write the configuration and a hardened systemd unit, then start it.",
-      EdgeInstall.details,
       Install
     ),
-    Flags.command(
-      "invite",
-      "Open an invitation, from the edge itself.",
-      [
-        _socket,
-        Flags.about("pin", "Also accept four digits"),
-        Flags.about("address", "Enrol the invited device at this free address in the pool")
-      ],
-      Invite
-    ),
-    Flags.command(
-      "revoke",
-      "Remove a device that no roster admits, from the edge itself.",
-      [_socket],
-      Revoke
-    ),
+    Flags.command("invite", "Open an invitation, from the edge itself.", Invite),
+    Flags.command("revoke", "Remove a device that no roster admits, from the edge itself.", Revoke),
     Flags.command(
       "locks",
       "List the lock keys that devices have offered, with their fingerprints.",
-      [_socket],
       ShowLocks
     ),
     Flags.command(
       "kem-keygen",
       "Make the key that enrolment is sealed to and print its public half.",
-      [Flags.about("out", "The `FOLDER`")],
       KemKeygen
     ),
     Flags.command(
       "network",
       "Check a network descriptor and print the digest that its invitations carry.",
-      [Flags.about("deployment", "The `FILE`, in the app's deployment.json form")],
       DescribeNetwork
     ),
     Flags.command(
       "offer-recovery",
       "Offer a lock key as the recovery key, for two trusted devices to approve.",
-      [_socket, Flags.about("lock", "The `FOLDER` with the lock key")],
       OfferRecovery
     )
   ]

@@ -6,8 +6,9 @@ import Island.Home.Beside (Outside)
 import Island.Ssh.Authority
 import Island.Wire
 import Lib.Command (Commands)
-import Lib.Http (Http)
+import Lib.Http (Http, Patience, Response, Status)
 import Lib.Ip (Ip)
+import Lib.Url (Url)
 import Std.File
 import Std.String
 import Std.Task
@@ -42,7 +43,7 @@ a really[Go, Async, Http, Commands, r](Others others, a fn[Outside, r]() action)
 Option<Ip> _addressFrom[Go, Async, Http](String service) {
   text = match String.stripPrefix(service, "file://") {
     Some(path) -> toOption(try(() -> File.read(path))),
-    None -> if String.startsWith(service, "https://") { _fetched(service) } else { None }
+    None -> Monad.flatMap(Url.parse(service), _fetched)
   }
   match Monad.flatMap(text, (said) -> Ip.parse(String.trim(said))) {
     Some(ip) if Ip.isV4(ip) -> Some(ip),
@@ -50,10 +51,15 @@ Option<Ip> _addressFrom[Go, Async, Http](String service) {
   }
 }
 
-Option<String> _fetched[Async, Http](String url) {
-  request = Http.Request(method = Http.Get, url, headers = Empty.empty(), body = Empty.empty())
-  match Task.timeout(patience, () -> Http.send(request)) {
-    Some(Ok(response)) if response.status == 200 -> String.fromBytes(response.body),
+// An answer that anybody on the way could give is none.
+Option<String> _fetched[Http](Url url) {
+  answer = if Url.isSecure(url) {
+    toOption(try(() -> Http.fetch(Http.get(url), Within(patience))))
+  } else {
+    None
+  }
+  match answer {
+    Some(Response(status = Okay, content, ...)) -> Http.toText(content),
     else -> None
   }
 }

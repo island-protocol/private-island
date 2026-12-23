@@ -7,7 +7,7 @@ import Island.Home.Config (Written)
 import Island.Home.Home (Machine)
 import Island.Trouble (Trouble)
 import Lib.Command (Commands)
-import Lib.Flags (Detail)
+import Lib.Flags (Detail, FromFlag)
 import Lib.Ip (Ip)
 import Std.Array
 import Std.Json
@@ -25,23 +25,26 @@ type Installing(
   Option<String> directoryKey
 )
 
-Array<Detail> details =
-  ServerOptions.details ++
-  [
-    Flags.withDefault("private-key-file", "/etc/island/agent.key", "Made when missing"),
-    Flags.about("coordinator", "The edge's island address"),
-    Flags.withDefault("port", "7401", "The coordinator's port for the agent"),
-    Flags.withDefault("deliver", "740", "Where members bring rosters to the hub"),
-    Flags.withDefault("domain", "island", "The domain of the members' names"),
-    Flags.withDefault("rotate-every", "120", "How many `SECONDS` the key to the edge is used"),
-    Flags.about("edge-psk-file", "The `FILE` with the pre-shared key of the edge's peer"),
-    Flags.about(
-      "public-address-source",
-      "The `URL` of a service that answers the hub's public IPv4 address"
-    ),
-    Flags.withDefault("hub-port", "51820", "This machine's public WireGuard port"),
-    Flags.about("directory-key", "The `FINGERPRINT` of the key that signs the directory")
-  ]
+instance FromFlag<Installing> {
+  form(_) {
+    Flags.described((installing) -> (
+      ...installing,
+      server = Flags.within((server) -> (
+        ...server,
+        privateKeyFile = Flags.about("Made when missing") |> Flags.or("/etc/island/agent.key")
+      )),
+      coordinator = Flags.about("The edge's island address"),
+      port = Flags.about("The coordinator's port for the agent") |> Flags.or(7401),
+      deliver = Flags.about("Where members bring rosters to the hub") |> Flags.or(740),
+      domain = Flags.about("The domain of the members' names") |> Flags.or("island"),
+      rotateEvery = Flags.of("SECONDS", "How long the key to the edge is used") |> Flags.or(120),
+      edgePskFile = Flags.of("FILE", "The pre-shared key of the edge's peer"),
+      sources = Flags.of("URL", "A service that answers the hub's public IPv4 address"),
+      hubPort = Flags.about("This machine's public WireGuard port") |> Flags.or(51820),
+      directoryKey = Flags.of("FINGERPRINT", "The key that signs the directory")
+    ))
+  }
+}
 
 /// Two services that belong to different companies, since the agent believes only what both say.
 Array<String> usualSources = ["https://api.ipify.org", "https://ipv4.icanhazip.com"]

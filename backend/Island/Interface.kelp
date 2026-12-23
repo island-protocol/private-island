@@ -11,6 +11,12 @@ import Std.Log (Log)
 import Std.Task
 import Std.Time
 
+/// What the interface is called where nobody says otherwise.
+InterfaceName usual = match InterfaceName.parse("island") {
+  Some(name) -> name,
+  None -> unreachable("it is a good name for an interface")
+}
+
 /// An interface that has its private key.
 type KeyedDevice(PrivateKey privateKey, Device device)
 

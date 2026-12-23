@@ -151,9 +151,13 @@ Option<Bytes> _run[Working](
 // ---------------------------------------------------------------------------
 // Pins
 
-(Settings, EdgePins, Access) _described[Go](KeyedDevice own, Network network, Key base) {
+(Settings, EdgePins, Access) _described[Go, Fail<Trouble>](
+  KeyedDevice own,
+  Network network,
+  Key base
+) {
   Network(hub, edge, machines, subnet, ...) = network
-  security = if Bytes.isEmpty(edge.certificate) { Plaintext } else { Pinned(edge.certificate) }
+  security = Trouble.saying(Network.errorMessage, () -> Network.enrolmentOf(edge))
   settings = Settings(
     ..._settings(own, hub, edge.publicKey, subnet, Chain.trustOf(network)),
     network = Some(network),

@@ -1,5 +1,6 @@
 /// How the helper is started. The command line has these as options.
 
+import Island.Interface
 import Lib.InterfaceName (InterfaceName)
 import Std.Time (Duration)
 
@@ -18,14 +19,7 @@ type Config(
 Config usual = Config(
   socket = "/run/island/tunnel.sock",
   group = "island",
-  interface = _named("island"),
+  interface = Interface.usual,
   state = "/var/lib/island-tunnel",
   forgetAfter = Time.minutes(5)
 )
-
-InterfaceName _named(String text) {
-  match InterfaceName.parse(text) {
-    Some(name) -> name,
-    None -> unreachable("${text} is a good name for an interface")
-  }
-}

@@ -6,7 +6,8 @@ import Island.Sealed (Purpose)
 import Island.TestKeys
 import Island.TestServer
 import Island.Wire
-import Lib.Http (Http, Request)
+import Lib.Http (Http)
+import Lib.Url
 import Lib.MlKem (Encapsulated)
 import Lib.Protobuf
 import Lib.Rpc (Address, RpcError, Status)
@@ -25,7 +26,7 @@ import Std.Time (Clock)
 import Std.UInt16
 
 aBatchReachesTheStoreUnderItsSendersName[Test, Go, Async]() {
-  (outcome, pushed) = shipped("${sender.publicKey} laptop\n", 200)
+  (outcome, pushed) = shipped("${sender.publicKey} laptop\n", Http.Okay)
   Test.assertEqual(Ok(Wire.ShipResponse), outcome)
   // The store reads the time in nanoseconds.
   line = ("1795723140000000000", "2026-11-26T19:59:00Z tunnel follow: the tunnel is up")
@@ -34,7 +35,7 @@ aBatchReachesTheStoreUnderItsSendersName[Test, Go, Async]() {
 }
 
 aStrangersBatchIsRefused[Test, Go, Async]() {
-  (outcome, pushed) = shipped("${TestKeys.publicKey(9)} other\n", 200)
+  (outcome, pushed) = shipped("${TestKeys.publicKey(9)} other\n", Http.Okay)
   Test.assertEqual(
     Err(RpcError(status = PermissionDenied, message = "the batch does not open")),
     outcome
@@ -43,7 +44,7 @@ aStrangersBatchIsRefused[Test, Go, Async]() {
 }
 
 aStoreThatRefusesIsToldToTheDevice[Test, Go, Async]() {
-  (outcome, _) = shipped("${sender.publicKey} laptop\n", 500)
+  (outcome, _) = shipped("${sender.publicKey} laptop\n", Http.InternalServerError)
   Test.assertEqual(
     Err(RpcError(status = Unavailable, message = "the log store did not take the batch")),
     outcome
@@ -69,7 +70,7 @@ aBatchComesOverTheNetwork[Test, Go, Async]() {
       }
       """)
     keys = loaded(folder)
-    storing(200, () -> Task.race(
+    storing(Http.Okay, () -> Task.race(
       () -> unreachable("the drain stopped: ${try(() -> LogDrain.run("${folder}/drain.json"))}"),
       () -> {
         TestServer.waitFor(target)
@@ -91,7 +92,7 @@ Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), nam
 // Ships one line to a drain that knows these members, whose store answers with this status.
 (Result<RpcError, Wire.ShipResponse>, Array<String>) shipped[Go, Async](
   String members,
-  Int status
+  Http.Status status
 ) {
   done = try(() -> File.temporary((folder) -> {
     File.write("${folder}/members", members)
@@ -101,7 +102,7 @@ Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), nam
       port = 0,
       keys = folder,
       members = "${folder}/members",
-      loki = "http://store.example/push"
+      loki = Url.http("store.example", ["push"])
     )
     storing(status, () -> try(() -> LogDrain.take(config, keys, sealedFor(keys))))
   }))
@@ -119,11 +120,11 @@ Keys loaded[Go](String folder) {
 }
 
 // Answers for a log store with this status, and gives what was pushed to it.
-(a, Array<String>) storing[r](Int status, a fn[Http, Clock, Log, r]() action) {
+(a, Array<String>) storing[r](Http.Status status, a fn[Http, Clock, Log, r]() action) {
   runState([], () -> match action() {
-    Http.send(asked) -> {
-      State.update((all) -> all ++ [getOr(String.fromBytes(asked.body), "")])
-      Ok(Http.empty(status))
+    Http.send(asked, _) -> {
+      State.update((all) -> all ++ [getOr(Http.toText(asked.content), "")])
+      Ok(Http.answer(status, Http.nothing))
     },
     Clock.now() -> TestKeys.found(Time.parse("2026-11-26T20:00:00Z")),
     Log.write(_, _, _) -> ()

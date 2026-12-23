@@ -16,6 +16,7 @@ import Lib.Ip (Endpoint, Ip)
 import Lib.Key (Key)
 import Lib.MlKem (StoredKey)
 import Lib.Rpc.Server (Listen)
+import Lib.Unix (Callers)
 import Lib.X25519 (PublicKey)
 import Std.Bytes
 import Std.File (FileError)
@@ -95,7 +96,7 @@ Config load[Go, Fail<ConfigError>](String path) {
     tunnel = written.tunnel,
     devices = _listen(tls, written.edge.address, written.listen),
     home = _listen(None, written.edge.address, written.agentListen),
-    ownSocket = UnixSocket(path = written.adminSocket, mode = 0o600),
+    ownSocket = UnixSocket(path = written.adminSocket, callers = OwnUser),
     enrolment = _listen(tls, written.enrolment.host, written.enrolment.port),
     database = written.database,
     network = written.network

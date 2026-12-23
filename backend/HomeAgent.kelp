@@ -133,4 +133,4 @@ Array<Ip.Ip> _addressesOf(InterfaceName island, Array<Interface> interfaces) {
 }
 
 // More than any of the services has to say, and from no other address than the one asked.
-ClientOptions _answerLimit = ClientOptions(...Http.clientDefaults, body = 1024, redirects = 0)
+ClientOptions _answerLimit = ClientOptions(...Http.usual, largest = 1024, redirects = 0)

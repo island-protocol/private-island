@@ -5,6 +5,7 @@ import Island.Commands.LockFolder
 import Island.Commands.Operator (Operator)
 import Island.Destination
 import Island.Digest (RosterDigest)
+import Island.Interface
 import Island.LockKey (LockKey, Role)
 import Island.OwnTunnel (OwnPeer, OwnTunnel)
 import Island.Pool (Pool)
@@ -38,26 +39,29 @@ type ServerOptions(
   Bool runtime
 )
 
-Array<Detail> details = [
-  Flags.withDefault("interface", "island", "The WireGuard interface"),
-  Flags.about("hub-address", "The hub's island address"),
-  Flags.about("edge-address", "The edge's island address"),
-  Flags.about("edge-key", "The edge's WireGuard public key"),
-  Flags.about("recovery-key", "Taken and not used: the roster says which key it is"),
-  Flags.about("machine", "A peer the host declares, which island never removes"),
-  Flags.about("pool-first", "The first address given to devices"),
-  Flags.about("pool-last", "The last address given to devices"),
-  Flags.about("lock-key", "A trusted lock key, from the `FOLDER` that lock-keygen made"),
-  Flags.withDefault("min-roster-version", "0", "The lowest version of a roster to accept"),
-  Flags.about("roster-digest", "The SHA-256 of the first roster to accept, in hexadecimal"),
-  Flags.about(
-    "tunnel-address",
-    "Bring up the WireGuard interface with this address; else the host does"
-  ),
-  Flags.withDefault("listen-port", "51820", "The interface's WireGuard port"),
-  Flags.about("peer", "A peer the host declares, set when the interface lacks it"),
-  Flags.about("runtime", "Install until the next boot only")
-]
+instance FromFlag<ServerOptions> {
+  form(_) {
+    Flags.described((server) -> (
+      ...server,
+      interface = Flags.about("The WireGuard interface") |> Flags.or(Interface.usual),
+      hubAddress = Flags.about("The hub's island address"),
+      edgeAddress = Flags.about("The edge's island address"),
+      edgeKey = Flags.about("The edge's WireGuard public key"),
+      recoveryKey = Flags.about("Taken and not used: the roster says which key it is"),
+      machines = Flags.about("A peer the host declares, which island never removes"),
+      poolFirst = Flags.about("The first address given to devices"),
+      poolLast = Flags.about("The last address given to devices"),
+      lockKeys = Flags.of("FOLDER", "A trusted lock key, as lock-keygen made it"),
+      minRosterVersion = Flags.about("The lowest version of a roster to accept") |> Flags.or(0),
+      rosterDigest = Flags.about("The SHA-256 of the first roster to accept, in hexadecimal"),
+      tunnelAddress =
+        Flags.about("Bring up the WireGuard interface with this address; else the host does"),
+      listenPort = Flags.about("The interface's WireGuard port") |> Flags.or(51820),
+      peers = Flags.about("A peer the host declares, set when the interface lacks it"),
+      runtime = Flags.about("Install until the next boot only")
+    ))
+  }
+}
 
 /// A machine that the host declares: `ADDRESS=PUBLICKEY`.
 type MachineOption(Ip address, PublicKey publicKey)
