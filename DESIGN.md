@@ -199,19 +199,19 @@ every file into one part, so that a row compares the same work:
 
 | Part | Haskell, lines | Kelp, lines | Haskell, characters | Kelp, characters | Kelp : Haskell |
 |---|---|---|---|---|---|
-| Rosters, network descriptors, invitations | 788 | 731 | 33,013 | 28,976 | 0.88 |
+| Rosters, network descriptors, invitations | 788 | 731 | 33,013 | 28,944 | 0.88 |
 | Keys, seals and signatures | 598 | 172 | 36,686 | 8,447 | 0.23 |
 | Kernel: netlink, WireGuard, filter | 1,115 | 154 | 48,709 | 6,282 | 0.13 |
-| Calls, streams, readings, the log | 301 | 365 | 11,315 | 13,527 | 1.20 |
+| Calls, streams, readings, the log | 301 | 369 | 11,315 | 13,809 | 1.22 |
 | Coordinator | 1,247 | 992 | 58,749 | 42,017 | 0.72 |
-| Home and its log drain | 1,148 | 1,283 | 53,155 | 54,049 | 1.02 |
-| Member and machine | 721 | 1,343 | 35,118 | 51,781 | 1.47 |
+| Home and its log drain | 1,148 | 1,283 | 53,155 | 54,072 | 1.02 |
+| Member and machine | 721 | 1,353 | 35,118 | 52,069 | 1.48 |
 | What home and a member share | 343 | 275 | 14,313 | 11,828 | 0.83 |
-| SSH | 506 | 440 | 22,813 | 18,271 | 0.80 |
+| SSH | 506 | 437 | 22,813 | 18,175 | 0.80 |
 | Desktop helper | 1,414 | 1,452 | 58,381 | 58,142 | 1.00 |
-| Configuration, commands, install | 1,181 | 1,738 | 52,744 | 69,558 | 1.32 |
-| **Backend** | 9,362 | 8,945 | 424,996 | 362,878 | 0.85 |
-| Go inside the apps | 326 | not begun | 10,870 | | |
+| Configuration, commands, install | 1,181 | 1,724 | 52,744 | 68,877 | 1.31 |
+| **Backend** | 9,362 | 8,942 | 424,996 | 362,662 | 0.85 |
+| Go inside the apps | 254 | not begun | 8,417 | | |
 
 Everything of the backend is written. What goes is what libraries do: OpenSSL's
 bindings and the list of words for phrases, and the encoding of netlink, WireGuard and

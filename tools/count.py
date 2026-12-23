@@ -82,12 +82,12 @@ PARTS = [
     ),
 ]
 
-# The Go inside the apps that is island's own. `api-apple.go` beside it is WireGuard's.
+# The Go inside the apps that is island's own. In the last folder `edge.go` is a link to
+# the one above, and `api-apple.go` is WireGuard's.
 APPS = [
     "mobile/packages/island_tunnel/go/dns.go",
     "mobile/packages/island_tunnel/go/edge.go",
     "mobile/packages/island_tunnel/go/android/edge_android.go",
-    "mobile/macos/WireGuardKit/Sources/WireGuardKitGo/edge.go",
     "mobile/macos/WireGuardKit/Sources/WireGuardKitGo/bind.go",
 ]
 

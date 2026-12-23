@@ -18,6 +18,15 @@ let
     ;
   join = fixtures.joinWith "/root/island";
   wg = "${pkgs.wireguard-tools}/bin/wg";
+  drainConfig = pkgs.writeText "drain.json" (
+    builtins.toJSON {
+      host = "127.0.0.1";
+      port = 7500;
+      keys = "/root/drain";
+      members = "/var/lib/island-names/members";
+      loki = "http://127.0.0.1:3100/loki/api/v1/push";
+    }
+  );
   plain.networking.firewall.enable = false;
 in
 pkgs.testers.runNixOSTest {
@@ -119,6 +128,16 @@ pkgs.testers.runNixOSTest {
           member.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
           member.wait_until_succeeds("journalctl -u island-follow | grep -q 'paired with the hub'", timeout=90)
           hub.wait_until_succeeds("grep -q ' member.island$' /var/lib/island-names/members", timeout=30)
+
+      with subtest("the log drain makes its keys, and refuses what no member sealed"):
+          hub.succeed("mkdir -m 700 /root/drain && cp ${drainConfig} /root/drain.json")
+          hub.succeed("systemd-run --unit island-drain /usr/local/bin/island-agent drain /root/drain.json")
+          hub.wait_for_open_port(7500, "127.0.0.1", timeout=60)
+          hub.succeed("[ \"$(stat -c %a /root/drain/x25519.key /root/drain/kem.key | sort -u)\" = 600 ]")
+          hub.succeed("[ $(stat -c %s /root/drain/x25519.pub) = 32 ] && [ $(stat -c %s /root/drain/kem.pub) = 1184 ]")
+          answer = hub.succeed("${pkgs.curl}/bin/curl -s -H 'content-type: application/json' -d '{}' http://127.0.0.1:7500/island.v1.Logs/Ship")
+          assert '"permission_denied"' in answer, answer
+          hub.succeed("timeout 8 systemctl stop island-drain")
 
       with subtest("the services stop on SIGTERM within seconds and start again"):
           for machine, unit in [(hub, "island-agent"), (edge, "island-coordinator")]:

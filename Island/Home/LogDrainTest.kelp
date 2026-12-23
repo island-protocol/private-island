@@ -4,11 +4,12 @@ import Island.Home.LogDrain (Config, DrainError, Keys, Sender)
 import Island.LogPush (Labels, Push, Stream)
 import Island.Sealed (Purpose)
 import Island.TestKeys
+import Island.TestServer
 import Island.Wire
 import Lib.Http (Http, Request)
 import Lib.MlKem (Encapsulated)
 import Lib.Protobuf
-import Lib.Rpc (RpcError, Status)
+import Lib.Rpc (Address, RpcError, Security, SourcePort, Status, Target)
 import Lib.Sealing
 import Lib.X25519
 import Std.Array
@@ -16,8 +17,11 @@ import Std.Bytes
 import Std.File (FileError)
 import Std.Json
 import Std.Log (Log)
+import Std.Random (Random)
 import Std.String
+import Std.Task
 import Std.Time (Clock)
+import Std.UInt16
 
 aBatchReachesTheStoreUnderItsSendersName[Test, Go, Async]() {
   (outcome, pushed) = shipped("${sender.publicKey} laptop\n", 200)
@@ -45,6 +49,42 @@ aStoreThatRefusesIsToldToTheDevice[Test, Go, Async]() {
   )
 }
 
+aBatchComesOverTheNetwork[Test, Go, Async]() {
+  port = Random.run(() -> Random.between(20000, 60000))
+  target = Target(
+    address = Host(host = "127.0.0.1", port = TestKeys.found(UInt16.fromInt(port))),
+    security = Plaintext,
+    source = AnyPort
+  )
+  done = try(() -> File.temporary((folder) -> {
+    File.write("${folder}/members", "${sender.publicKey} laptop\n")
+    File.write("${folder}/drain.json", """
+      {
+        "host": "127.0.0.1",
+        "port": ${port},
+        "keys": "${folder}",
+        "members": "${folder}/members",
+        "loki": "http://store.example/push"
+      }
+      """)
+    keys = loaded(folder)
+    storing(200, () -> Task.race(
+      () -> unreachable("the drain stopped: ${try(() -> LogDrain.run("${folder}/drain.json"))}"),
+      () -> {
+        TestServer.waitFor(target)
+        try(() -> Rpc.connect(target, (connection) ->
+          Rpc.call(connection, Wire.logsShip, sealedFor(keys), Rpc.usual)
+        ))
+      }
+    ))
+  }))
+  match done {
+    Ok((outcome, pushed)) ->
+      Test.assertEqual((Ok(Wire.ShipResponse), 1), (outcome, Array.length(pushed))),
+    Err(error) -> unreachable(File.errorMessage(error))
+  }
+}
+
 Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), name = "laptop")
 
 // Ships one line to a drain that knows these members, whose store answers with this status.
@@ -54,10 +94,7 @@ Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), nam
 ) {
   done = try(() -> File.temporary((folder) -> {
     File.write("${folder}/members", members)
-    keys = match try(() -> LogDrain.loadKeys(folder)) {
-      Ok(made) -> made,
-      Err(error) -> unreachable(LogDrain.errorMessage(error))
-    }
+    keys = loaded(folder)
     config = Config(
       host = TestKeys.ip(1),
       port = 0,
@@ -65,20 +102,31 @@ Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), nam
       members = "${folder}/members",
       loki = "http://store.example/push"
     )
-    request = sealedFor(keys)
-    runState([], () -> match try(() -> LogDrain.take(config, keys, request)) {
-      Http.send(asked) -> {
-        State.update((all) -> all ++ [getOr(String.fromBytes(asked.body), "")])
-        Ok(Http.empty(status))
-      },
-      Clock.now() -> TestKeys.found(Time.parse("2026-11-26T20:00:00Z")),
-      Log.write(_, _, _) -> ()
-    })
+    storing(status, () -> try(() -> LogDrain.take(config, keys, sealedFor(keys))))
   }))
   match done {
     Ok(result) -> result,
     Err(error) -> unreachable(File.errorMessage(error))
   }
+}
+
+Keys loaded[Go](String folder) {
+  match try(() -> LogDrain.loadKeys(folder)) {
+    Ok(made) -> made,
+    Err(error) -> unreachable(LogDrain.errorMessage(error))
+  }
+}
+
+// Answers for a log store with this status, and gives what was pushed to it.
+(a, Array<String>) storing[r](Int status, a fn[Http, Clock, Log, r]() action) {
+  runState([], () -> match action() {
+    Http.send(asked) -> {
+      State.update((all) -> all ++ [getOr(String.fromBytes(asked.body), "")])
+      Ok(Http.empty(status))
+    },
+    Clock.now() -> TestKeys.found(Time.parse("2026-11-26T20:00:00Z")),
+    Log.write(_, _, _) -> ()
+  })
 }
 
 Wire.ShipRequest sealedFor[Go](Keys keys) {
