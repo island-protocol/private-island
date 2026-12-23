@@ -88,7 +88,9 @@ and `Enrolment` are the calls to home and to the edge, `Commands` runs `ssh-keyg
 real rules.
 
 - **The command line is a type** (`Lib.Flags`). Reading it gives a value,
-  `CommandLine.Request`, and nothing happens before the whole line is understood.
+  `CommandLine.Request`, and nothing happens before the whole line is understood. Where
+  every option reads by itself, that value is what the command takes. What both
+  `install`s are told is one type inside theirs (`ServerOptions`).
 - **`install` writes the type that `run` reads** (`Config.Written`), so the two cannot
   drift apart.
 - **SSH is in two halves.** Home's owner decides about a certificate and enters it in
@@ -397,6 +399,7 @@ Each is a recommendation, open to a ruling.
 - The units of `install` get no core dumps and no swap. `--recovery-key` is still
   taken there and has no effect; the Haskell checks its form and uses it no further.
 - `island roster show` needs no lock key.
+- Digests and fingerprints are taken in lower case only, as every command prints them.
 - The operator's commands wait up to 5 s for the socket of a coordinator that is just
   starting, since systemd calls it started before it serves.
 - The desktop helper takes the shapes of the Haskell one's messages, with the kind of an

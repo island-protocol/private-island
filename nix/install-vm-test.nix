@@ -76,7 +76,7 @@ pkgs.testers.runNixOSTest {
       with subtest("install says what is missing, and that it needs root"):
           edge.fail("/root/island-coordinator install --hub-address 10.20.0.1 < /dev/null")
           out = edge.succeed("/root/island-coordinator install --hub-address 10.20.0.1 < /dev/null 2>&1 || true")
-          assert "--hub-key is needed" in out, out
+          assert "--pool-first is needed" in out, out
 
       with subtest("install brings up the agent, which dials the edge"):
           hub.succeed("mkdir -p /etc/island /run/island-test && cp ${linkKey} /etc/island/link.psk && cp ${pkgs.writeText "hub-key" fixtures.hubPrivate} /etc/island/agent.key && chmod 600 /etc/island/*")
