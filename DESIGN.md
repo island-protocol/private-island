@@ -59,17 +59,18 @@ Every long-running program has the same three parts. The coordinator is the firs
   `ssh-keygen`. It is begun in the core with what the owner does with its result:
   `Beside.begin(duty, () -> Outside.publish(...), (outcome, now) -> ...)`. So a call
   and what follows from its answer stand in one place, and a test answers for the
-  others (`Island/Home/Beside.kelp`).
+  others (`Island/Home/Beside.kelp`, `Island/Member/Beside.kelp`).
 
-**An event may be a function.** What happens to home besides a call is a `Turn`, what
-the owner does about it. Three rules keep that honest:
+**An event may be a function.** What happens to home, a member or a machine besides a
+call is a `Turn`, what the owner does about it. Three rules keep that honest:
 
 - Only `step` runs a turn, so what follows goes to the disk and the kernel first, as
   for any event.
 - The function gets the answer and reads the rest from the state of that moment. What
   has to be as it was when the work began, such as a key, it compares.
 - Each piece of work has a name, its duty, and goes once at a time. The duties are the
-  list of what a program has others do.
+  list of what a program has others do. At home a duty under way is left to end; on a
+  device, which may have slept, the new work ends the old.
 
 **Time is an event too.** WireGuard announces nothing about handshakes, so its
 interface is read once a second, and everything that waits for a moment is looked at
@@ -126,10 +127,11 @@ real rules.
 `follow` and `machine` are one core with two configurations: a machine has no
 link to the edge, and its link to home is its operator's.
 
-**Effects:** `Kernel` (WireGuard, addresses, routes, filter), `Store` (the
-coordinator's database), `Files` (state on disk, with modes), `Peers` (calls to
-other machines), `Tools` (`ssh-keygen`, `systemctl`),
-and `Clock`, `Random` and `Log` from the library.
+**Effects of their own:** `Callers` (what a caller is told), `Jobs` (work that begins
+beside), `Outside` (everybody whom a program asks), `Secrets` (what is drawn at random
+or takes a key), `Deployment` (the operator's file), `System` and `Files` (the desktop
+helper's network and disk). `WireGuard`, `Sqlite`, `Http`, `Commands`, `Clock`, `Random`
+and `Log` are the library's.
 
 ## The chains of events
 
@@ -137,7 +139,7 @@ Those of private island's `docs/reactive.md`, and what does the work here.
 
 | Chain | Here |
 |---|---|
-| A device wakes or changes network | one event; `step` gives rejoin, pair and reopen as errands, each result an event ("Waking", below) |
+| A device wakes or changes network | one event; `step` begins rejoining, pairing and the streams anew, each result a turn ("Waking", below) |
 | `Enrolment.Rejoin` | a call; the proof and the replay rule are pure |
 | `WatchDirectory` | the state keeps what each stream was last shown; `step` sends where that differs, or where 20 s have passed |
 | The roster changes | the directory names a newer version: one action reads the history |
@@ -215,33 +217,35 @@ every file into one part, so that a row compares the same work:
 
 | Part | Haskell, lines | Kelp, lines | Haskell, characters | Kelp, characters | Kelp : Haskell |
 |---|---|---|---|---|---|
-| Rosters, network descriptors, invitations | 788 | 731 | 33,013 | 28,944 | 0.88 |
-| Keys, seals and signatures | 598 | 172 | 36,686 | 8,447 | 0.23 |
-| Kernel: netlink, WireGuard, filter | 1,115 | 154 | 48,709 | 6,282 | 0.13 |
-| Calls, streams, readings, the log | 301 | 378 | 11,315 | 14,227 | 1.26 |
-| Coordinator | 1,247 | 992 | 58,749 | 42,017 | 0.72 |
-| Home and its log drain | 1,148 | 1,029 | 53,155 | 44,825 | 0.84 |
-| Member and machine | 721 | 1,353 | 35,118 | 52,069 | 1.48 |
+| Rosters, network descriptors, invitations | 788 | 730 | 33,013 | 28,942 | 0.88 |
+| Keys, seals and signatures | 598 | 173 | 36,686 | 8,410 | 0.23 |
+| Kernel: netlink, WireGuard, filter | 1,115 | 217 | 48,709 | 8,726 | 0.18 |
+| Calls, streams, readings, the log | 301 | 368 | 11,315 | 14,045 | 1.24 |
+| Coordinator | 1,247 | 989 | 58,749 | 42,016 | 0.72 |
+| Home and its log drain | 1,148 | 1,022 | 53,155 | 44,819 | 0.84 |
+| Member and machine | 721 | 1,129 | 35,118 | 45,297 | 1.29 |
 | What home and a member share | 343 | 275 | 14,313 | 11,828 | 0.83 |
-| SSH | 506 | 432 | 22,813 | 17,772 | 0.78 |
-| Desktop helper | 1,414 | 1,452 | 58,381 | 58,142 | 1.00 |
-| Configuration, commands, install | 1,181 | 1,707 | 52,744 | 68,102 | 1.29 |
-| **Backend** | 9,362 | 8,675 | 424,996 | 352,655 | 0.83 |
-| Go inside the apps | 196 | 218 | 6,568 | 8,489 | 1.29 |
+| SSH | 506 | 427 | 22,813 | 17,724 | 0.78 |
+| Desktop helper | 1,414 | 1,434 | 58,381 | 58,043 | 0.99 |
+| Configuration, commands, install | 1,181 | 1,537 | 52,744 | 62,691 | 1.19 |
+| **Backend** | 9,362 | 8,301 | 424,996 | 342,541 | 0.81 |
+| Go inside the apps | 196 | 216 | 6,568 | 8,481 | 1.29 |
 
-Everything of the backend is written. What goes is what libraries do: OpenSSL's
-bindings and the list of words for phrases, and the encoding of netlink, WireGuard and
-nftables. Without those two rows the Kelp has 13 % more lines and 2 % more characters
-than the Haskell. The coordinator is smaller by its own design. **The member and the machine,
-and the commands, are larger than the Haskell**: each call to another machine is a
-value with its report there, where the Haskell just calls, and each option is declared
-with its type and its help.
+Everything is written. What goes is what libraries do: OpenSSL's bindings and the list
+of words for phrases, and the encoding of netlink, WireGuard and nftables. Without those
+two rows the Kelp has 3 % more lines and 4 % fewer characters than the Haskell. The
+coordinator and home are smaller by their own design. **The member and the machine, and
+the commands, are larger than the Haskell**: a peer that should be otherwise is found by
+comparing two states, where the Haskell changes it on the way, and each option is
+declared with its type and its help.
 
 An address, a key, a name and a time are types of their own here. The Haskell passes
 them as text, and checks them where somebody thought of it.
 
-Designing the coordinator a second time took out a tenth: a change had been written
-three times, for the state, the disk and WireGuard, and a call named four times.
+These were designed twice, and the second time took out a tenth of the coordinator and of
+the commands, a fifth of home and a sixth of the member: a change had been written three
+times, for the state, the disk and WireGuard, and a call and its result stood in two
+places.
 
 ## Libraries
 
@@ -354,8 +358,11 @@ program with nothing but the library holds 223 KiB of heap, with today's Go 202,
 - **Rules:** the meaning of every property and unit test that the Haskell has.
 - **Differential:** the Haskell core and this one on the same random inputs
   (`Differential/`): labels, addresses, candidates, ladders, links, access lines.
-- **Keys:** files written by OpenSSL are read here, and the reverse.
-- **In place:** a server's state directory goes from Haskell to Kelp and back.
+- **Keys:** files written by OpenSSL were read here, and the reverse, by hand ("Old key
+  files"). No test repeats it.
+- **In place:** the servers keep the Haskell ones' tables and files, and tests read back
+  what they wrote. That one takes over from the other on the same state directory is not
+  tested.
 - **Machines:** private island's NixOS tests, unchanged, with each program from here in
   the place of the Haskell one, by itself and together (`nix/machine-tests.nix`), built
   as every day and as released. They measure times, so a test that passed once is not
@@ -365,17 +372,6 @@ program with nothing but the library holds 223 KiB of heap, with today's Go 202,
 - **Security:** constant-time comparison in one function; file modes asserted;
   limits on every input (a message 256 KiB, headers 16 KiB, 256 connections, 16
   offers, 8 candidates); replay rules as properties.
-
-## Order
-
-1. The core and the crypto wrappers.
-2. `Protobuf`, `Rpc`, `Sqlite`, then the coordinator beside a Haskell agent.
-3. `WireGuard`, `Network`, `Firewall`, then the agent.
-4. `follow`, `machine`, SSH and the commands.
-5. The desktop helper.
-6. The apps' library.
-
-Each step replaces one program and passes the machine tests before the next.
 
 ## Differences in behaviour
 
@@ -462,7 +458,13 @@ Each is a recommendation, open to a ruling, unless it says that it is decided.
 - The log says that a peer is silent also when it never answered.
 - `--pkcheck` is read and ignored: polkit is asked over D-Bus.
 
-## Missing in the member and the machine
+## What is not done
+
+- No island runs on these programs yet. Every test is a machine test or smaller.
+- The apps are still built with today's Go; `Island/Apps` waits to be put in its place.
+- No test exchanges a Haskell server for one from here on the state that it left, or back.
+
+**In the member and the machine:**
 
 - Shipping logs. `island follow` does not ship today either; the apps do.
 - `Hub.Directory`, which the Haskell asks once when home has no stream for its

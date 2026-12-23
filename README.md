@@ -1,13 +1,13 @@
 # island in Kelp
 
 The backend of [private island](https://github.com/island-protocol/private-island),
-a self-hosted, post-quantum mesh network, being rewritten in
+a self-hosted, post-quantum mesh network, rewritten in
 [Kelp](https://github.com/purplenoodlesoop/kelp). It is designed from
 [the island protocol](https://github.com/island-protocol/island), not translated
 from the Haskell backend: a Kelp server is meant to take the place of a Haskell
 one on the same machine, and back.
 
-**It is not finished, and nothing here runs a network yet.** To use island, use
+**Everything is written, and no real network runs on it yet.** To use island, use
 private island.
 
 | Part | State |
@@ -27,7 +27,7 @@ private island.
 - `Island/`: the modules, each with its tests beside it.
 
 What still differs or is missing is listed in `DESIGN.md`, "Differences in behaviour"
-and "Missing in the member and the machine".
+and "What is not done".
 
 ## Building
 
