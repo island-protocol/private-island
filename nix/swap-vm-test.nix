@@ -309,7 +309,7 @@ pkgs.testers.runNixOSTest {
 
     def members():
         """Who joined, and when: a device that joined again would have another time."""
-        return edge.succeed("sqlite3 /var/lib/island/members.db 'SELECT public_key, address, joined, edge_base FROM members ORDER BY public_key'")
+        return edge.succeed("sqlite3 -cmd '.timeout 5000' /var/lib/island/members.db 'SELECT public_key, address, joined, edge_base FROM members ORDER BY public_key'")
 
     def lasting():
         """What the servers are known by. None of it may change with the program."""
