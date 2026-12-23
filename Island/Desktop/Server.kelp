@@ -250,24 +250,15 @@ Result<String, Map<String, Ip>> _locate[Outside](Array<String> hosts) {
 }
 
 // Sends the news until the app closes the connection, on which it says nothing more, or until the
-// owner lets it go. Either way the connection is closed, which ends what still waits on it.
+// owner lets it go, also when the app has not taken all that was sent before.
 _passOn[Go, Async](_Line line) {
   untilLetGo = () -> {
     _ = Chan.receive(line.mailbox.letGo)
     ()
   }
-  _firstOf(line, untilLetGo, () ->
-    _firstOf(line, () -> _sendNews(line), () -> _untilClosed(line.connection))
+  Task.race(untilLetGo, () ->
+    Task.race(() -> _sendNews(line), () -> _untilClosed(line.connection))
   )
-}
-
-// Ends with the first of the two, and wakes the other by closing the connection.
-_firstOf[Go, Async](_Line line, fn[Go, Async]() one, fn[Go, Async]() other) {
-  closing = (fn[Go, Async]() action) -> {
-    action()
-    LocalSocket.close(line.connection)
-  }
-  Task.race(() -> closing(one), () -> closing(other))
 }
 
 _sendNews[Go, Async](_Line line) {
