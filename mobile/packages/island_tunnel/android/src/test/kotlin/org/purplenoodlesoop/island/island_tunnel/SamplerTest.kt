@@ -9,7 +9,7 @@ import org.purplenoodlesoop.island.island_tunnel.Sampler.Transition.Moved
 import org.purplenoodlesoop.island.island_tunnel.Sampler.Transition.Silent
 import org.purplenoodlesoop.island.island_tunnel.Sampler.sample
 
-// The core's backend/core/test/Sampler.hs, case for case, in milliseconds. Plain
+// The rules of a link, alive, silent and forgotten, in milliseconds. Plain
 // Kotlin with no Android or test library, so it runs with kotlinc alone:
 //   kotlinc src/main/kotlin/.../Sampler.kt src/test/kotlin/.../SamplerTest.kt -include-runtime -d sampler.jar && java -jar sampler.jar
 private val cases = mutableListOf<Pair<String, () -> Unit>>()

@@ -93,7 +93,7 @@ void main() {
     "the helper's link line, in Unix seconds, arrives in milliseconds",
     () async {
       // Exactly what island tunneld's encoder writes (#513,
-      // backend/server/test/Tunneld.hs: encodePushed (LinkChanged … 1_796_733_575)).
+      // backend/Island/Desktop/MessageTest.kelp: News.Link(handshake = 1796733575, …)).
       const line =
           '{"event":"link","handshake":1796733575,'
           '"key":"wRs65914Nvipn5KxpZYnwm7AI+kAjaWhUV55Ey5FQ1g="}';

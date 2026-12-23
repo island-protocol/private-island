@@ -1,8 +1,8 @@
 # What Kelp made hard
 
-Written while writing island in Kelp, for the language and its library to learn
+Written while writing this backend, for the language and its library to learn
 from. Each entry has what was written and what should have been. *The Haskell* is
-[private island](https://github.com/island-protocol/private-island)'s backend.
+the backend before this one.
 
 ## Open
 
@@ -101,7 +101,7 @@ the implementation is another Go package than the interface. Mended in Kelp.
 ## Settled while writing
 
 - Go could not call Kelp: a library is the handler of an effect, whose operations Go
-  calls (`DESIGN.md`, "The Go inside the apps").
+  calls (the repository's `DESIGN.md`, "The Go inside the apps").
 - An address, a key or a time had to say to JSON, the database, messages and options
   each that it is a text: `Textual`, and a file beside the `.proto` that gives fields
   their types (`Island/Wire.types`).

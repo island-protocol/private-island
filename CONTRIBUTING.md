@@ -21,18 +21,19 @@ Thanks for taking an interest in island.
   filled-in `mobile/assets/deployment.json`. Tests and examples use private or
   documentation address ranges and invented names.
 
-## Building the Haskell packages
+## Writing the backend
 
-island-core, island-proto and island-server build without shared libraries,
-so GHC compiles each module once instead of also as a `.dyn_o`. GHC's
-interpreter still needs dynamic code for whatever a splice runs or imports, so
-the build fails unless:
+`nix develop .#backend` gives a shell with `kelp`, Go and the files that the
+tests read; `cd backend` and use `kelp check`, `kelp test Island` and `kelp fmt .`
+as you write. Everything in `backend/Island/` compiles on a Mac as well;
+`backend/Linux/` and the programs there do not. How the code is written is in
+[DESIGN.md](DESIGN.md#how-the-backend-is-written), and what Kelp made hard goes
+to [backend/FINDINGS.md](backend/FINDINGS.md).
 
-- a module with splices imports no module of its own component (the
-  `*Service` modules, the test modules that call `discover`),
-- a splice runs no code from island-core or island-proto, and
-- `TemplateHaskell` is turned on by a `LANGUAGE` pragma, never in a `.cabal`
-  file, where Cabal would compile the whole component dynamically again.
+A machine test is `nix build .#checks.x86_64-linux.island-vm`. The workflow
+`Machines` runs them with the everyday build of the programs
+(`.#legacyPackages.x86_64-linux.everyday.island-vm`), beside the programs before
+Kelp (`mixed`), or many times over.
 
 By contributing you agree that your work is released under the
 [MIT License](LICENSE).
