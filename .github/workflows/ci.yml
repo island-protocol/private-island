@@ -108,7 +108,8 @@ jobs:
 
   cli-macos:
     name: island cli aarch64-darwin
-    runs-on: macos-latest
+    # Runs of macos-latest often got no machine in 15 minutes and were cancelled.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
