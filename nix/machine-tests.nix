@@ -152,6 +152,7 @@ lib.optionalAttrs
   {
     install = import ./install-vm-test.nix { inherit packages pkgs private-island; };
     drain = import ./drain-vm-test.nix { inherit packages pkgs private-island; };
+    swap = import ./swap-vm-test.nix { inherit packages pkgs private-island; };
   }
 // lib.concatMapAttrs (
   name: test:
