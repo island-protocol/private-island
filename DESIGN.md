@@ -69,8 +69,9 @@ table**: the message types, who may call, and the function that answers.
 
 What every server needs is written once: `Island.Calls` (tickets and what comes back
 to them), `Island.Methods` (the table), `Island.Streams` (what an audience was last
-shown, and when it hears again) and `Island.Serving` (the owner task, the calls
-around it and the sources). A server brings its state, its `step`, who its callers
+shown, and when it hears again), `Island.Serving` (the owner task, the calls around it,
+the sources, and the look once a second) and `Island.Interface` (WireGuard in line with
+the state, and nobody told that all is well when it is not). A server brings its state, its `step`, who its callers
 are, and how the disk and the kernel follow the state.
 
 `Linux/` has the modules that need Linux to compile, because they use `Lib.Network` or
@@ -323,11 +324,11 @@ effect with the resolver.
 - **Keys:** files written by OpenSSL are read here, and the reverse.
 - **In place:** a server's state directory goes from Haskell to Kelp and back.
 - **Machines:** private island's NixOS tests, unchanged, with each program from here in
-  the place of the Haskell one, by itself and together (`nix/machine-tests.nix`). They
-  measure times. In its first run with the coordinator a woken laptop did not reach
-  home within the 5 s promised; it has in every run since, and no cause is known.
-  WireGuard sends a lost first packet again only after 5 s, so one lost packet is
-  enough. The workflow `compare` runs the test six times with a program and without.
+  the place of the Haskell one, by itself and together (`nix/machine-tests.nix`), built
+  as every day and as released. They measure times, so a test that passed once is not
+  yet a test that passes: the workflow `compare` runs any of them many times, with a
+  program from here and without. The hardest is a woken laptop that has to be whole
+  within 5 s, since Linux starts no handshake within 5 s of the last ("Waking").
 - **Security:** constant-time comparison in one function; file modes asserted;
   limits on every input (a message 256 KiB, headers 16 KiB, 256 connections, 16
   offers, 8 candidates); replay rules as properties.
