@@ -7,12 +7,9 @@
       url = "github:purplenoodlesoop/core-flake";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Its nixpkgs stays its own: the programs are then what was tested here, whichever nixpkgs a
-    # host has these follow.
-    kelp = {
-      url = "github:purplenoodlesoop/kelp/9388c84a95b69f51287b9f68d7a921ce77068aa4";
-      inputs.core-flake.follows = "core-flake";
-    };
+    # Its inputs stay its own: the programs are then what was tested here, whichever nixpkgs a host
+    # has these follow. Kelp builds with one Go, and its core-flake brings that too.
+    kelp.url = "github:purplenoodlesoop/kelp/9388c84a95b69f51287b9f68d7a921ce77068aa4";
     protocol = {
       url = "github:island-protocol/island";
       inputs.nixpkgs.follows = "nixpkgs";

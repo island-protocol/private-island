@@ -24,7 +24,7 @@ let
   # The unit runs this file, with nothing of the machine's Nix store in it.
   alone =
     unit: path:
-    "pid=$(systemctl show -p MainPID --value ${unit}) && [ \"$(readlink /proc/$pid/exe)\" = ${path} ] && ! grep -q /nix/store /proc/$pid/maps";
+    "pid=$(systemctl show -p MainPID --value ${unit}) && [ $(readlink /proc/$pid/exe) = ${path} ] && ! grep -q /nix/store /proc/$pid/maps";
   wg = "${pkgs.wireguard-tools}/bin/wg";
 
   edgeSecret = pkgs.writeText "island-edge-key" fixtures.edgePrivate;
