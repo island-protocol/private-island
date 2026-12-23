@@ -387,8 +387,6 @@ Each is a recommendation, open to a ruling.
 - A device has at most four open streams of the directory; a fifth ends the first.
 - Home counts a stream from the edge as lost after 75 s without a word. The Haskell
   waits for as long as the connection stands.
-- The services that say home's address may redirect home to another address: Kelp's
-  HTTP client follows, where the Haskell refuses. Both services still have to agree.
 - The agent takes over the state of a Haskell one in its present form. Pair keys still
   in `/run/island-agent`, where older versions had them, it does not read.
 

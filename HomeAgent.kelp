@@ -131,5 +131,5 @@ Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
   Functor.map(usable, (one) -> Ip.address(one.address))
 }
 
-// More than any of the services has to say.
-ClientLimits _answerLimit = ClientLimits(...Http.clientDefaults, body = 1024)
+// More than any of the services has to say, and from no other address than the one asked.
+ClientLimits _answerLimit = ClientLimits(body = 1024, redirects = 0)

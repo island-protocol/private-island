@@ -94,18 +94,16 @@ aMessageAboveTheLimitEndsTheConnection[Test, Go, Async]() {
   Test.assertEqual(None, answer)
 }
 
-// Each choice is a line in the user's log, which is news. The watcher reads none of it meanwhile.
+// Each refusal is a long line in the user's log, which is news. The watcher reads none of it meanwhile.
 anAppThatTakesNoNewsIsLetGo[Test, Go, Async]() {
+  refused = TestHelper.applyCallTo("${String.repeat("a", 4000)}.example")
   isLetGo = served((path) -> connected(path, (watcher) -> {
     _ = asked(watcher, "{\"call\":\"watch\"}")
-    connected(path, (app) -> Foldable.forEach(Array.range(0, 1500), (count) -> {
-      _ = asked(
-        app,
-        "{\"call\":\"setWanted\",\"on\":${if count % 2 == 0 { "false" } else { "true" }}}"
-      )
+    connected(path, (app) -> Foldable.forEach(Array.range(0, 500), (_) -> {
+      _ = asked(app, refused)
       ()
     }))
-    endsWithin(watcher, 1400)
+    endsWithin(watcher, 450)
   }))
   Test.assert(isLetGo)
 }

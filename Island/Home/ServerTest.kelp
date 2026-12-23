@@ -161,7 +161,7 @@ a pretending[Go, Async, State<Array<Peer>>, r](
   edge = EdgeAccess(address = here, port = 1, security = Plaintext, base = TestHome.base)
   others = Others(edge, addressServices = [], sshFolder = "")
   world = () -> Asking.really(others, action)
-  Command.run(() -> Http.run(1024, () -> Time.runClock(() -> match world() {
+  Command.run(() -> Http.run(Http.clientDefaults, () -> Time.runClock(() -> match world() {
     WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 51820, peers = State.get())),
     WireGuard.change(_, _) -> Ok(()),
     Secrets.unguessable() -> Key.random(),
