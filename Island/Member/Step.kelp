@@ -87,20 +87,19 @@ Array<NodeMethod> machine = [Methods.unary(Wire.machinePair, [AsMember], _pair)]
 }
 
 // At the start, after a sleep, and on another network nothing of what was is worth waiting for. The
-// edge puts its link back on the base key, home is paired with over a link that starts afresh, and
-// the streams are opened again. The edge's waits for the link to it.
+// edge puts its link back on the base key, the link to home starts afresh, and the streams are opened
+// again. The edge's waits for the link to it.
 _startOver[Deciding](Instant now) {
   State.update((node) -> Node(...node, began = now))
   Neighbours.tryAgain()
   ToHome.restart(now)
   if ToEdge.rejoin(now) { Watches.closeMembers(now) } else { Watches.openMembers(now) }
-  if State.get().home != None { ToHome.pair(now) }
   Watches.openDirectory(now)
 }
 
 // Linux ends every WireGuard session when it goes to sleep, and does not begin a handshake within
 // five seconds of the last. So when a look saw the wake a moment ago, the links start afresh once
-// more. The calls begun then go on: home may have taken the new key of one already.
+// more. The calls begun then go on.
 _awake[Deciding](Instant now) {
   node = State.get()
   if node.addresses != None {

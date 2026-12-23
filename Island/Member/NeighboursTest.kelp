@@ -328,7 +328,8 @@ aDeviceThatIsAdmittedPairsWithHomeAtOnce[Test, Go]() {
   TestStory.of(TestIsland.member(10), () -> {
     TestStory.comesOnto(0, ["192.168.7.21"])
     TestStory.comesBack(0, Rejoining, Done)
-    TestStory.comesBack(1, HomeKey, Failed(unavailable))
+    // Home does not know the device yet, so its link stays silent, and the edge refuses its offer.
+    TestStory.looks(1)
     TestStory.comesBack(1, HomeKey, Failed(unavailable))
     Test.assert(!TestStory.isBusy(HomeKey))
     TestStory.comesBack(2, Members, members(Some(TestIsland.firstRoster([10])), []))

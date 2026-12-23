@@ -20,6 +20,9 @@ import Lib.MlKem (OneTimeKey)
 import Std.Log (Log)
 import Std.Time (Duration, Instant)
 
+/// How long a link that started afresh is left alone before it gets a new key.
+Duration settling = Time.seconds(5)
+
 /// Asks home for a new key, over the link first.
 pair[State<Node>, Errands, OwnKeys](Instant now) {
   _offer(Straight, now)
@@ -35,12 +38,16 @@ tryAgain[State<Node>, Errands, OwnKeys](Instant now) {
 
 /// Starts the link afresh, for a device that woke or came onto another network. A key that nobody
 /// confirmed in time goes first, so that the link does not start on one that is about to be replaced.
+///
+/// A new key waits until the link has settled. An offer that home takes while the link starts once
+/// more loses its answer, and then only home is on the new key.
 restart[State<Node>](Instant now) {
   handshake = Node.handshakeWith(State.get(), State.get().settings.hub.publicKey)
   Node.changeHome((home) -> HomeLink(
     ...home,
     keys = PairKey.look(home.keys, handshake, now),
-    restarts = Restarts.restarted(home.restarts, now)
+    restarts = Restarts.restarted(home.restarts, now),
+    due = Time.add(now, settling)
   ))
 }
 
@@ -113,8 +120,15 @@ look[State<Node>, Errands, OwnKeys, Log](Bool isHopeful, Bool wentSilent, Instan
         keys,
         restarts = if isBack { Restarts.restarted(restarts, now) } else { restarts }
       ))
+      // No handshake came: a packet was lost, or the two are on different keys. The edge can settle
+      // that, whatever the link does.
+      isUnanswered = restarts.count != before.restarts.count
       isDue = before.due <= now || wentSilent || isHopeful && before.failures > 0
-      if isDue && !Node.isBusy(node, HomeKey) { pair(now) }
+      if isUnanswered && !_isWithEdge(node) {
+        _offer(ThroughEdge, now)
+      } else if isDue && !Node.isBusy(node, HomeKey) {
+        pair(now)
+      }
     },
     None -> ()
   }
@@ -132,6 +146,14 @@ aim[State<Node>](Endpoint endpoint, Instant now) {
       HomeLink(...home, endpoint = Some(endpoint), aims = home.aims + 1)
     }
   )
+}
+
+// Whether an offer is on its way through the edge.
+Bool _isWithEdge(Node node) {
+  match Errand.running(node.errands, HomeKey) {
+    Some((_, PairWithHome(way, ...))) -> way == ThroughEdge,
+    else -> False
+  }
 }
 
 _offer[State<Node>, Errands, OwnKeys](Way way, Instant now) {

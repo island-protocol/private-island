@@ -146,9 +146,15 @@ home have a handshake, and home answers.
   kernel had finished going to sleep. Linux then ended the new sessions, and begins no
   handshake within five seconds of the last.
 - **The chain.** At once: the link to home starts afresh on its key, or on the one
-  before when no handshake ever followed that key; the edge is asked to rejoin; home
-  is asked for a new key; home's directory is opened. The edge's stream waits for the
-  rejoin, since it comes over that link.
+  before when no handshake ever followed that key; the edge is asked to rejoin; home's
+  directory is opened. The edge's stream waits for the rejoin, since it comes over that
+  link.
+- **A new key comes last.** Home is asked for one five seconds later, when the link has
+  settled. The Haskell asks at once. An offer that home takes while the link starts once
+  more loses its answer: then home is on the new key and the member on the old one, and
+  no handshake succeeds. It happened in two machine tests out of six, for more than five
+  seconds. A link that has no handshake after a second may be in that state, so it is
+  paired through the edge right then.
 - **A lost packet.** WireGuard repeats a handshake that got lost after five seconds,
   which alone breaks the promise. So a link that was started afresh and has no
   handshake a second later is started again, three times at the most, and is

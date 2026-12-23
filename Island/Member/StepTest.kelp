@@ -13,18 +13,17 @@ import Lib.MlKem
 import Lib.Rpc (RpcError, Status)
 import Lib.WireGuard
 import Std.Array
-import Std.Bytes (Bytes)
 import Std.Time
 
 // ---------------------------------------------------------------------------
 // Starting, waking and changing network
 
-atTheStartItRejoinsPairsAndOpensHomesDirectory[Test, Go]() {
+atTheStartItRejoinsAndOpensHomesDirectory[Test, Go]() {
   TestStory.of(TestIsland.member(10), () -> {
     TestStory.comesOnto(0, ["192.168.7.21"])
     Test.assertEqual(
-      [True, True, True, False],
-      Functor.map([Rejoining, HomeKey, Directory, Members], (duty) -> TestStory.isBusy(duty))
+      [True, True, False],
+      Functor.map([Rejoining, Directory, Members], (duty) -> TestStory.isBusy(duty))
     )
     // The edge's stream waits for the link that it comes over.
     TestStory.comesBack(1, Rejoining, Done)
@@ -67,7 +66,7 @@ aWakeStartsBothLinksOverAtOnce[Test, Go]() {
     TestStory.comesBack(670, Rejoining, Done)
     Test.assertEqual([670], TestStory.restartsOf(TestIsland.edge, 670))
     Test.assert(TestStory.keyWith(TestIsland.edge) == Some(TestKeys.sharedKey(10)))
-    Test.assert(TestStory.isBusy(HomeKey) && TestStory.isBusy(Directory))
+    Test.assert(TestStory.isBusy(Directory))
   })
 }
 
@@ -75,12 +74,13 @@ aWakeThatTheSystemTellsOfTooStartsTheLinksOnceMore[Test, Go]() {
   TestStory.settled([], () -> {
     TestStory.passes(2, 10)
     TestStory.looks(670)
-    first = TestStory.errand(HomeKey)
+    TestStory.awakes(670)
+    // The edge's link is about to start over anyway, with the rejoin.
+    Test.assertEqual([670, 670], TestStory.restartsOf(TestIsland.home, 670))
+    Test.assertEqual([], TestStory.restartsOf(TestIsland.edge, 670))
+    TestStory.comesBack(670, Rejoining, Done)
     TestStory.awakes(671)
-    Test.assertEqual([670, 671], TestStory.restartsOf(TestIsland.home, 670))
-    Test.assertEqual([671], TestStory.restartsOf(TestIsland.edge, 670))
-    // The offer that home may have answered already goes on.
-    Test.assertEqual(offered(first), offered(TestStory.errand(HomeKey)))
+    Test.assertEqual([670, 671], TestStory.restartsOf(TestIsland.edge, 670))
   })
   TestStory.settled([], () -> {
     TestStory.passes(2, 10)
@@ -97,15 +97,34 @@ aShortSleepIsToldByTheSystemAlone[Test, Go]() {
     TestStory.passes(2, 20)
     TestStory.awakes(23)
     Test.assertEqual([23], TestStory.restartsOf(TestIsland.home, 20))
-    Test.assert(TestStory.isBusy(Rejoining) && TestStory.isBusy(HomeKey))
+    Test.assert(TestStory.isBusy(Rejoining))
   })
 }
 
-Option<Bytes> offered(Option<Errand> errand) {
-  match errand {
-    Some(PairWithHome(offer, ...)) -> Some(offer.proof),
-    else -> None
-  }
+aLinkGetsANewKeyOnceItHasSettled[Test, Go]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 10)
+    TestStory.looks(670)
+    TestStory.shakes(670, TestIsland.home)
+    TestStory.passes(671, 675)
+    Test.assert(!TestStory.isBusy(HomeKey))
+    TestStory.looks(675)
+    Test.assertEqual(Some(Straight), wayHome())
+  })
+}
+
+// Home took an offer, and its answer was lost with the link: the two are on different keys now, and
+// only the edge can bring them together.
+aLinkWithoutAHandshakeIsPairedThroughTheEdgeAtOnce[Test, Go]() {
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 121)
+    Test.assertEqual(Some(Straight), wayHome())
+    TestStory.comesOnto(121, ["192.168.9.4"])
+    TestStory.looks(122)
+    Test.assertEqual(Some(ThroughEdge), wayHome())
+    TestStory.answers(122, HomeKey, TestIsland.home)
+    Test.assertEqual([121, 122, 122], TestStory.restartsOf(TestIsland.home, 121))
+  })
 }
 
 aKeyFromJustBeforeASleepIsRolledBackFirst[Test, Go]() {
@@ -128,7 +147,7 @@ anotherNetworkBeginsTheSameChainWithTheNewAddresses[Test, Go]() {
       else -> Test.assert(False)
     }
     Test.assertEqual([5], TestStory.restartsOf(TestIsland.home, 5))
-    Test.assert(TestStory.isBusy(Rejoining) && TestStory.isBusy(HomeKey))
+    Test.assert(TestStory.isBusy(Rejoining))
   })
 }
 
@@ -190,8 +209,8 @@ Option<Way> wayHome[State<Story>]() {
 }
 
 onlyHomeItselfAnswersForHome[Test, Go]() {
-  TestStory.of(TestIsland.member(10), () -> {
-    TestStory.comesOnto(0, ["192.168.7.21"])
+  TestStory.settled([], () -> {
+    TestStory.passes(2, 121)
     before = TestStory.keyWith(TestIsland.home)
     offer = match TestStory.errand(HomeKey) {
       Some(PairWithHome(offer, ...)) -> offer,
@@ -205,7 +224,7 @@ onlyHomeItselfAnswersForHome[Test, Go]() {
       ed25519Signature = Empty.empty(),
       mlDsaSignature = Empty.empty()
     )
-    TestStory.comesBack(0, HomeKey, AnswerCame(forged))
+    TestStory.comesBack(121, HomeKey, AnswerCame(forged))
     Test.assert(TestStory.keyWith(TestIsland.home) == before)
   })
 }
