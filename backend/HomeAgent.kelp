@@ -100,7 +100,7 @@ _prepareAuthority[Go, Commands, Log](String folder) {
 }
 
 // The host may still be making the interface when the agent starts.
-(PrivateKey, Device) _untilKeyed[Async, WireGuard, Log](InterfaceName interface, Bool isTold) {
+(PrivateKey, Device) _untilKeyed[WireGuard, Clock, Log](InterfaceName interface, Bool isTold) {
   read = WireGuard.read(interface)
   match read {
     Ok(Device(privateKey = Some(key), ...) as device) -> (key, device),
@@ -110,7 +110,7 @@ _prepareAuthority[Go, Commands, Log](String folder) {
         Ok(_) -> "it has no key"
       }
       if !isTold { Log.warning("waiting for ${interface}: ${reason}", []) }
-      Task.sleep(Time.seconds(1))
+      Clock.sleep(Time.seconds(1))
       _untilKeyed(interface, True)
     }
   }

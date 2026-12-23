@@ -85,17 +85,17 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798050276,
-        "narHash": "sha256-m+JVFeTf7KkX92MXddjAfeOnS9DOiM7Nl6H/uWlRkTs=",
+        "lastModified": 1798060472,
+        "narHash": "sha256-kdEeb1KtMCKtDhYkHihTNq5dknVtStoJOdqxZYPZVwM=",
         "owner": "purplenoodlesoop",
         "repo": "kelp",
-        "rev": "212912d5715e9cc481697ae9ded69a0df2aec058",
+        "rev": "676f6efa6cb807e02792a81acacc88aff3dd2d4d",
         "type": "github"
       },
       "original": {
         "owner": "purplenoodlesoop",
         "repo": "kelp",
-        "rev": "212912d5715e9cc481697ae9ded69a0df2aec058",
+        "rev": "676f6efa6cb807e02792a81acacc88aff3dd2d4d",
         "type": "github"
       }
     },

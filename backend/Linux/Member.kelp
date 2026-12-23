@@ -55,7 +55,7 @@ Array<Ip> _held(Array<Interface> interfaces) {
   )
 }
 
-a _really[Go, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
+a _really[Go, Async, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
   with Journal.run()
   with Time.runClock()
   with WireGuard.run()

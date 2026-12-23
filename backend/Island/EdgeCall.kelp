@@ -45,7 +45,7 @@ Target _target(EdgeAccess edge) {
   Target(to = At(Host(host = Ip.format(edge.address), port = edge.port)), security = edge.security)
 }
 
-Options _options[Go](EdgeAccess edge, String path, Option<Duration> deadline) {
+Options _options[Go, Async](EdgeAccess edge, String path, Option<Duration> deadline) {
   now = Time.runClock(() -> Clock.now())
   proof = EdgeLink.callHeader(edge.base, path, now)
   Options(...Http.with(Client.usual, EdgeLink.headers.islandCall, proof), deadline)

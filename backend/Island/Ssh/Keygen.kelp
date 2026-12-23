@@ -72,7 +72,7 @@ Bytes revocationList[Commands, Go, Fail<KeygenError>](String authority, Array<UI
 Bool isRevoked[Commands, Fail<KeygenError>](String list, String certificate) {
   match Commands.run(Command.of("ssh-keygen", ["-Q", "-f", list, certificate])) {
     Ok(output) -> output.status != 0,
-    Err(error) -> fail(NotRun(error))
+    Err(error) -> fail(NotRun(CommandWithoutOutput(error)))
   }
 }
 

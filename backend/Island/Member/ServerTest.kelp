@@ -113,7 +113,7 @@ Peer peerAt[Async, State<Array<Peer>>](PublicKey publicKey, Bool fn(Endpoint) ho
   }
 }
 
-a pretending[Go, State<Array<Peer>>, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
+a pretending[Go, Async, State<Array<Peer>>, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(Device(...TestIsland.wireGuard(10), peers = State.get())),
     WireGuard.change(_, changes) -> {
