@@ -211,9 +211,9 @@ a _ask[Go, Async, Fail<Trouble>, Message<q>, Message<a>](
 ) {
   _ = Task.timeout(patience, () -> _untilThere(socket))
   target = Target(address = Socket(socket), security = Plaintext, source = AnyPort)
-  Trouble.saying(Rpc.errorMessage, () ->
-    Client.connect(target, (connection) -> Client.call(connection, method, request, Client.usual))
-  )
+  with Trouble.saying(Rpc.errorMessage)
+  with connection = Client.connect(target)
+  Client.call(connection, method, request, Client.usual)
 }
 
 _untilThere[Go, Async](String path) {

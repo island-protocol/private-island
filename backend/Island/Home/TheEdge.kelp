@@ -153,11 +153,10 @@ _rotate[Deciding]((Option<Request>, EdgeKeys) next) {
 // The number and the secret of a new key.
 Result<RpcError, (UInt64, Key)> _agreed[Go, Outside]() {
   (own, kem) = MlKem.oneTime()
-  try(() -> {
-    answer = orRaise(Outside.rotate(Wire.RotateRequest(kemPublicKey = kem)))
-    noKey = RpcError(status = DataLoss, message = "the edge's answer is no ciphertext")
-    (answer.rotation, orFail(MlKem.open(own, answer.kemCiphertext), noKey))
-  })
+  with try()
+  answer = orRaise(Outside.rotate(Wire.RotateRequest(kemPublicKey = kem)))
+  noKey = RpcError(status = DataLoss, message = "the edge's answer is no ciphertext")
+  (answer.rotation, orFail(MlKem.open(own, answer.kemCiphertext), noKey))
 }
 
 _stay[Deciding](RpcError error) {

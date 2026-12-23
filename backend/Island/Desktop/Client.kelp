@@ -26,14 +26,13 @@ call[Go, Async, Fail<Trouble>](String socket) {
 
 /// Prints each piece of news as a line, until the helper closes the connection.
 watch[Go, Async, Fail<Trouble>](String socket) {
-  _connected(socket, (helper) -> {
-    _ask(helper, "{\"call\":\"watch\"}")
-    match _heard(helper) {
-      Some(reply) if _kindOf(reply) == Some("watching") -> _printAll(helper),
-      Some(reply) -> Trouble.trouble(reply),
-      None -> Trouble.trouble("the helper closed the connection")
-    }
-  })
+  with helper = _connected(socket)
+  _ask(helper, "{\"call\":\"watch\"}")
+  match _heard(helper) {
+    Some(reply) if _kindOf(reply) == Some("watching") -> _printAll(helper),
+    Some(reply) -> Trouble.trouble(reply),
+    None -> Trouble.trouble("the helper closed the connection")
+  }
 }
 
 _printAll[Go, Async](Connection helper) {

@@ -142,10 +142,9 @@ Option<Bytes> _run[Working](
   Array<(Listen, Array<NodeMethod>)> servers,
   Sources sources
 ) {
-  Trouble.saying(
-    (error) -> "it cannot serve: ${Rpc.errorMessage(error)}",
-    () -> Asking.really(access, () -> Server.run(start, servers, sources))
-  )
+  with Trouble.saying((error) -> "it cannot serve: ${Rpc.errorMessage(error)}")
+  with Asking.really(access)
+  Server.run(start, servers, sources)
 }
 
 // ---------------------------------------------------------------------------

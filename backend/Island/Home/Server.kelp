@@ -37,13 +37,14 @@ run[Following, Outside](
   begun = Chan.make(64)
   Trouble.withFiles(() -> Store.tell(config.places, home))
   (_, first) = _follow(config, begun, home, Happened(Step.start))
-  Trouble.saying(Rpc.errorMessage, () -> Serving.serve(
+  with Trouble.saying(Rpc.errorMessage)
+  Serving.serve(
     [(Plain(config.serving), Served.hub)],
     [(send) -> network(send), (send) -> _work(begun, send)],
     first,
     (before, event) -> _follow(config, begun, before, event),
     (before) -> _look(config, begun, before)
-  ))
+  )
 }
 
 // Each piece of work is a task of its own, so that a slow edge holds up nothing else.

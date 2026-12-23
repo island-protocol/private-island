@@ -49,10 +49,8 @@ effect Rosters {
 /// Reads the file with what the machine trusts.
 Pinned pinnedIn[Go, Fail<Trouble>](String path) {
   text = Trouble.withFiles(() -> File.read(path))
-  Trouble.saying(
-    (error) -> "the trust file does not read: ${Json.errorMessage(error)}",
-    () -> Chain.parse(text)
-  )
+  with Trouble.saying((error) -> "the trust file does not read: ${Json.errorMessage(error)}")
+  Chain.parse(text)
 }
 
 /// The chain of rosters that home holds, verified from its start. `None` before the first.

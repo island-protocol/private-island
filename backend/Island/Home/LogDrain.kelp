@@ -56,9 +56,8 @@ run[Go, Async, Http, Clock, Log, Fail<Trouble>](String path) {
   Log.info("the log drain listens on ${config.host}:${config.port}", [])
   listen = Plain(Endpoint(ip = config.host, port = config.port))
   route = Server.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
-  Trouble.saying(Rpc.errorMessage, () ->
-    Server.serve(listen, Server.defaults, [route], (_) -> Task.forever())
-  )
+  with Trouble.saying(Rpc.errorMessage)
+  Server.serve(listen, Server.defaults, [route], (_) -> Task.forever())
 }
 
 /// Opens a batch and hands its lines to the log store.
