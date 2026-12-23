@@ -50,11 +50,7 @@ a _connected[Go, Async, Fail<Trouble>](
   String socket,
   a fn[Go, Async, Fail<Trouble>](Connection) action
 ) {
-  outcome = try(() -> LocalSocket.connect(socket, (helper) -> try(() -> action(helper))))
-  match Trouble.orTrouble(outcome, LocalSocket.errorMessage) {
-    Ok(result) -> result,
-    Err(Trouble(words)) -> Trouble.trouble(words)
-  }
+  Trouble.saying(LocalSocket.errorMessage, () -> LocalSocket.connect(socket, action))
 }
 
 // When the helper is gone, there is no answer either.

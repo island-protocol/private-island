@@ -256,9 +256,7 @@ _passOn[Go, Async](_Line line) {
     _ = Chan.receive(line.mailbox.letGo)
     ()
   }
-  Task.race(untilLetGo, () ->
-    Task.race(() -> _sendNews(line), () -> _untilClosed(line.connection))
-  )
+  Task.race(untilLetGo, () -> Task.race(() -> _sendNews(line), () -> _untilClosed(line.connection)))
 }
 
 _sendNews[Go, Async](_Line line) {
