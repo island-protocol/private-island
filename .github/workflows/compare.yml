@@ -12,6 +12,10 @@ on:
       runs:
         description: The runs of each, as a JSON list
         default: "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]"
+      programs:
+        description: The programs as they are built every day, or as they are released
+        type: choice
+        options: [machineTests, releaseTests]
 
 permissions:
   contents: read
@@ -32,4 +36,4 @@ jobs:
         with:
           name: island-vpn
           skipPush: true
-      - run: nix build --print-build-logs --no-link .#machineTests.${{ matrix.test }}
+      - run: nix build --print-build-logs --no-link .#${{ inputs.programs || 'machineTests' }}.${{ matrix.test }}
