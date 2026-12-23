@@ -1,21 +1,17 @@
 /// What a Linux machine tells its long-running programs by itself.
 
-import Lib.DBus (Member, Value)
+import Lib.DBus
+import Linux.Logind
 import Std.Log (Log)
 import Std.Task
 import Std.Time
 
 /// Runs the action each time the machine is awake again after a sleep. Never returns.
 whenAwake[Go, Async, Log, r](fn[r]() action) {
-  signal = Member(
-    service = "org.freedesktop.login1",
-    object = "/org/freedesktop/login1",
-    interface = "org.freedesktop.login1.Manager",
-    name = "PrepareForSleep"
-  )
-  // It says `True` before the sleep.
   forever("logind's sleep signals", () -> {
-    ended = try(() -> DBus.watch(signal, (values) -> if values == [OfBool(False)] { action() }))
+    ended = try(() ->
+      DBus.watch(Logind.manager.prepareForSleep, (sleep) -> if !sleep.isStart { action() })
+    )
     match ended {
       Ok(()) -> "they ended",
       Err(error) -> DBus.errorMessage(error)

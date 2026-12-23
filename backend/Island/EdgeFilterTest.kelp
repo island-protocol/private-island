@@ -106,12 +106,12 @@ Ip neighbour = TestKeys.ip(9)
 
 EdgeService service = EdgeService(address = edge, port = 7400)
 
-Array<Rule> inbound = EdgeFilter.inbound(service)
+Rule inbound = EdgeFilter.inbound(service)
 
-Array<Rule> outbound = EdgeFilter.outbound(service)
+Rule outbound = EdgeFilter.outbound(service)
 
-Bool passes(Array<Rule> rules, Bytes bytes) {
-  !PacketRules.drops(rules, (index) -> Bytes.get(bytes, index))
+Bool passes(Rule rule, Bytes bytes) {
+  !PacketRules.drops(PacketRules.filter([rule]), (index) -> Bytes.get(bytes, index))
 }
 
 // Flags of TCP and protocols of IP.

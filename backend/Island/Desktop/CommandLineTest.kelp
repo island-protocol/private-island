@@ -2,14 +2,20 @@
 
 import Island.Desktop.CommandLine (Request)
 import Island.Desktop.Config (Config)
+import Island.TestKeys
 import Lib.Flags (Stopped)
+import Lib.InterfaceName
 import Std.Time
 
 // As the NixOS module and its installed unit start it.
 theHelperStartsAsItsUnitsSay[Test, Go]() {
   Test.assertEqual(Ok(Run(Config.usual)), read(["run", "--group", "island"]))
   Test.assertEqual(
-    Ok(Run(Config(...Config.usual, interface = "island0", forgetAfter = Time.seconds(5)))),
+    Ok(Run(Config(
+      ...Config.usual,
+      interface = TestKeys.found(InterfaceName.parse("island0")),
+      forgetAfter = Time.seconds(5)
+    ))),
     read(["run", "--interface", "island0", "--group", "island", "--forget-after", "5"])
   )
 }

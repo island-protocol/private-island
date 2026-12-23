@@ -1,6 +1,8 @@
 /// The digests that rosters and network descriptors are known by, SHA-256 each.
 
+import Lib.Base64
 import Lib.Hex
+import Lib.Query (QueryValue)
 import Std.Bytes (Binary, Bytes)
 
 /// The digest of a roster's bytes.
@@ -21,6 +23,18 @@ instance Binary<RosterDigest> {
 instance Textual<RosterDigest> {
   parse(text) { Monad.flatMap(Hex.decode(text), Binary.fromBytes) },
   format(digest) { Hex.encode(Binary.toBytes(digest)) }
+}
+
+/// Base64 for addresses, as invitations have it. Everywhere else it is bytes, in the database too, so
+/// it is no text by itself.
+instance QueryValue<NetworkDigest> {
+  texts(digest) { [Base64.encodeUrl(Binary.toBytes(digest))] },
+  value(texts) {
+    match texts {
+      [only] -> Monad.flatMap(Base64.decodeUrl(only), Binary.fromBytes),
+      else -> None
+    }
+  }
 }
 
 instance Binary<NetworkDigest> {

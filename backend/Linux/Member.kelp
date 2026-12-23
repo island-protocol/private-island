@@ -6,6 +6,7 @@ import Island.Member.Program (Following, Serving)
 import Island.Member.Server (Source)
 import Island.Member.Step
 import Island.Trouble (Trouble)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Ip)
 import Lib.MlKem
 import Lib.Network (Interface)
@@ -28,13 +29,13 @@ machine[Go, Async, Fail<Trouble>](Serving options) {
   _really(() -> Program.machine(options, _sources(options.interface)))
 }
 
-Array<Source<[Fail<Trouble>]>> _sources(String island) {
+Array<Source<[Fail<Trouble>]>> _sources(InterfaceName island) {
   [(give) -> _watch(island, give), (give) -> Sources.whenAwake(() -> give(Step.awoke))]
 }
 
 // Every change of an interface counts, also one that leaves the addresses: the same address on
 // another network looks like that. The island's own is left out, since this program changes it.
-_watch[Go, Async, Fail<Trouble>](String island, fn[Async](Turn) give) {
+_watch[Go, Async, Fail<Trouble>](InterfaceName island, fn[Async](Turn) give) {
   Option<Array<Interface>> nothing = None
   mapError(
     (error) -> Trouble(words = "the networks cannot be watched: ${Network.errorMessage(error)}"),

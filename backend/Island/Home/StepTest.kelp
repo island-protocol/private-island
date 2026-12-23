@@ -20,7 +20,7 @@ import Lib.Ip
 import Lib.Key (Key)
 import Lib.MlKem
 import Lib.Rpc (Status)
-import Lib.WireGuard (PeerChange)
+import Lib.WireGuard (PeerChange, PeerSetting)
 import Lib.X25519
 import Std.Array
 import Std.Map
@@ -128,10 +128,13 @@ anOfferThroughTheEdgeStartsThePeerAfresh[Test, Go, Async]() {
     )
   })
   Test.assertEqual(
-    [None, Some([Ip.alone(ada.address)])],
+    [None, Some(Allowed([Ip.alone(ada.address)]))],
     Functor.map(changes, (change) -> match change {
-      RemovePeer(...) -> None,
-      SetPeer(settings, ...) -> settings.allowed
+      RemovePeer(_) -> None,
+      SetPeer(settings, ...) -> Foldable.find(settings, (one) -> match one {
+        Allowed(_) -> True,
+        else -> False
+      })
     })
   )
   Test.assert(isTaken)

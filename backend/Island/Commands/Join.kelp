@@ -185,8 +185,8 @@ Membership<Peer> _enrolIn[Enrolment, Go, Fail<Trouble>](
   Network network,
   Attempt attempt
 ) {
-  Edge(enrolment, certificate, kem, ...) = network.edge
-  security = if Bytes.isEmpty(certificate) { Plaintext } else { Pinned(certificate) }
+  Edge(enrolment, kem, ...) = network.edge
+  security = Trouble.saying(Network.errorMessage, () -> Network.enrolmentOf(network.edge))
   key = orFail(MlKem.parse(kem), Trouble(words = "the network names no ML-KEM key for its edge"))
   _enrol(joining, enrolment, security, key, attempt)
 }

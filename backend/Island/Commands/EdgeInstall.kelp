@@ -6,7 +6,7 @@ import Island.Commands.ServerOptions
 import Island.Coordinator.Config (Written, WrittenEnrolment, WrittenMachine)
 import Island.Trouble (Trouble)
 import Lib.Command (Commands)
-import Lib.Flags (Detail)
+import Lib.Flags (Detail, FromFlag)
 import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
 import Std.Json
@@ -27,23 +27,34 @@ type Installing(
   Option<String> network
 )
 
-Array<Detail> details =
-  ServerOptions.details ++
-  [
-    Flags.withDefault("private-key-file", "/etc/island/coordinator.key", "Made when missing"),
-    Flags.about("hub-key", "The hub's WireGuard public key"),
-    Flags.about("edge-host", "This machine's public address, where members reach its WireGuard"),
-    Flags.withDefault("edge-port", "51820", "Its public WireGuard port"),
-    Flags.withDefault("prefix", "24", "How many `BITS` the island's addresses share"),
-    Flags.about("dns", "The resolver that members use while connected"),
-    Flags.withDefault("listen", "7400", "The port for members"),
-    Flags.withDefault("agent-listen", "7401", "The port for the hub's agent"),
-    Flags.about("hub-psk-file", "The `FILE` with the pre-shared key of the hub's peer"),
-    Flags.withDefault("enrolment-host", "0.0.0.0", "Where devices enrol, in public"),
-    Flags.withDefault("enrolment-port", "7443", "The port for that"),
-    Flags.about("no-tls", "Serve enrolment without TLS"),
-    Flags.about("network", "The network `FILE`, in the app's form, for devices with an invitation")
-  ]
+Ip anywhere = match Ip.parse("0.0.0.0") {
+  Some(ip) -> ip,
+  None -> unreachable("it is an address")
+}
+
+instance FromFlag<Installing> {
+  form(_) {
+    Flags.described((installing) -> (
+      ...installing,
+      server = Flags.within((server) -> (
+        ...server,
+        privateKeyFile = Flags.about("Made when missing") |> Flags.or("/etc/island/coordinator.key")
+      )),
+      hubKey = Flags.about("The hub's WireGuard public key"),
+      edgeHost = Flags.about("This machine's public address, where members reach its WireGuard"),
+      edgePort = Flags.about("Its public WireGuard port") |> Flags.or(51820),
+      prefix = Flags.of("BITS", "What the island's addresses share") |> Flags.or(24),
+      dns = Flags.about("The resolver that members use while connected"),
+      listen = Flags.about("The port for members") |> Flags.or(7400),
+      agentListen = Flags.about("The port for the hub's agent") |> Flags.or(7401),
+      hubPskFile = Flags.of("FILE", "The pre-shared key of the hub's peer"),
+      enrolmentHost = Flags.about("Where devices enrol, in public") |> Flags.or(anywhere),
+      enrolmentPort = Flags.about("The port for that") |> Flags.or(7443),
+      noTls = Flags.about("Serve enrolment without TLS"),
+      network = Flags.of("FILE", "The network, in the app's form, for devices with an invitation")
+    ))
+  }
+}
 
 Unit unit = Unit(
   name = "island-coordinator",

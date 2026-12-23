@@ -48,8 +48,8 @@ keep[Working, Async, Fail<Trouble>](Keeping keeping) {
   Trouble.withFiles(() -> {
     File.createFolder("${keeping.state}/users")
     // Users read their certificates here, whatever the program's umask is.
-    Unix.setMode(keeping.state, 0o755)
-    Unix.setMode("${keeping.state}/users", 0o755)
+    Unix.setMode(keeping.state, Unix.executable)
+    Unix.setMode("${keeping.state}/users", Unix.executable)
   })
   _keepOn(keeping)
 }
@@ -121,12 +121,12 @@ _makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
   isNew = Trouble.withFiles(() -> {
     folder = getOr(String.stripSuffix(key, "/id_ed25519"), key)
     File.createFolder(folder)
-    Unix.setMode(folder, 0o755)
+    Unix.setMode(folder, Unix.executable)
     File.info(key) == None
   })
   _keygen(() -> Keygen.make(key, "${name}@island"))
   Trouble.withFiles(() -> {
-    Unix.setMode("${key}.pub", 0o644)
+    Unix.setMode("${key}.pub", Unix.readable)
     Unix.setOwner(key, owner)
   })
   if isNew { Log.info("made an SSH key for ${name}", []) }
@@ -162,7 +162,7 @@ _certify[Authority, Commands, Clock, Log, Go, Fail<Trouble>](
     text = Trouble.orTrouble(Authority.certify(request), Rpc.errorMessage).certificate
     match Ssh.parseCertificate(text) {
       Some(certificate) if isFor(certificate) -> {
-        Trouble.withFiles(() -> Unix.replace(path, Bytes.fromString("${text}\n"), 0o644))
+        Trouble.withFiles(() -> Unix.replace(path, Bytes.fromString("${text}\n"), Unix.readable))
         principals = String.join(certificate.principals, ",")
         name = match kind {
           Ssh.Host -> "host",
@@ -182,7 +182,7 @@ _certify[Authority, Commands, Clock, Log, Go, Fail<Trouble>](
 _place[Log, Go, Fail<Trouble>](String path, Bytes bytes) {
   held = try(() -> File.readBytes(path))
   if held != Ok(bytes) {
-    Trouble.withFiles(() -> Unix.replace(path, bytes, 0o644))
+    Trouble.withFiles(() -> Unix.replace(path, bytes, Unix.readable))
     Log.info("${path} changed", [])
   }
 }

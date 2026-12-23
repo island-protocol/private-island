@@ -37,7 +37,7 @@ aRoundCertifiesTheHostAndTellsSshWhomToBelieve[Test, Go, Async]() {
       "@cert-authority server,server.island,10.20.0.2 ${certificate.authority}\n",
       File.read("${folder}/state/known_hosts")
     )
-    Test.assertEqual(0o644, Unix.mode("${folder}/state/host-cert.pub"))
+    Test.assertEqual(Unix.readable, Unix.mode("${folder}/state/host-cert.pub"))
     // Nothing is due in the next round, and so nothing is said.
     Test.assertEqual([], look(Time.add(start, Time.seconds(10)), [server]))
   })

@@ -9,7 +9,7 @@ import Island.HomeDialling
 import Island.Links
 import Lib.Ip (Endpoint, Prefix)
 import Lib.Key (Key)
-import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.WireGuard (Peer, PeerChange, PeerSetting)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Map (Map)
@@ -30,7 +30,7 @@ Array<PeerChange> between(Home before, Home after) {
     }
   )
   there = Map.filter(_wanted(before), (member, _) -> !Map.contains(afresh, member))
-  Functor.map(Map.keys(afresh), (member) -> RemovePeer(publicKey = member)) ++
+  Functor.map(Map.keys(afresh), RemovePeer) ++
     _changes(after, there) ++
     Monad.flatMap(Map.toArray(after.rounds), ((member, round)) -> match HomeDialling.target(round) {
       Some(address) if Map.get(before.rounds, member) != Some(round) -> _dial(member, address),
@@ -68,35 +68,25 @@ Array<PeerChange> _changes(Home home, Map<PublicKey, _Link> there) {
   wanted = _wanted(home)
   gone = Array.filter(Map.keys(there), (key) -> !Map.contains(wanted, key))
   changed = Map.filter(wanted, (key, link) -> Map.get(there, key) != Some(link))
-  Functor.map(gone, (key) -> RemovePeer(publicKey = key)) ++
+  Functor.map(gone, RemovePeer) ++
     Functor.map(Map.toArray(changed), ((publicKey, link)) -> {
       isSamePlace =
         Functor.map(Map.get(there, publicKey), (old) -> old.allowed) == Some(link.allowed)
-      keyed = PeerSettings(...WireGuard.unchanged, presharedKey = link.key)
-      reading = Links.readingWith(home.links, publicKey)
-      SetPeer(
-        publicKey,
-        settings = if isSamePlace {
-          keyed
-        } else {
-          PeerSettings(
-            ...keyed,
-            endpoint = Monad.flatMap(reading, (one) -> one.endpoint),
-            allowed = Some(link.allowed)
-          )
-        }
-      )
+      endpoint =
+        Monad.flatMap(Links.readingWith(home.links, publicKey), (reading) -> reading.endpoint)
+      place = if isSamePlace {
+        []
+      } else {
+        [Functor.map(endpoint, ReachedAt), Some(Allowed(link.allowed))]
+      }
+      settings = [Functor.map(link.key, PresharedKey)] ++ place
+      SetPeer(publicKey, settings = Array.filterMap(settings, (one) -> one))
     })
 }
 
 // WireGuard sends one packet at the moment a keepalive is switched on, and that starts a handshake.
 Array<PeerChange> _dial(PublicKey member, Endpoint address) {
-  Functor.map([0, 1, 0], (seconds) -> SetPeer(
-    publicKey = member,
-    settings = PeerSettings(
-      ...WireGuard.unchanged,
-      endpoint = Some(address),
-      keepalive = Some(Time.seconds(seconds))
-    )
-  ))
+  Functor.map([0, 1, 0], (seconds) ->
+    SetPeer(publicKey = member, settings = [ReachedAt(address), Keepalive(Time.seconds(seconds))])
+  )
 }

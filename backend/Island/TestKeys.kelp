@@ -3,6 +3,7 @@
 import Island.LockKey (Fingerprint, LockKey, Role, SigningKey)
 import Island.Name (Name)
 import Island.Roster (Member)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Ip)
 import Lib.Key (Key)
 import Lib.X25519 (PrivateKey, PublicKey)
@@ -61,3 +62,6 @@ a found(Option<a> value) {
 Bytes _filled(Int number) {
   Bytes.fromArray(Array.repeat(found(UInt8.fromInt(number)), 32))
 }
+
+/// The interface of the tests.
+InterfaceName island = found(InterfaceName.parse("island"))

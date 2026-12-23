@@ -4,6 +4,7 @@ import Island.Statement
 import Lib.Hash
 import Lib.Hex
 import Lib.Key
+import Lib.Query (QueryValue)
 import Std.Bytes (Bytes)
 import Std.String
 
@@ -21,6 +22,17 @@ Option<Code> parse(String text) {
 
 String format(Code code) {
   code.text
+}
+
+/// It stands in an invitation, which is a query. It is no text for anything else.
+instance QueryValue<Code> {
+  texts(code) { [format(code)] },
+  value(texts) {
+    match texts {
+      [only] -> parse(only),
+      else -> None
+    }
+  }
 }
 
 Code random[Go]() {

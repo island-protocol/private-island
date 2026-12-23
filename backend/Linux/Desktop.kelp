@@ -14,6 +14,7 @@ import Island.Desktop.Unguessable
 import Island.Journal
 import Island.Trouble (Trouble)
 import Lib.Command
+import Lib.InterfaceName (InterfaceName)
 import Lib.LocalSocket (SocketError)
 import Lib.Network (Interface, NetworkError)
 import Linux.DesktopSystem
@@ -51,7 +52,7 @@ _run[Go, Async, Fail<Trouble>](Config config) {
 }
 
 // Of the helper's own interface it is not the app that has to hear, but the helper.
-_watchNetwork[Go, Async, Log](String own, fn[Async](Event) send) {
+_watchNetwork[Go, Async, Log](InterfaceName own, fn[Async](Event) send) {
   _ = runState(None, () -> Sources.forever("network changes", () -> {
     ended = try(() -> Network.watch(Time.seconds(1), (interfaces) -> {
       others = Array.filter(interfaces, (one) -> one.name != own)

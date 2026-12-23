@@ -29,7 +29,10 @@ aDeviceIsCertifiedAsItsMember[Test, Go, Async]() {
       (certificate.kind, certificate.id, certificate.principals, certificate.serial)
     )
     Test.assertEqual(Some(certificate.authority), Ssh.parse(answer.authority))
-    Test.assertEqual((0o700, 0o600), (Unix.mode("${folder}/ssh"), Unix.mode("${folder}/ssh/ca")))
+    Test.assertEqual(
+      (Unix.privateFolder, Unix.private),
+      (Unix.mode("${folder}/ssh"), Unix.mode("${folder}/ssh/ca"))
+    )
   })
 }
 

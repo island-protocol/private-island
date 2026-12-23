@@ -3,7 +3,7 @@
 import Island.Desktop.Helper (Tunnel)
 import Island.TunnelConfig (TunnelConfig, TunnelPeer)
 import Lib.Ip (Endpoint)
-import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.WireGuard (Peer, PeerChange, PeerSetting)
 import Std.Array
 import Std.Int
 import Std.Map
@@ -19,7 +19,7 @@ Array<PeerChange> between(Array<Peer> present, Option<TunnelConfig> running, Tun
   wanted = tunnel.config.peers
   stale =
     Array.filter(present, (old) -> !Foldable.any(wanted, (peer) -> peer.publicKey == old.publicKey))
-  Functor.map(stale, (old) -> RemovePeer(publicKey = old.publicKey)) ++
+  Functor.map(stale, (old) -> RemovePeer(old.publicKey)) ++
     Monad.flatMap(wanted, (peer) -> {
       old = Foldable.find(present, (one) -> one.publicKey == peer.publicKey)
       match old {
@@ -37,11 +37,11 @@ Array<PeerChange> _changed(Peer there, Bool isUnmoved, Tunnel tunnel, TunnelPeer
     peer.allowed == there.allowed &&
     _keepalive(peer) == getOr(there.keepalive, Time.seconds(0))
   if isUnmoved && losesKey {
-    [RemovePeer(publicKey = peer.publicKey), _set(peer, there.endpoint)]
+    [RemovePeer(peer.publicKey), _set(peer, there.endpoint)]
   } else if isUnmoved {
     if isSame { [] } else { [_set(peer, None)] }
   } else if endpoint != None || losesKey {
-    [RemovePeer(publicKey = peer.publicKey), _set(peer, endpoint)]
+    [RemovePeer(peer.publicKey), _set(peer, endpoint)]
   } else {
     [_set(peer, None)]
   }
@@ -58,15 +58,13 @@ Bool _isUnmoved(Option<TunnelConfig> running, TunnelPeer peer) {
 }
 
 PeerChange _set(TunnelPeer peer, Option<Endpoint> endpoint) {
-  SetPeer(
-    publicKey = peer.publicKey,
-    settings = PeerSettings(
-      presharedKey = peer.presharedKey,
-      endpoint,
-      allowed = Some(peer.allowed),
-      keepalive = Some(_keepalive(peer))
-    )
-  )
+  settings = [
+    Functor.map(peer.presharedKey, PresharedKey),
+    Functor.map(endpoint, ReachedAt),
+    Some(Allowed(peer.allowed)),
+    Some(Keepalive(_keepalive(peer)))
+  ]
+  SetPeer(publicKey = peer.publicKey, settings = Array.filterMap(settings, (one) -> one))
 }
 
 // None is written as 0, which turns off what was there.

@@ -25,7 +25,7 @@ Array<PeerChange> between(Node before, Node after, Array<Peer> present) {
 Array<PeerChange> strangers(Node node) {
   known = node.settings.fixed ++ Set.fromArray(Map.keys(_wanted(node)))
   strange = Array.filter(node.peers, (peer) -> !Set.contains(known, peer.publicKey))
-  Functor.map(strange, (peer) -> RemovePeer(publicKey = peer.publicKey))
+  Functor.map(strange, (peer) -> RemovePeer(peer.publicKey))
 }
 
 // The networks of home and the edge are the host's affair.

@@ -27,7 +27,11 @@ run[Operator, Commands, Go, Fail<Trouble>](String binary, Bool isTemporary) {
   }
   Trouble.withFiles(() -> {
     File.createFolder(_policies)
-    Unix.replace("${_policies}/${Policy.action}.policy", Bytes.fromString(Policy.text), 0o644)
+    Unix.replace(
+      "${_policies}/${Policy.action}.policy",
+      Bytes.fromString(Policy.text),
+      Unix.readable
+    )
   })
   Steps.start("island-tunnel", unitText(binary), isTemporary)
 }

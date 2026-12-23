@@ -48,7 +48,7 @@ itDecidesWhatTheRulesSay[Test, Go]() {
 
 // What the rules say of a packet that gives its length rightly, and that a packet of the edge, whose
 // address is at `edgeAt`, has a whole TCP header. They are about IPv4 alone.
-Bool rulesAllow(Array<Rule> rules, Bytes packet, Int edgeAt) {
+Bool rulesAllow(Rule rule, Bytes packet, Int edgeAt) {
   length = Bytes.length(packet)
   first = Int.fromUInt8(getOr(Bytes.get(packet, 0), 0))
   headerLength = first % 16 * 4
@@ -62,7 +62,7 @@ Bool rulesAllow(Array<Rule> rules, Bytes packet, Int edgeAt) {
   isOfEdge = Bytes.slice(packet, edgeAt, edgeAt + 4) == Ip.toBytes(EdgeFilterTest.edge)
   isWhole = headerLength >= 20 && length >= headerLength + 20
   first / 16 != 4 ||
-    length >= edgeAt + 4 && EdgeFilterTest.passes(rules, honest) && (!isOfEdge || isWhole)
+    length >= edgeAt + 4 && EdgeFilterTest.passes(rule, honest) && (!isOfEdge || isWhole)
 }
 
 whatIsCutShortDoesNotPass[Test, Go]() {

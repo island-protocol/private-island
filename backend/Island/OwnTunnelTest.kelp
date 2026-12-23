@@ -4,7 +4,7 @@ import Island.Destination (Destination)
 import Island.OwnTunnel (OwnPeer, OwnTunnel)
 import Island.TestKeys
 import Lib.Ip
-import Lib.WireGuard (PeerChange, PeerSettings)
+import Lib.WireGuard (PeerChange, PeerSetting)
 import Lib.X25519
 import Std.Json (JsonError)
 import Std.Time
@@ -44,11 +44,6 @@ aTunnelReadsWithAndWithoutWhatMayBeLeftOut[Test]() {
     """
   Result<JsonError, OwnTunnel> read = try(() -> Json.decode(text))
   Test.assertEqual(Ok([bare, full]), Functor.map(read, (tunnel) -> tunnel.peers))
-  settings = PeerSettings(
-    presharedKey = None,
-    endpoint = None,
-    allowed = Some([island]),
-    keepalive = Some(Time.seconds(25))
-  )
+  settings = [Allowed([island]), Keepalive(Time.seconds(25))]
   Test.assert(OwnTunnel.added(full, None, None) == SetPeer(publicKey = key, settings))
 }

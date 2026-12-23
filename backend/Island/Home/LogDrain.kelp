@@ -9,20 +9,20 @@ import Island.Sealed (Purpose)
 import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
-import Lib.Http (Http)
+import Lib.Http (Http, Patience)
 import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem (StoredKey)
 import Lib.Protobuf
 import Lib.Rpc (RpcError, Status)
 import Lib.Rpc.Server (Listen)
 import Lib.Unix
+import Lib.Url (Url)
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.File
 import Std.Json
 import Std.Log (Log)
-import Std.Map
 import Std.String
 import Std.Task
 import Std.Time (Clock, Duration)
@@ -36,7 +36,7 @@ type Config(
   /// The members' keys and names, as the agent writes them.
   String members,
   /// Where the log store takes pushes.
-  String loki
+  Url loki
 )
 
 /// What batches are sealed to. It has no `Show`.
@@ -111,13 +111,13 @@ Keys loadKeys[Go, Fail<Trouble>](String folder) {
   Trouble.withFiles(() -> {
     if File.info(x25519File) == None {
       made = X25519.random()
-      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), 0o644)
+      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), Unix.readable)
       raw = getOr(Base64.decode(expose(X25519.formatPrivate(made))), Empty.empty())
       File.writePrivate(x25519File, raw)
     }
     if File.info(kemFile) == None {
       made = MlKem.stored()
-      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), 0o644)
+      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), Unix.readable)
       File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
     }
   })
@@ -134,17 +134,9 @@ Option<Array<String>> _linesIn(Bytes bytes) {
 }
 
 // What is wrong when the log store does not take the lines.
-Option<String> _refusalOf[Async, Http](String url, Push push) {
-  request = Http.Request(
-    method = Http.Post,
-    url,
-    headers = Map.fromArray([("content-type", "application/json")]),
-    body = Bytes.fromString(Json.encode(push))
-  )
-  match Task.timeout(patience, () -> Http.send(request)) {
-    Some(Ok(response)) if response.status < 300 -> None,
-    Some(Ok(response)) -> Some("it answered ${response.status}"),
-    Some(Err(error)) -> Some(Http.errorMessage(error)),
-    None -> Some("no answer within ${patience}")
+Option<String> _refusalOf[Http](Url store, Push push) {
+  match try(() -> Http.tell(Http.post(store, Http.json(push)), Within(patience))) {
+    Ok(_) -> None,
+    Err(error) -> Some(Http.errorMessage(error))
   }
 }

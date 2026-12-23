@@ -1,7 +1,7 @@
 /// WireGuard's peers for tests, changed as the kernel changes them.
 
 import Lib.Ip (Prefix)
-import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.WireGuard (Peer, PeerChange, PeerSetting)
 import Lib.X25519 (PublicKey)
 import Std.Array
 
@@ -10,28 +10,30 @@ Array<Peer> changed(Array<Peer> peers, Array<PeerChange> changes) {
   Foldable.fold(changes, peers, (all, change) -> match change {
     RemovePeer(publicKey) -> Array.filter(all, (peer) -> peer.publicKey != publicKey),
     SetPeer(publicKey, settings) -> {
+      taken = Monad.flatMap(settings, (setting) -> match setting {
+        Allowed(networks) -> networks,
+        else -> []
+      })
       isThere = Foldable.any(all, (peer) -> peer.publicKey == publicKey)
       known = if isThere { all } else { all ++ [_empty(publicKey)] }
       Functor.map(known, (peer) ->
         if peer.publicKey == publicKey {
-          _set(peer, settings)
+          Foldable.fold(settings, peer, _set)
         } else {
-          _without(peer, getOr(settings.allowed, []))
+          _without(peer, taken)
         }
       )
     }
   })
 }
 
-Peer _set(Peer peer, PeerSettings settings) {
-  PeerSettings(presharedKey, endpoint, allowed, keepalive) = settings
-  Peer(
-    ...peer,
-    presharedKey = _or(presharedKey, peer.presharedKey),
-    endpoint = _or(endpoint, peer.endpoint),
-    allowed = getOr(allowed, peer.allowed),
-    keepalive = _or(keepalive, peer.keepalive)
-  )
+Peer _set(Peer peer, PeerSetting setting) {
+  match setting {
+    PresharedKey(key) -> Peer(...peer, presharedKey = Some(key)),
+    ReachedAt(endpoint) -> Peer(...peer, endpoint = Some(endpoint)),
+    Allowed(allowed) -> Peer(...peer, allowed),
+    Keepalive(keepalive) -> Peer(...peer, keepalive = Some(keepalive))
+  }
 }
 
 Peer _without(Peer peer, Array<Prefix> taken) {
@@ -49,11 +51,4 @@ Peer _empty(PublicKey publicKey) {
     allowed = [],
     keepalive = None
   )
-}
-
-Option<a> _or(Option<a> first, Option<a> second) {
-  match first {
-    Some(_) -> first,
-    None -> second
-  }
 }

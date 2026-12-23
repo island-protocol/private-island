@@ -8,7 +8,7 @@ import Island.EdgeFilter (EdgeService)
 import Island.TestKeys
 import Island.TunnelConfig (TunnelConfig, TunnelPeer)
 import Lib.Ip (Endpoint)
-import Lib.WireGuard (Peer, PeerChange, PeerSettings)
+import Lib.WireGuard (Peer, PeerChange, PeerSetting)
 import Std.Array
 import Std.Map
 import Std.Time
@@ -29,12 +29,8 @@ aPeerThatRoamedKeepsItsPlace[Test]() {
     [
       SetPeer(
         publicKey = home.publicKey,
-        settings = PeerSettings(
-          presharedKey = Some(TestKeys.sharedKey(9)),
-          endpoint = None,
-          allowed = Some(home.allowed),
-          keepalive = Some(Time.seconds(25))
-        )
+        settings =
+          [PresharedKey(TestKeys.sharedKey(9)), Allowed(home.allowed), Keepalive(Time.seconds(25))]
       )
     ],
     Peers.between([roamed], Some(config([home])), tunnel([rekeyed]))
@@ -44,14 +40,14 @@ aPeerThatRoamedKeepsItsPlace[Test]() {
 aPeerAtANewPlaceStartsOver[Test]() {
   moved = TunnelPeer(...home, endpoint = Some(Destination(host = "198.51.100.7", port = 51820)))
   Test.assertEqual(
-    [RemovePeer(publicKey = home.publicKey), added(moved)],
+    [RemovePeer(home.publicKey), added(moved)],
     Peers.between([present(home)], Some(config([home])), tunnel([moved]))
   )
 }
 
 aPeerThatIsNotNamedGoes[Test]() {
   Test.assertEqual(
-    [RemovePeer(publicKey = neighbour.publicKey)],
+    [RemovePeer(neighbour.publicKey)],
     Peers.between(
       [present(home), present(neighbour)],
       Some(config([home, neighbour])),
@@ -66,15 +62,11 @@ aPeerWithoutItsKeyIsAddedAgainWhereItIs[Test]() {
   roamed = Peer(...present(home), endpoint = Some(at("198.51.100.7")))
   Test.assertEqual(
     [
-      RemovePeer(publicKey = home.publicKey),
+      RemovePeer(home.publicKey),
       SetPeer(
         publicKey = home.publicKey,
-        settings = PeerSettings(
-          presharedKey = None,
-          endpoint = Some(at("198.51.100.7")),
-          allowed = Some(home.allowed),
-          keepalive = Some(Time.seconds(25))
-        )
+        settings =
+          [ReachedAt(at("198.51.100.7")), Allowed(home.allowed), Keepalive(Time.seconds(25))]
       )
     ],
     Peers.between([roamed], Some(config([home])), tunnel([keyless]))
@@ -85,10 +77,13 @@ aNameIsReplacedByItsAddress[Test]() {
   named = TunnelPeer(...home, endpoint = Some(Destination(host = "home.example", port = 51820)))
   wanted = Tunnel(...tunnel([named]), places = Map.fromArray([("home.example", TestKeys.ip(99))]))
   Test.assertEqual(
-    [Some(Some(at("10.20.0.99")))],
-    Functor.map(Peers.between([], None, wanted), (change) -> match change {
-      SetPeer(settings, ...) -> Some(settings.endpoint),
-      RemovePeer(...) -> None
+    [ReachedAt(at("10.20.0.99"))],
+    Monad.flatMap(Peers.between([], None, wanted), (change) -> match change {
+      SetPeer(settings, ...) -> Array.filter(settings, (one) -> match one {
+        ReachedAt(_) -> True,
+        else -> False
+      }),
+      else -> []
     })
   )
 }
@@ -128,15 +123,7 @@ Tunnel tunnel(Array<TunnelPeer> peers) {
 }
 
 PeerChange added(TunnelPeer peer) {
-  SetPeer(
-    publicKey = peer.publicKey,
-    settings = PeerSettings(
-      presharedKey = peer.presharedKey,
-      endpoint = Functor.map(peer.endpoint, (place) -> at(place.host)),
-      allowed = Some(peer.allowed),
-      keepalive = Some(Time.seconds(25))
-    )
-  )
+  SetPeer(publicKey = peer.publicKey, settings = WireGuard.settingsOf(present(peer)))
 }
 
 // The peer as the interface has it.

@@ -4,9 +4,7 @@
 
 import Island.Destination (Destination)
 import Lib.Ip (Ip)
-import Lib.PacketRules (Layer, PacketTest, Relation, Rule, Size)
-import Std.Bytes
-import Std.Int
+import Lib.PacketRules (Packets, Rule)
 import Std.String
 
 /// The edge's island address, and the port of the coordinator there.
@@ -25,55 +23,21 @@ Option<EdgeService> parse(String text) {
 
 UInt16 usualPort = 7400
 
-/// The rules for packets from the edge.
-Array<Rule> inbound(EdgeService edge) {
-  isFromEdge = _test(NetworkHeader, 12, FourBytes, Is, _number(edge.address))
-  opensConnection = PacketTest(
-    layer = TransportHeader,
-    offset = 13,
-    size = OneByte,
-    mask = _syn + _ack,
-    relation = Is,
-    values = [_syn]
-  )
-  Functor.map(_strange(edge, 0) ++ [opensConnection], (test) -> Rule(tests = [isFromEdge, test]))
-}
-
-/// The rules for packets to the edge.
-Array<Rule> outbound(EdgeService edge) {
-  isToEdge = _test(NetworkHeader, 16, FourBytes, Is, _number(edge.address))
-  Functor.map(_strange(edge, 2), (test) -> Rule(tests = [isToEdge, test]))
-}
-
-// What no packet of the two services has: another protocol than TCP, the place of a later fragment,
-// which would hide the ports, or another port of the edge, which is at `portOffset`.
-Array<PacketTest> _strange(EdgeService edge, UInt8 portOffset) {
-  isNotTcp = _test(NetworkHeader, 9, OneByte, IsNot, 6)
-  isLaterFragment = PacketTest(..._test(NetworkHeader, 6, TwoBytes, IsNot, 0), mask = 0x1FFF)
-  isOtherPort = PacketTest(
-    layer = TransportHeader,
-    offset = portOffset,
-    size = TwoBytes,
-    mask = 0xFFFF,
-    relation = IsNot,
-    values = [Num.fromInt(Int.fromUInt16(edge.port)), _sshPort]
-  )
-  [isNotTcp, isLaterFragment, isOtherPort]
-}
-
-PacketTest _test(Layer layer, UInt8 offset, Size size, Relation relation, UInt32 value) {
-  PacketTest(layer, offset, size, mask = 0xFFFFFFFF, relation, values = [value])
-}
-
-UInt32 _number(Ip address) {
-  Foldable.fold(Bytes.toArray(Ip.toBytes(address)), 0, (number, byte) ->
-    number * 256 + Num.fromInt(Int.fromUInt8(byte))
+/// For packets from the edge: only what its two services answer.
+Rule inbound(EdgeService edge) {
+  Rule(
+    of = From(Ip.alone(edge.address)),
+    only = Every([Tcp, _anyOf(edge, FromPort), Not(PacketRules.opening)])
   )
 }
 
-UInt32 _sshPort = 22
+/// For packets to the edge: only to its two services.
+Rule outbound(EdgeService edge) {
+  Rule(of = To(Ip.alone(edge.address)), only = Every([Tcp, _anyOf(edge, ToPort)]))
+}
 
-// Flags of TCP. A packet with the first alone opens a connection.
-UInt32 _syn = 0x02
+Packets _anyOf(EdgeService edge, Packets fn(UInt16) withPort) {
+  Either(Functor.map([edge.port, _sshPort], withPort))
+}
 
-UInt32 _ack = 0x10
+UInt16 _sshPort = 22

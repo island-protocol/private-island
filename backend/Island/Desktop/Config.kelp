@@ -1,5 +1,7 @@
 /// How the helper is started. The command line has these as options.
 
+import Island.Interface
+import Lib.InterfaceName (InterfaceName)
 import Std.Time (Duration)
 
 type Config(
@@ -8,7 +10,7 @@ type Config(
   /// The group whose users may ask it.
   String group,
   /// The WireGuard interface that it makes and owns.
-  String interface,
+  InterfaceName interface,
   /// The folder for its files.
   String state,
   Duration forgetAfter
@@ -17,7 +19,7 @@ type Config(
 Config usual = Config(
   socket = "/run/island/tunnel.sock",
   group = "island",
-  interface = "island",
+  interface = Interface.usual,
   state = "/var/lib/island-tunnel",
   forgetAfter = Time.minutes(5)
 )

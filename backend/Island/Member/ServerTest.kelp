@@ -16,7 +16,7 @@ import Lib.MlKem
 import Lib.Rpc (Address)
 import Lib.Rpc.Client (Security, SourcePort, Target)
 import Lib.Rpc.Server as RpcServer (Listen, Route)
-import Lib.WireGuard (Device, Peer, WireGuard)
+import Lib.WireGuard (Change, Device, Peer, WireGuard)
 import Lib.X25519 (PublicKey)
 import Std.Log (Log)
 import Std.Task
@@ -82,7 +82,7 @@ a beside[Go, Async](
   start = Server.Start(
     settings = TestIsland.settings(10),
     edge = Some(TestIsland.pins(10)),
-    interface = "island",
+    interface = TestKeys.island,
     device
   )
   networks = (fn[Async](Turn) give) -> {
@@ -116,8 +116,11 @@ Peer peerAt[Async, State<Array<Peer>>](PublicKey publicKey, Bool fn(Endpoint) ho
 a pretending[Go, State<Array<Peer>>, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(Device(...TestIsland.wireGuard(10), peers = State.get())),
-    WireGuard.change(_, change) -> {
-      State.update((peers) -> TestWireGuard.changed(peers, change.peers))
+    WireGuard.change(_, changes) -> {
+      Foldable.forEach(changes, (change) -> match change {
+        Peers(ofPeers) -> State.update((peers) -> TestWireGuard.changed(peers, ofPeers)),
+        else -> ()
+      })
       Ok(())
     },
     Secrets.secretFor(key) -> MlKem.encapsulate(key),

@@ -39,7 +39,7 @@ homeIsAsItWasLeft[Test, Go, Async]() {
     (load(places), names, modes)
   })
   (loaded, names, modes) = outcome
-  Test.assertEqual([0o600, 0o644], modes)
+  Test.assertEqual([Unix.private, Unix.readable], modes)
   Test.assertEqual("10.20.0.10 ada.island\n10.20.0.11 bob-laptop.island\n", names)
   Test.assertEqual(SortedMap.keys(full.rosters), SortedMap.keys(loaded.rosters))
   Test.assert(loaded.approved == paired.approved)

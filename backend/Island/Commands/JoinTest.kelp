@@ -24,6 +24,7 @@ import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite)
+import Lib.Unix (Callers)
 import Lib.WireGuard (Device, WireGuard)
 import Std.Array
 import Std.Bytes
@@ -147,7 +148,7 @@ withEdge[Test, Go, Async](Bool hasTls, fn[Test, Go, Async](Running) action) {
         ServerTest.waitFor("${folder}/admin.sock")
         TestServer.waitFor(Target(
           address = Host(host = "127.0.0.1", port),
-          security = if hasTls { Pinned(der) } else { Plaintext },
+          security = if hasTls { Pinned(certificate) } else { Plaintext },
           source = AnyPort
         ))
         action(Running(folder, settings))
@@ -164,17 +165,16 @@ serve[Go, Async](String folder, Settings settings, Listen enrolment, Network net
   local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
   config = Config(
     settings,
-    interface = "island",
+    interface = TestKeys.island,
     tunnel = None,
     devices = local,
     home = local,
-    ownSocket = UnixSocket(path = "${folder}/admin.sock", mode = 0o600),
+    ownSocket = UnixSocket(path = "${folder}/admin.sock", callers = OwnUser),
     enrolment,
     database = "${folder}/members.db",
     network = None
   )
-  _ = try(() -> Sqlite.open(config.database, () -> try(() -> {
-    Store.prepare()
+  _ = try(() -> Sqlite.open(config.database, Store.schema, () -> try(() -> {
     edge = Store.load(settings)
     _ = try(() -> Time.runClock(() -> Random.run(() -> match Server.run(config, edge) {
       WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 0, peers = [])),

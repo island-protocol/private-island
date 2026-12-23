@@ -5,14 +5,14 @@ import Island.Approval (Approved, SignedRoster)
 import Island.Coordinator.Edge (Descriptors, Edge, Enrolled, LockKeyOwner, Settings)
 import Island.Digest (NetworkDigest)
 import Island.LockKey (LockKey)
-import Island.Name
+import Island.Name (Name)
 import Island.RosterMessage
 import Island.Wire
-import Lib.Ip
+import Lib.Ip (Ip)
 import Lib.Key (Key)
 import Lib.Protobuf (ProtobufError)
-import Lib.Sqlite (Sqlite, SqliteError, ToRow)
-import Lib.X25519
+import Lib.Sqlite (Schema, Sqlite, SqliteError, Stored, Table)
+import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Int
@@ -27,37 +27,45 @@ type StoreError =
   | Damaged(String table)
 
 type _Member(
-  String publicKey,
-  String name,
-  String address,
+  PublicKey publicKey,
+  Name name,
+  Ip address,
+  /// A column of old, always empty now.
   String hubKey,
   String edgeKey,
   String edgeBase,
-  Int joined,
-  Int rejoined
+  Instant joined,
+  /// 1970 for one that never did.
+  Instant rejoined
 )
 
-/// Makes the tables that are missing.
-prepare[Sqlite, Fail<StoreError>]() {
-  _unavailable(() -> Sqlite.migrate([_tables]))
-}
+Table<PublicKey, _Member> _members =
+  Sqlite.table("members", (member) -> member.publicKey) |> Sqlite.unique((member) -> member.address)
+
+type _Roster(Int version, Bytes signed)
+
+Table<Int, _Roster> _rosters = Sqlite.table("rosters", (roster) -> roster.version)
+
+type _Offer(Bytes fingerprint, Bytes offered)
+
+Table<Bytes, _Offer> _offers = Sqlite.table("lock_offers", (offer) -> offer.fingerprint)
+
+type _Network(NetworkDigest digest, Bytes network, Bool first)
+
+Table<NetworkDigest, _Network> _networks = Sqlite.table("networks", (network) -> network.digest)
+
+Schema schema = Sqlite.schema((_members, _rosters, _offers, _networks))
 
 /// The edge as it was left. Its invitations and streams are gone with the program that had them.
 Edge load[Sqlite, Fail<StoreError>](Settings settings) {
-  (members, rosters, offers, networks) = _unavailable(() -> {
-    Array<_Member> members = Sqlite.query("SELECT * FROM members ORDER BY rowid", ())
-    Array<(Bytes signed)> rosters = Sqlite.query("SELECT signed FROM rosters", ())
-    Array<(Bytes fingerprint, Bytes offered)> offers =
-      Sqlite.query("SELECT fingerprint, offered FROM lock_offers", ())
-    Array<(Bytes digest, Bytes network, Bool first)> networks =
-      Sqlite.query("SELECT digest, network, first FROM networks", ())
-    (members, rosters, offers, networks)
-  })
+  (members, rosters, offers, networks) = _unavailable(() ->
+    (Sqlite.all(_members), Sqlite.all(_rosters), Sqlite.all(_offers), Sqlite.all(_networks))
+  )
   enrolled = Functor.map(members, _enrolled)
   signed = Functor.map(rosters, (row) -> _roster(row.signed))
   first = Foldable.find(networks, (row) -> row.first)
   rostersByVersion = SortedMap.fromArray(Functor.map(signed, (one) -> (one.roster.version, one)))
-  known = Map.fromArray(Functor.map(networks, (row) -> (NetworkDigest(row.digest), row.network)))
+  known = Map.fromArray(Functor.map(networks, (row) -> (row.digest, row.network)))
   Edge(
     ...Edge.empty(settings),
     enrolled = Map.fromArray(Functor.map(enrolled, (device) -> (device.publicKey, device))),
@@ -67,20 +75,57 @@ Edge load[Sqlite, Fail<StoreError>](Settings settings) {
     lockKeyOffers = Map.fromArray(
       Functor.map(offers, (row) -> (_ownerIn(row.fingerprint), _lockKey(row.offered)))
     ),
-    descriptors = Descriptors(
-      known,
-      first = Functor.map(first, (row) -> NetworkDigest(row.digest)),
-      offered = []
-    )
+    descriptors = Descriptors(known, first = Functor.map(first, (row) -> row.digest), offered = [])
   )
 }
 
 /// Writes what the edge knows now and did not know before, all of it or nothing.
-save[Sqlite, Fail<SqliteError>](Edge before, Edge after) {
-  writes = _writes(before, after)
-  if !Array.isEmpty(writes) {
-    Sqlite.transaction(() -> Foldable.forEach(writes, (write) -> write()))
+save[Stored](Edge before, Edge after) {
+  gone = Array.filter(Map.keys(before.enrolled), (key) -> !Map.contains(after.enrolled, key))
+  devices = Array.filter(Map.values(after.enrolled), (device) ->
+    Map.get(before.enrolled, device.publicKey) != Some(device)
+  )
+  // A roster or a descriptor never changes, so it is new when its version or digest is.
+  rosters = Array.filter(SortedMap.values(after.rosters), (signed) ->
+    !SortedMap.contains(before.rosters, signed.roster.version)
+  )
+  lockKeys = Array.filter(Map.toArray(after.lockKeyOffers), ((owner, key)) ->
+    Map.get(before.lockKeyOffers, owner) != Some(key)
+  )
+  networks = Array.filter(Map.toArray(after.descriptors.known), ((digest, _)) ->
+    !Map.contains(before.descriptors.known, digest)
+  )
+  isSame = gone == [] && devices == [] && rosters == [] && lockKeys == [] && networks == []
+  if !isSame {
+    Sqlite.transaction(() -> {
+      _ = Sqlite.delete(_members |> Sqlite.where((member) -> member.publicKey.isIn(gone)))
+      Foldable.forEach(devices, _keep)
+      Foldable.forEach(rosters, (signed) -> Sqlite.insert(
+        _rosters,
+        _Roster(
+          version = getOr(Int.fromUInt64(signed.roster.version), Bounded.maximum()),
+          signed = Protobuf.encode(RosterMessage.toWire(signed))
+        )
+      ))
+      Foldable.forEach(lockKeys, ((owner, key)) -> Sqlite.put(
+        _offers,
+        _Offer(fingerprint = _ownerBytes(owner), offered = Protobuf.encode(LockKey.toWire(key)))
+      ))
+      Foldable.forEach(networks, ((digest, network)) -> Sqlite.insert(
+        _networks,
+        _Network(digest, network, first = after.descriptors.first == Some(digest))
+      ))
+    })
   }
+}
+
+// Of a device that is there only its key and when it came again can be new.
+_keep[Stored](Enrolled device) {
+  row = _member(device)
+  known = Sqlite.change(_members |> Sqlite.at(device.publicKey), (member) ->
+    [member.edgeKey.set(row.edgeKey), member.rejoined.set(row.rejoined)]
+  )
+  if known == 0 { Sqlite.insert(_members, row) }
 }
 
 // The latest roster is the one in force, with the descriptor that it names.
@@ -96,89 +141,31 @@ String errorMessage(StoreError error) {
   }
 }
 
-Array<fn[Sqlite, Fail<SqliteError>]()> _writes(Edge before, Edge after) {
-  gone = Array.filter(Map.keys(before.enrolled), (key) -> !Map.contains(after.enrolled, key))
-  devices = Array.filter(Map.values(after.enrolled), (device) ->
-    Map.get(before.enrolled, device.publicKey) != Some(device)
-  )
-  // A roster or a descriptor never changes, so it is new when its version or digest is.
-  rosters = Array.filter(SortedMap.values(after.rosters), (signed) ->
-    !SortedMap.contains(before.rosters, signed.roster.version)
-  )
-  lockKeys = Array.filter(Map.toArray(after.lockKeyOffers), ((owner, key)) ->
-    Map.get(before.lockKeyOffers, owner) != Some(key)
-  )
-  descriptors = Array.filter(Map.toArray(after.descriptors.known), ((digest, _)) ->
-    !Map.contains(before.descriptors.known, digest)
-  )
-  Functor.map(gone, (key) -> () ->
-    _run("DELETE FROM members WHERE public_key = :key", (key = X25519.format(key)))
-  ) ++
-    Functor.map(devices, (device) -> () -> _run(
-      """
-        INSERT INTO members (public_key, name, address, hub_key, edge_key, edge_base, joined, rejoined)
-        VALUES (:public_key, :name, :address, :hub_key, :edge_key, :edge_base, :joined, :rejoined)
-        ON CONFLICT (public_key) DO UPDATE SET edge_key = excluded.edge_key, rejoined = excluded.rejoined
-        """,
-      _member(device)
-    )) ++
-    Functor.map(rosters, (signed) -> () -> _run(
-      "INSERT INTO rosters (version, signed) VALUES (:version, :signed)",
-      (
-        version = getOr(Int.fromUInt64(signed.roster.version), Bounded.maximum()),
-        signed = Protobuf.encode(RosterMessage.toWire(signed))
-      )
-    )) ++
-    Functor.map(lockKeys, ((owner, key)) -> () -> _run(
-      "INSERT OR REPLACE INTO lock_offers (fingerprint, offered) VALUES (:owner, :key)",
-      (owner = _ownerBytes(owner), key = Protobuf.encode(LockKey.toWire(key)))
-    )) ++
-    Functor.map(descriptors, ((NetworkDigest(digest) as name, network)) -> () -> _run(
-      "INSERT INTO networks (digest, network, first) VALUES (:digest, :network, :first)",
-      (digest = digest, network = network, first = after.descriptors.first == Some(name))
-    ))
-}
-
-_run[Sqlite, Fail<SqliteError>, ToRow<p>](String sql, p parameters) {
-  _ = Sqlite.execute(sql, parameters)
-}
-
-_tables[Sqlite, Fail<SqliteError>]() {
-  Foldable.forEach(
-    [
-      "CREATE TABLE IF NOT EXISTS members (public_key TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT NOT NULL UNIQUE, hub_key TEXT NOT NULL, edge_key TEXT NOT NULL, edge_base TEXT NOT NULL, joined INTEGER NOT NULL, rejoined INTEGER NOT NULL DEFAULT 0)",
-      "CREATE TABLE IF NOT EXISTS rosters (version INTEGER PRIMARY KEY, signed BLOB NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS lock_offers (fingerprint BLOB PRIMARY KEY, offered BLOB NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS networks (digest BLOB PRIMARY KEY, network BLOB NOT NULL, first BOOLEAN NOT NULL)"
-    ],
-    (statement) -> { _ = Sqlite.execute(statement, ()) }
-  )
-}
-
-// `hub_key` is a column of old, always empty now.
 _Member _member(Enrolled device) {
   _Member(
-    publicKey = X25519.format(device.publicKey),
-    name = Name.format(device.name),
-    address = Ip.format(device.address),
+    publicKey = device.publicKey,
+    name = device.name,
+    address = device.address,
     hubKey = "",
     edgeKey = expose(Key.format(device.key)),
     edgeBase = expose(Key.format(device.base)),
-    joined = Time.toUnix(device.joined),
-    rejoined = getOr(Functor.map(device.rejoined, Time.toUnix), 0)
+    joined = device.joined,
+    rejoined = getOr(device.rejoined, _never)
   )
 }
 
+Instant _never = Time.fromUnix(0)
+
 Enrolled _enrolled[Fail<StoreError>](_Member row) {
-  key = (String text) -> _read(Key.parse(secret(text)), "members")
+  key = (String text) -> orFail(Key.parse(secret(text)), Damaged(table = "members"))
   Enrolled(
-    name = _read(Name.parse(row.name), "members"),
-    publicKey = _read(X25519.parse(row.publicKey), "members"),
-    address = _read(Ip.parse(row.address), "members"),
+    name = row.name,
+    publicKey = row.publicKey,
+    address = row.address,
     key = key(row.edgeKey),
     base = key(row.edgeBase),
-    joined = Time.fromUnix(row.joined),
-    rejoined = if row.rejoined == 0 { None } else { Some(Time.fromUnix(row.rejoined)) }
+    joined = row.joined,
+    rejoined = if row.rejoined == _never { None } else { Some(row.rejoined) }
   )
 }
 
@@ -209,10 +196,6 @@ LockKeyOwner _ownerIn(Bytes mark) {
   } else {
     getOr(Functor.map(Monad.flatMap(text, X25519.parse), OfDevice), OfEarlier(mark))
   }
-}
-
-a _read[Fail<StoreError>](Option<a> value, String table) {
-  orFail(value, Damaged(table))
 }
 
 a _unavailable[Fail<StoreError>, r](a fn[Fail<SqliteError>, r]() action) {

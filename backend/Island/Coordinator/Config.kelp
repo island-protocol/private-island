@@ -11,10 +11,12 @@ import Island.Roster (Policy)
 import Lib.Certificate (Identity)
 import Lib.Hash
 import Lib.Hex
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key (Key)
 import Lib.MlKem (StoredKey)
 import Lib.Rpc.Server (Listen)
+import Lib.Unix (Callers)
 import Lib.X25519 (PublicKey)
 import Std.Bytes
 import Std.File (FileError)
@@ -27,7 +29,7 @@ import Std.Time (Clock)
 type Config(
   Settings settings,
   /// The edge's WireGuard interface.
-  String interface,
+  InterfaceName interface,
   /// What to make it from, when the host does not.
   Option<OwnTunnel> tunnel,
   /// Where the coordinator serves devices, home's agent, its own command line, and joining devices.
@@ -48,7 +50,7 @@ type ConfigError =
 
 /// The file itself, which the NixOS module or `install` writes.
 type Written(
-  String interface,
+  InterfaceName interface,
   WrittenMachine hub,
   WrittenMachine edge,
   String edgeHost,
@@ -94,7 +96,7 @@ Config load[Go, Fail<ConfigError>](String path) {
     tunnel = written.tunnel,
     devices = _listen(tls, written.edge.address, written.listen),
     home = _listen(None, written.edge.address, written.agentListen),
-    ownSocket = UnixSocket(path = written.adminSocket, mode = 0o600),
+    ownSocket = UnixSocket(path = written.adminSocket, callers = OwnUser),
     enrolment = _listen(tls, written.enrolment.host, written.enrolment.port),
     database = written.database,
     network = written.network

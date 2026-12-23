@@ -16,6 +16,7 @@ import Island.Member.Step (NodeMethod)
 import Island.Network (DirectoryKey, Hub, Network)
 import Island.Trouble (Trouble)
 import Lib.Ed25519
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
 import Lib.MlDsa
@@ -38,7 +39,7 @@ import Std.UInt8
 /// What `island follow` is told.
 type Following(
   Pins pins,
-  String interface,
+  InterfaceName interface,
   /// The key that enrolment gave the link to the edge.
   Key edgeBase,
   Duration rotateEvery
@@ -64,7 +65,7 @@ type GivenPins(
 type Serving(
   /// The file of the network descriptor.
   String network,
-  String interface,
+  InterfaceName interface,
   /// Peers that the host configures besides those of the network.
   Array<PublicKey> keep,
   /// The addresses of the members that pair only with home.
@@ -150,9 +151,13 @@ Option<Bytes> _run[Working](
 // ---------------------------------------------------------------------------
 // Pins
 
-(Settings, EdgePins, Access) _described[Go](KeyedDevice own, Network network, Key base) {
+(Settings, EdgePins, Access) _described[Go, Fail<Trouble>](
+  KeyedDevice own,
+  Network network,
+  Key base
+) {
   Network(hub, edge, machines, subnet, ...) = network
-  security = if Bytes.isEmpty(edge.certificate) { Plaintext } else { Pinned(edge.certificate) }
+  security = Trouble.saying(Network.errorMessage, () -> Network.enrolmentOf(edge))
   settings = Settings(
     ..._settings(own, hub, edge.publicKey, subnet, Chain.trustOf(network)),
     network = Some(network),

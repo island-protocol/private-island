@@ -15,6 +15,7 @@ import Lib.Rpc.Client (Connection, Options, Security, SourcePort, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
 import Lib.Sealing
 import Lib.Sqlite (Sqlite, SqliteError)
+import Lib.Unix (Callers)
 import Lib.WireGuard (Device, WireGuard)
 import Std.File (FileError)
 import Std.Log (Log)
@@ -83,22 +84,19 @@ serve[Go, Async](String folder, String socket) {
   local = Plain(Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port = 0))
   config = Config(
     settings = TestEdge.settings(),
-    interface = "island",
+    interface = TestKeys.island,
     tunnel = None,
     devices = local,
     home = local,
-    ownSocket = UnixSocket(path = socket, mode = 0o600),
+    ownSocket = UnixSocket(path = socket, callers = OwnUser),
     enrolment = local,
     database = "${folder}/members.db",
     network = None
   )
-  stopped = try(() -> Sqlite.open(config.database, () -> try(() -> {
+  stopped = try(() -> Sqlite.open(config.database, Store.schema, () -> try(() -> {
     edge = mapError(
       (StoreError error) -> NotStored(SqliteFailed(message = Store.errorMessage(error))),
-      () -> {
-        Store.prepare()
-        Store.load(config.settings)
-      }
+      () -> Store.load(config.settings)
     )
     pretending(() -> Server.run(config, edge))
   })))

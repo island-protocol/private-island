@@ -52,7 +52,7 @@ aCoordinatorThatIsJustStartingIsWaitedFor[Test, Go, Async]() {
       Empty.empty()
     )
     // A disk takes its time to make the database, and the wait is not about that.
-    _ = try(() -> Sqlite.open("${folder}/members.db", () -> try(Store.prepare)))
+    _ = try(() -> Sqlite.open("${folder}/members.db", Store.schema, () -> ()))
     Task.race(
       () -> {
         Task.sleep(Time.milliseconds(200))

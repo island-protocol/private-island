@@ -21,6 +21,7 @@ import Island.Ssh.Keygen
 import Lib.Command (Commands)
 import Lib.Flags (Argument)
 import Lib.Http (ClientOptions)
+import Lib.InterfaceName (InterfaceName)
 import Lib.Ip
 import Lib.Key
 import Lib.MlKem
@@ -96,7 +97,7 @@ _prepareAuthority[Go, Commands, Log](String folder) {
 }
 
 // The host may still be making the interface when the agent starts.
-(PrivateKey, Device) _untilKeyed[Async, WireGuard, Log](String interface, Bool isTold) {
+(PrivateKey, Device) _untilKeyed[Async, WireGuard, Log](InterfaceName interface, Bool isTold) {
   read = WireGuard.read(interface)
   match read {
     Ok(Device(privateKey = Some(key), ...) as device) -> (key, device),
@@ -113,7 +114,7 @@ _prepareAuthority[Go, Commands, Log](String folder) {
 }
 
 // Home's addresses, and every change of an address or a route. The kernel tells a burst of them.
-_watchNetwork[Go, Async, Fail<Trouble>](String interface, fn[Async](Turn) give) {
+_watchNetwork[Go, Async, Fail<Trouble>](InterfaceName interface, fn[Async](Turn) give) {
   settle = Time.seconds(1)
   Trouble.saying(Network.errorMessage, () -> Task.scope(() -> {
     Task.start(() -> Network.watchRoutes(settle, () ->
@@ -125,11 +126,11 @@ _watchNetwork[Go, Async, Fail<Trouble>](String interface, fn[Async](Turn) give) 
   }))
 }
 
-Array<Ip.Ip> _addressesOf(String island, Array<Interface> interfaces) {
+Array<Ip.Ip> _addressesOf(InterfaceName island, Array<Interface> interfaces) {
   others = Array.filter(interfaces, (one) -> one.name != island)
   usable = Array.filter(Monad.flatMap(others, (one) -> one.addresses), (one) -> one.isUsable)
   Functor.map(usable, (one) -> Ip.address(one.address))
 }
 
 // More than any of the services has to say, and from no other address than the one asked.
-ClientOptions _answerLimit = ClientOptions(...Http.clientDefaults, body = 1024, redirects = 0)
+ClientOptions _answerLimit = ClientOptions(...Http.usual, largest = 1024, redirects = 0)

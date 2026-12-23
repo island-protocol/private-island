@@ -4,8 +4,9 @@
 import Island.Destination (Destination)
 import Lib.Ip (Endpoint, Ip, Prefix)
 import Lib.Key (Key)
-import Lib.WireGuard (PeerChange, PeerSettings)
+import Lib.WireGuard (PeerChange, PeerSetting)
 import Lib.X25519 (PublicKey)
+import Std.Array
 import Std.Time
 
 type OwnTunnel(
@@ -28,13 +29,11 @@ type OwnPeer(
 
 /// What adds the peer, once its key is read and its endpoint has an address.
 PeerChange added(OwnPeer peer, Option<Key> presharedKey, Option<Endpoint> endpoint) {
-  SetPeer(
-    publicKey = peer.publicKey,
-    settings = PeerSettings(
-      presharedKey,
-      endpoint,
-      allowed = Some(peer.allowedIps),
-      keepalive = Functor.map(peer.persistentKeepalive, Time.seconds)
-    )
-  )
+  settings = [
+    Functor.map(presharedKey, PresharedKey),
+    Functor.map(endpoint, ReachedAt),
+    Some(Allowed(peer.allowedIps)),
+    Functor.map(peer.persistentKeepalive, (seconds) -> Keepalive(Time.seconds(seconds)))
+  ]
+  SetPeer(publicKey = peer.publicKey, settings = Array.filterMap(settings, (one) -> one))
 }

@@ -43,7 +43,7 @@ nobodyElseReadsTheFiles[Test, Go]() {
     _ = made("${folder}/key", "laptop", False)
     paths = ["", "/ed25519.key", "/ml-dsa.key", "/name"]
     modes = Functor.map(paths, (path) -> Unix.mode("${folder}/key${path}"))
-    Test.assertEqual([0o700, 0o600, 0o600, 0o600], modes)
+    Test.assertEqual([Unix.privateFolder, Unix.private, Unix.private, Unix.private], modes)
   })
 }
 
