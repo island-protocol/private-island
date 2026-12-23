@@ -3,7 +3,7 @@ name: machines
 # Private island's machine tests with each program that is written here.
 on:
   push:
-    branches: [main]
+    branches: [home-ci]
   workflow_dispatch:
 
 permissions:
@@ -13,27 +13,16 @@ permissions:
 # one: nobody needs the result of a commit that is no longer the newest.
 concurrency:
   group: machines-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  list:
-    runs-on: ubuntu-24.04
-    outputs:
-      tests: ${{ steps.list.outputs.tests }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      - id: list
-        run: nix run .#list-machine-tests >> "$GITHUB_OUTPUT"
-
   test:
     name: ${{ matrix.test }}
-    needs: list
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        test: ${{ fromJSON(needs.list.outputs.tests) }}
+        test: [home-island, home-ssh, home-lan-direct, home-lan-machine, home-nat-direct, all-island, all-ssh]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
