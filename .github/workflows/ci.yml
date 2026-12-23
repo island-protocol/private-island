@@ -104,17 +104,17 @@ jobs:
           pushFilter: '(-kelp-(Coordinator|Differential|HomeAgent|Island|Lib|Linux|Trial|test-|go-cache|go-project|std\.zip|[0-9.]*-go-modules)[^/]*$|-tests$|-bundle$|island-release-|-island-[0-9][^/]*$|nixos-system-|nixos-vm$|initrd|system-path$|closure-info$|-etc$|-source$)'
       - run: nix build -L --no-link .#packages.${{ matrix.system }}.release
 
+  # GitHub often has no Mac within its 15 minutes. Go builds for one anywhere; the release builds and
+  # packs the program on a Mac.
   cli-macos:
     name: island cli aarch64-darwin
-    # Runs of macos-latest often got no machine in 15 minutes and were cancelled.
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
       - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
         with:
           name: island-vpn
-          authToken: ${{ github.event_name == 'push' && secrets.CACHIX_AUTH_TOKEN || '' }}
-          skipPush: ${{ github.event_name != 'push' }}
-          pushFilter: '(-kelp-(Coordinator|Differential|HomeAgent|Island|Lib|Linux|Trial|test-|go-cache|go-project|std\.zip|[0-9.]*-go-modules)[^/]*$|-tests$|-bundle$|island-release-|-island-[0-9][^/]*$|nixos-system-|nixos-vm$|initrd|system-path$|closure-info$|-etc$|-source$)'
-      - run: nix build -L --no-link .#packages.aarch64-darwin.release
+          skipPush: true
+      - run: nix develop .#backend -c sh -c 'cd backend && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 kelp build --release -o "$RUNNER_TEMP/island" IslandOnMac.kelp'
+      - run: file "$RUNNER_TEMP/island" | grep 'Mach-O 64-bit arm64'
