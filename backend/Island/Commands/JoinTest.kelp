@@ -173,8 +173,7 @@ serve[Go, Async](String folder, Settings settings, Listen enrolment, Network net
     database = "${folder}/members.db",
     network = None
   )
-  _ = try(() -> Sqlite.open(config.database, () -> try(() -> {
-    Store.prepare()
+  _ = try(() -> Sqlite.open(config.database, Store.schema, () -> try(() -> {
     edge = Store.load(settings)
     _ = try(() -> Time.runClock(() -> Random.run(() -> match Server.run(config, edge) {
       WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 0, peers = [])),

@@ -4,16 +4,18 @@ import Island.Coordinator.Edge (Descriptors, Edge, Enrolled, LockKeyOwner)
 import Island.Coordinator.Store (StoreError)
 import Island.Coordinator.TestEdge
 import Island.Digest (NetworkDigest)
+import Island.Name (Name)
 import Island.TestKeys
-import Lib.Ip
+import Lib.Ip (Ip)
 import Lib.Key (Key)
-import Lib.Sqlite (SqliteError)
-import Lib.X25519
+import Lib.Sqlite (Column, SqliteError, Table)
+import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
+import Std.File (FileError)
 import Std.Map
 import Std.SortedMap
-import Std.Time
+import Std.Time (Instant)
 
 theEdgeIsAsItWasLeft[Test, Go, Async]() {
   (ada, bob) = (TestEdge.device(10, "ada"), TestEdge.device(11, "bob"))
@@ -38,8 +40,7 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
   )
   moved = Enrolled(...ada, key = TestKeys.sharedKey(99), rejoined = Some(TestEdge.later(5)))
   fewer = Edge(...full, enrolled = TestEdge.joinedBy([moved]).enrolled)
-  loaded = try(() -> Sqlite.inMemory(() -> try(() -> {
-    Store.prepare()
+  loaded = try(() -> Sqlite.inMemory(Store.schema, () -> try(() -> {
     mapError(
       (SqliteError error) -> Unavailable(error),
       () -> {
@@ -63,44 +64,46 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
 
 // An earlier coordinator added two columns to databases that it found without them, so there they
 // are the last. `hub_key` it emptied.
+type _Member(
+  PublicKey publicKey,
+  Name name,
+  Ip address,
+  String hubKey,
+  String edgeKey,
+  Instant joined,
+  String edgeBase,
+  Int rejoined
+)
+
+Table<PublicKey, _Member, Each<Column, _Member>> _members =
+  Sqlite.table("members", (member) -> member.publicKey) |> Sqlite.unique((member) -> member.address)
+
 aDatabaseThatAnEarlierVersionBroughtUpToDateIsRead[Test, Go, Async]() {
   ada = TestEdge.device(10, "ada")
   text = (Key key) -> expose(Key.format(key))
-  loaded = try(() -> Sqlite.inMemory(() -> try(() -> {
-    mapError(
-      (SqliteError error) -> Unavailable(error),
-      () -> {
-        _ = Sqlite.execute(
-          """
-            CREATE TABLE members (public_key TEXT PRIMARY KEY, name TEXT NOT NULL,
-              address TEXT NOT NULL UNIQUE, hub_key TEXT NOT NULL, edge_key TEXT NOT NULL,
-              joined INTEGER NOT NULL)
-            """,
-          ()
+  Result<FileError, Result<SqliteError, Result<StoreError, Edge>>> loaded = try(() ->
+    File.temporary((folder) -> try(() -> {
+      path = "${folder}/members.db"
+      Sqlite.open(path, Sqlite.schema(_members), () -> Sqlite.insert(
+        _members,
+        _Member(
+          publicKey = ada.publicKey,
+          name = ada.name,
+          address = ada.address,
+          hubKey = "",
+          edgeKey = text(ada.key),
+          joined = ada.joined,
+          edgeBase = text(ada.base),
+          rejoined = 0
         )
-        _ = Sqlite.execute("ALTER TABLE members ADD COLUMN edge_base TEXT NOT NULL DEFAULT ''", ())
-        _ = Sqlite.execute("ALTER TABLE members ADD COLUMN rejoined INTEGER NOT NULL DEFAULT 0", ())
-        _ = Sqlite.execute(
-          """
-            INSERT INTO members (public_key, name, address, hub_key, edge_key, edge_base, joined)
-            VALUES (:key, 'ada', :address, '', :edge_key, :edge_base, :joined)
-            """,
-          (
-            key = X25519.format(ada.publicKey),
-            address = Ip.format(ada.address),
-            edgeKey = text(ada.key),
-            edgeBase = text(ada.base),
-            joined = Time.toUnix(ada.joined)
-          )
-        )
-      }
-    )
-    Store.prepare()
-    Store.load(TestEdge.joinedBy([]).settings)
-  })))
+      ))
+      Sqlite.open(path, Store.schema, () -> try(() -> Store.load(TestEdge.joinedBy([]).settings)))
+    }))
+  )
   match loaded {
-    Ok(Ok(edge)) -> Test.assert(edge.enrolled == TestEdge.joinedBy([ada]).enrolled),
-    Ok(Err(error)) -> Test.assertEqual("", Store.errorMessage(error)),
-    Err(error) -> Test.assertEqual("", Sqlite.errorMessage(error))
+    Ok(Ok(Ok(edge))) -> Test.assert(edge.enrolled == TestEdge.joinedBy([ada]).enrolled),
+    Ok(Ok(Err(error))) -> Test.assertEqual("", Store.errorMessage(error)),
+    Ok(Err(error)) -> Test.assertEqual("", Sqlite.errorMessage(error)),
+    Err(error) -> Test.assertEqual("", File.errorMessage(error))
   }
 }

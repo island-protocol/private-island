@@ -92,13 +92,10 @@ serve[Go, Async](String folder, String socket) {
     database = "${folder}/members.db",
     network = None
   )
-  stopped = try(() -> Sqlite.open(config.database, () -> try(() -> {
+  stopped = try(() -> Sqlite.open(config.database, Store.schema, () -> try(() -> {
     edge = mapError(
       (StoreError error) -> NotStored(SqliteFailed(message = Store.errorMessage(error))),
-      () -> {
-        Store.prepare()
-        Store.load(config.settings)
-      }
+      () -> Store.load(config.settings)
     )
     pretending(() -> Server.run(config, edge))
   })))

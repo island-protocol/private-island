@@ -52,11 +52,8 @@ _run[Go, Async, Fail<Trouble>](String path) {
     OwnInterface.routeIsland(config.interface, hubAddress, prefix)
   })))
   Trouble.orTrouble(made, OwnInterface.errorMessage)
-  opened = try(() -> Sqlite.open(config.database, () -> {
-    edge = Trouble.saying(Store.errorMessage, () -> {
-      Store.prepare()
-      Store.load(config.settings)
-    })
+  opened = try(() -> Sqlite.open(config.database, Store.schema, () -> {
+    edge = Trouble.saying(Store.errorMessage, () -> Store.load(config.settings))
     Trouble.saying(Server.errorMessage, () ->
       _handled(config.network, () -> Server.run(config, edge))
     )
