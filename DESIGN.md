@@ -188,9 +188,9 @@ home have a handshake, and home answers.
 wakes, and not again. When a handshake began just before, the new one follows within 20
 ms: WireGuard drops the second of two so close together, and begins the next only after
 five seconds, so the device is whole too late. The kernel's log of one failed machine
-test shows it, between a Haskell laptop and a Haskell home; another failed in the same
-way, with the lines missing. Both ran with the coordinator from here, which takes no
-part in that link. So a run of `coordinator-island` may fail in the wake test now and
+test shows it, between a Haskell laptop and a Haskell home; two more failed on the same
+link, with the decisive lines missing. All ran with the coordinator from here, which
+takes no part in it. So a run of `coordinator-island` may fail in the wake test now and
 then, and so may one with the Haskell alone. A member from here starts the link again
 after a second.
 
