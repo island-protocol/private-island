@@ -23,27 +23,55 @@ import Std.Task
 import Std.Time (Clock)
 
 aMemberPairsWithHomeAndDialsANeighbour[Test, Go, Async]() {
-  local = TestKeys.found(Ip.parse("127.0.0.1"))
-  listen = Plain(Endpoint(ip = local, port = 0))
-  served = try(() ->
-    RpcServer.serve(listen, RpcServer.defaults, played, (address) -> dialled(local, address))
-  )
-  neighbour = match served {
-    Ok(peer) -> peer,
-    Err(error) -> unreachable(Rpc.errorMessage(error))
-  }
+  neighbour = running(TestIsland.wireGuard(10).peers, () -> peerAt(other, (_) -> True, 400))
   Test.assertEqual(Some(TestIsland.endpoint("192.168.7.22:51820")), neighbour.endpoint)
   // Nothing goes there straight before it answered.
   Test.assertEqual([], neighbour.allowed)
 }
 
-// Device 10 on the network 192.168.7.0/24, until its WireGuard has a peer that nobody configured.
-Peer dialled[Go, Async](Ip local, Address address) {
+// The directory says where home is, and the link starts afresh before the next look at WireGuard.
+aPeerThatStartsAfreshKeepsTheEndpointItWasJustGiven[Test, Go, Async]() {
+  home = TestIsland.keyOf(TestIsland.home)
+  peers = Functor.map(TestIsland.wireGuard(10).peers, (peer) ->
+    if peer.publicKey == home {
+      Peer(...peer, endpoint = Some(TestIsland.endpoint("203.0.113.2:51820")))
+    } else {
+      peer
+    }
+  )
+  after = running(peers, () -> {
+    _ = peerAt(home, (endpoint) -> endpoint == TestIsland.endpoint("203.0.113.1:51820"), 400)
+    Task.sleep(Time.milliseconds(900))
+    TestKeys.found(Foldable.find(State.get(), (peer) -> peer.publicKey == home))
+  })
+  Test.assertEqual(Some(TestIsland.endpoint("203.0.113.1:51820")), after.endpoint)
+}
+
+// Runs the action beside device 10, whose WireGuard has these peers at the start. It comes onto the
+// network 192.168.7.0/24, and the system says a moment later that it woke.
+a running[Go, Async](Array<Peer> peers, a fn[Go, Async, State<Array<Peer>>]() action) {
+  local = TestKeys.found(Ip.parse("127.0.0.1"))
+  listen = Plain(Endpoint(ip = local, port = 0))
+  served = try(() -> RpcServer.serve(listen, RpcServer.defaults, played, (address) ->
+    beside(peers, local, address, action)
+  ))
+  match served {
+    Ok(result) -> result,
+    Err(error) -> unreachable(Rpc.errorMessage(error))
+  }
+}
+
+a beside[Go, Async](
+  Array<Peer> peers,
+  Ip local,
+  Address address,
+  a fn[Go, Async, State<Array<Peer>>]() action
+) {
   port = match address {
     Host(port, ...) -> port,
     Socket(_) -> unreachable("the played island has a port")
   }
-  device = TestIsland.wireGuard(10)
+  device = Device(...TestIsland.wireGuard(10), peers)
   access = Access(
     home = local,
     port,
@@ -59,27 +87,28 @@ Peer dialled[Go, Async](Ip local, Address address) {
   )
   networks = (fn[Async](Turn) give) -> {
     give(Step.networkIs([TestKeys.found(Ip.parse("192.168.7.21"))]))
+    Task.sleep(Time.milliseconds(400))
+    give(Step.awoke)
     Task.sleep(Time.hours(1))
   }
-  (peer, _) = runState(device.peers, () -> Task.race(
+  (result, _) = runState(peers, () -> Task.race(
     () -> {
       outcome =
         try(() -> pretending(() -> Asking.really(access, () -> Server.run(start, [], [networks]))))
       unreachable("the member stopped: ${outcome == Ok(None)}")
     },
-    () -> newPeer(400)
+    action
   ))
-  peer
+  result
 }
 
-Peer newPeer[Async, State<Array<Peer>>](Int tries) {
-  neighbour = Foldable.find(State.get(), (peer) -> peer.publicKey == other)
-  match neighbour {
-    Some(peer) if peer.endpoint != None -> peer,
+Peer peerAt[Async, State<Array<Peer>>](PublicKey publicKey, Bool fn(Endpoint) holds, Int tries) {
+  match Foldable.find(State.get(), (peer) -> peer.publicKey == publicKey) {
+    Some(peer) if Foldable.any(peer.endpoint, holds) -> peer,
     else -> {
-      if tries == 0 { unreachable("the member dialled nobody") }
+      if tries == 0 { unreachable("the peer got no endpoint") }
       Task.sleep(Time.milliseconds(50))
-      newPeer(tries - 1)
+      peerAt(publicKey, holds, tries - 1)
     }
   }
 }

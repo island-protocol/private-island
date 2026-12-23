@@ -5,7 +5,7 @@ import Island.Member.Neighbours
 import Island.Member.Node (Node)
 import Island.WantedPeer (Aim, WantedPeer)
 import Lib.Ip
-import Lib.WireGuard (PeerChange)
+import Lib.WireGuard (Peer, PeerChange)
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Map (Map)
@@ -15,9 +15,9 @@ import Std.Time (Duration)
 /// How often a neighbour hears from this device, so that routers keep the way open.
 Duration keepalive = Time.seconds(5)
 
-/// What WireGuard needs after the device came from one state to another.
-Array<PeerChange> between(Node before, Node after) {
-  WantedPeer.between(_wanted(before), _wanted(after), after.peers)
+/// What WireGuard needs after the device came from one state to another, with these peers now.
+Array<PeerChange> between(Node before, Node after, Array<Peer> present) {
+  WantedPeer.between(_wanted(before), _wanted(after), present)
 }
 
 /// The peers that nobody wants: neighbours of an earlier run, whose sessions are over at their end

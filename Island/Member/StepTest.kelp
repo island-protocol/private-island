@@ -127,6 +127,9 @@ aLinkWithoutAHandshakeIsPairedThroughTheEdgeAtOnce[Test, Go, Async]() {
     Test.assertEqual([OfKey(ThroughEdge)], TestStory.asks(HomeKey))
     TestStory.answers(122, HomeKey, TestIsland.home)
     Test.assertEqual([121, 122, 122], TestStory.restartsOf(TestIsland.home, 121))
+    // The two are on one key now. Another would only end the handshakes on this one.
+    TestStory.passes(123, 200)
+    Test.assert(!TestStory.isBusy(HomeKey))
   })
 }
 

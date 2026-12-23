@@ -23,7 +23,8 @@ type WantedPeer(
 /// An endpoint, and how often it was aimed at: the same one again is another aim.
 type Aim(Endpoint endpoint, Int count)
 
-/// What the interface needs after the wanted peers were these and are those. `present` is how it is.
+/// What the interface needs after the wanted peers were these and are those. `present` is how it is
+/// at this moment: a peer that starts afresh keeps what it has there.
 Array<PeerChange> between(
   Map<PublicKey, WantedPeer> before,
   Map<PublicKey, WantedPeer> after,
@@ -38,7 +39,10 @@ Array<PeerChange> between(
     }
     if isAfresh {
       settings = match Foldable.find(present, (one) -> one.publicKey == publicKey) {
-        Some(there) -> _changed(old, peer, _settingsOf(there)),
+        Some(there) -> {
+          endpoint = _or(there.endpoint, Functor.map(peer.aim, (one) -> one.endpoint))
+          _changed(old, peer, PeerSettings(..._settingsOf(there), endpoint))
+        },
         None -> _changed(None, peer, WireGuard.unchanged)
       }
       [

@@ -69,8 +69,12 @@ look[Deciding](Bool isHopeful, Bool wentSilent, Instant now) {
       restarts = if isBack { Restarts.restarted(restarts, now) } else { restarts }
     ))
     // No handshake came at the first start: a packet was lost, or the two are on different keys. The
-    // edge can settle that, whatever the link does.
-    isUnanswered = Restarts.isSecond(restarts) && restarts.count != before.restarts.count
+    // edge can settle that, whatever the link does. A key that was only just agreed is the same on
+    // both ends, and yet another one would end the handshakes on it.
+    isUnanswered =
+      PairKey.isProven(keys) &&
+      Restarts.isSecond(restarts) &&
+      restarts.count != before.restarts.count
     isDue = before.due <= now || wentSilent || isHopeful && before.failures > 0
     if isUnanswered {
       _agree(() -> _agreed(node.settings, ThroughEdge, now))

@@ -34,6 +34,13 @@ aPeerStartedAfreshGoesWhereItIsAimedAnew[Test]() {
   Test.assertEqual(Some(there), after.endpoint)
 }
 
+aPeerStartedAfreshWithoutAnEndpointGoesWhereItWasAimed[Test]() {
+  lost = Peer(...present, endpoint = None)
+  changes = WantedPeer.between(only(peer), only(WantedPeer(...peer, starts = 1)), [lost])
+  after = TestKeys.found(Array.get(TestWireGuard.changed([lost], changes), 0))
+  Test.assertEqual(Some(lan), after.endpoint)
+}
+
 theSameEndpointAimedAtAgainIsSetAgain[Test]() {
   again = WantedPeer(...peer, aim = Some(Aim(endpoint = lan, count = 1)))
   expected = PeerSettings(...WireGuard.unchanged, endpoint = Some(lan))

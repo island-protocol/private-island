@@ -173,7 +173,10 @@ home have a handshake, and home answers.
   more loses its answer: then home is on the new key and the member on the old one, and
   no handshake succeeds. It happened in two machine tests out of six, for more than five
   seconds. A link that has no handshake after a second may be in that state, so it is
-  paired through the edge right then.
+  paired through the edge right then. Not so when its key was only just agreed: that one
+  is the same at both ends, and another would end the handshakes on it.
+- **What a restarted peer keeps** is what the kernel has at that moment, read again for
+  it. The last look may be from before the directory said where home is.
 - **A lost packet.** WireGuard repeats a handshake that got lost after five seconds,
   which alone breaks the promise. So a link that was started afresh and has no
   handshake a second later is started again, three times at the most, and is
@@ -219,21 +222,21 @@ every file into one part, so that a row compares the same work:
 |---|---|---|---|---|---|
 | Rosters, network descriptors, invitations | 788 | 730 | 33,013 | 28,942 | 0.88 |
 | Keys, seals and signatures | 598 | 173 | 36,686 | 8,410 | 0.23 |
-| Kernel: netlink, WireGuard, filter | 1,115 | 217 | 48,709 | 8,726 | 0.18 |
+| Kernel: netlink, WireGuard, filter | 1,115 | 219 | 48,709 | 8,829 | 0.18 |
 | Calls, streams, readings, the log | 301 | 368 | 11,315 | 14,045 | 1.24 |
 | Coordinator | 1,247 | 989 | 58,749 | 42,016 | 0.72 |
 | Home and its log drain | 1,148 | 1,022 | 53,155 | 44,819 | 0.84 |
-| Member and machine | 721 | 1,129 | 35,118 | 45,297 | 1.29 |
+| Member and machine | 721 | 1,140 | 35,118 | 45,633 | 1.30 |
 | What home and a member share | 343 | 275 | 14,313 | 11,828 | 0.83 |
 | SSH | 506 | 427 | 22,813 | 17,724 | 0.78 |
 | Desktop helper | 1,414 | 1,434 | 58,381 | 58,043 | 0.99 |
 | Configuration, commands, install | 1,181 | 1,537 | 52,744 | 62,691 | 1.19 |
-| **Backend** | 9,362 | 8,301 | 424,996 | 342,541 | 0.81 |
+| **Backend** | 9,362 | 8,314 | 424,996 | 342,980 | 0.81 |
 | Go inside the apps | 196 | 216 | 6,568 | 8,481 | 1.29 |
 
 Everything is written. What goes is what libraries do: OpenSSL's bindings and the list
 of words for phrases, and the encoding of netlink, WireGuard and nftables. Without those
-two rows the Kelp has 3 % more lines and 4 % fewer characters than the Haskell. The
+two rows the Kelp has 4 % more lines and 4 % fewer characters than the Haskell. The
 coordinator and home are smaller by their own design. **The member and the machine, and
 the commands, are larger than the Haskell**: a peer that should be otherwise is found by
 comparing two states, where the Haskell changes it on the way, and each option is

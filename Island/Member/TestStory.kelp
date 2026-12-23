@@ -115,7 +115,7 @@ Array<Told> happens[State<Story>, Go](Int second, Event<Turn, NodeMethod> event)
       Log.write(_, _, _) -> ()
     }
   )
-  changes = Peers.between(before.node, node)
+  changes = Peers.between(before.node, node, before.peers)
   removed = Array.filterMap(changes, (change) -> match change {
     RemovePeer(publicKey) -> _numberOf(publicKey),
     SetPeer(...) -> None
