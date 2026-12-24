@@ -28,7 +28,7 @@ aBatchReachesTheStoreUnderItsSendersName[Test, Go, Async]() {
   (outcome, pushed) = shipped("${sender.publicKey} laptop\n", Http.Okay)
   Test.assertEqual(Ok(Wire.ShipResponse), outcome)
   // The store reads the time in nanoseconds.
-  line = ("1795723140000000000", "2026-11-26T19:59:00Z tunnel follow: the tunnel is up")
+  line = ["1795723140000000000", "2026-11-26T19:59:00Z tunnel follow: the tunnel is up"]
   stream = Stream(labels = Labels(job = "island-devices", device = "laptop"), values = [line])
   Test.assertEqual([Json.encode(Push(streams = [stream]))], pushed)
 }

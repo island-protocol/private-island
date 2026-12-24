@@ -11,10 +11,10 @@ import Std.String
 /// Which part of the island a peer is.
 type Role =
   /// The peer that carries the resolver, by the narrowest of its networks.
-  | Home
+  | Home as "home"
   /// The peer that carries the edge's address and nothing more.
-  | Edge
-  | Neighbour
+  | Edge as "edge"
+  | Neighbour as "neighbour"
 
 Role roleOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
   if home(config).map((found) -> found.publicKey) == Some(peer.publicKey) {
@@ -44,12 +44,8 @@ String started(TunnelConfig config, Ip edge) {
 }
 
 String nameOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
-  role = match roleOf(config, edge, peer) {
-    Home -> "home",
-    Edge -> "edge",
-    Neighbour -> "neighbour"
-  }
-  "${role} ${_short(peer.publicKey)}"
+  role = roleOf(config, edge, peer)
+  "${role.toText()} ${_short(peer.publicKey)}"
 }
 
 /// What a new configuration changes.

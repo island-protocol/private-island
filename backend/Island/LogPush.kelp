@@ -9,8 +9,8 @@ type Push(Array<Stream> streams)
 
 type Stream(
   Labels labels as "stream",
-  /// The time in nanoseconds since 1970, and the line.
-  Array<(String, String)> values
+  /// Each is two texts: the time in nanoseconds since 1970, and the line.
+  Array<Array<String>> values
 )
 
 type Labels(String job, String device)
@@ -23,7 +23,7 @@ Duration oldest = Time.hours(6 * 24)
 Push of(String device, Instant now, Array<String> lines) {
   spoken = lines.filter((line) -> !line.trim().isEmpty())
   recent = _timed(spoken, now).filter(((at, _)) -> at.add(oldest) >= now)
-  values = recent.map(((at, line)) -> (_nanoseconds(at), line))
+  values = recent.map(((at, line)) -> [_nanoseconds(at), line])
   if values.isEmpty() {
     Push(streams = [])
   } else {
