@@ -113,6 +113,8 @@ Device line[Go, Async](Array<Bytes> packets, Chan<Bytes> written) {
     Write = (buffer, offset) -> {
       bytes = buffer.toBytes()
       written.send(bytes.slice(offset, bytes.length()))
+      // It is still at work when the packet is seen, and what waits for it has to wait.
+      Task.sleep(Time.milliseconds(50))
       bytes.length() - offset
     }
   )

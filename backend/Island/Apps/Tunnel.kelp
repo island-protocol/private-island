@@ -110,17 +110,17 @@ effect Answers {
   bring(Question question, Device device)
 }
 
-// Answers in tasks that belong to the library, so that no packet waits for them. A question more is
-// lost, as any packet may be, when 64 wait already.
+// Answers in tasks of its own, so that no packet waits for them, and ends after the last. A question
+// more is lost, as any packet may be, when 64 wait already.
 a answering[Go, Async, r](a fn[Answers, Go, Async, r]() action) {
-  holding(0, () -> match action() {
+  holding(0, () -> Task.scope(() -> match action() {
     Answers.bring(question, device) ->
       if State.modify((waiting) -> (waiting < 64, Ord.min(waiting + 1, 64))) {
         Task.start(() ->
           finally(() -> State.update((waiting) -> waiting - 1), () -> bring(question, device))
         )
       }
-  })
+  }))
 }
 
 bring[Go, Async](Question question, Device device) {
