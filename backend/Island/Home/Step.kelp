@@ -59,7 +59,7 @@ _follow[Deciding, Callers](Event<Turn, HomeMethod> event, Instant now) {
     Called(ticket, origin = Network(from, ...) as origin, method, request) -> {
       caller = Identity.identify(State.get(), from)
       call = Call(ticket, caller, now)
-      refusal = Methods.answer(method, call, Identity.standingOf(caller), request)
+      refusal = Methods.serve(method, call, Identity.standingOf(caller), request)
       Foldable.forEach(refusal, (error) -> Log.info(
         "${Methods.nameOf(method)} from ${Calls.nameOf(origin)}, refused: " ++
           Rpc.errorMessage(error),

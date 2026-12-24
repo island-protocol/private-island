@@ -103,7 +103,7 @@ aMachineKeepsItsCertificatesHere[Test]() {
         ("10.20.0.1:740", "/var/lib/island-ssh", None, Time.seconds(10)),
         ("${home}", state, hostKey, every)
       )
-      Test.assertEqual(["alice", "root"], Functor.map(users, Textual.format))
+      Test.assertEqual(["alice", "root"], Functor.map(users, Textual.toText))
     },
     else -> Test.assert(False)
   }

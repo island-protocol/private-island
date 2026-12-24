@@ -308,10 +308,10 @@ _WireNetwork _toWireNetwork(Network message) {
     host = message.host,
     port = Protobuf.ofUInt16(message.port),
     certificate = message.certificate,
-    hubKey = Textual.format(message.hubKey),
-    hubAddress = Textual.format(message.hubAddress),
-    edgeKey = Textual.format(message.edgeKey),
-    edgeAddress = Textual.format(message.edgeAddress),
+    hubKey = Textual.toText(message.hubKey),
+    hubAddress = Textual.toText(message.hubAddress),
+    edgeKey = Textual.toText(message.edgeKey),
+    edgeAddress = Textual.toText(message.edgeAddress),
     edgeName = message.edgeName,
     edgePort = Protobuf.ofUInt16(message.edgePort),
     prefix = message.prefix,
@@ -319,8 +319,8 @@ _WireNetwork _toWireNetwork(Network message) {
     edgeKem = message.edgeKem,
     hubEd25519 = Binary.toBytes(message.hubEd25519),
     hubMlDsa = Binary.toBytes(message.hubMlDsa),
-    poolFirst = Textual.format(message.poolFirst),
-    poolLast = Textual.format(message.poolLast),
+    poolFirst = Textual.toText(message.poolFirst),
+    poolLast = Textual.toText(message.poolLast),
     machines = message.machines,
     lockKeys = message.lockKeys,
     minRosterVersion = message.minRosterVersion,
@@ -413,8 +413,8 @@ type _WireNetworkMachine(String name as "1", String address as "2", String publi
 _WireNetworkMachine _toWireNetworkMachine(NetworkMachine message) {
   _WireNetworkMachine(
     name = message.name,
-    address = Textual.format(message.address),
-    publicKey = Textual.format(message.publicKey)
+    address = Textual.toText(message.address),
+    publicKey = Textual.toText(message.publicKey)
   )
 }
 
@@ -527,9 +527,9 @@ type _WireAdmitted(
 
 _WireAdmitted _toWireAdmitted(Admitted message) {
   _WireAdmitted(
-    name = Textual.format(message.name),
-    publicKey = Textual.format(message.publicKey),
-    address = Textual.format(message.address),
+    name = Textual.toText(message.name),
+    publicKey = Textual.toText(message.publicKey),
+    address = Textual.toText(message.address),
     approvedBy = message.approvedBy
   )
 }
@@ -828,7 +828,7 @@ type LimitedSlot(String name, Ip.Ip address)
 type _WireLimitedSlot(String name as "1", String address as "2")
 
 _WireLimitedSlot _toWireLimitedSlot(LimitedSlot message) {
-  _WireLimitedSlot(name = message.name, address = Textual.format(message.address))
+  _WireLimitedSlot(name = message.name, address = Textual.toText(message.address))
 }
 
 LimitedSlot _ofWireLimitedSlot[Fail<ProtobufError>](_WireLimitedSlot wire) {
@@ -896,9 +896,9 @@ type _WireMember(
 
 _WireMember _toWireMember(Member message) {
   _WireMember(
-    name = Textual.format(message.name),
-    publicKey = Textual.format(message.publicKey),
-    address = Textual.format(message.address),
+    name = Textual.toText(message.name),
+    publicKey = Textual.toText(message.publicKey),
+    address = Textual.toText(message.address),
     joinedUnix = Time.toUnix(message.joinedUnix),
     approved = message.approved
   )
@@ -987,7 +987,7 @@ type RevokeRequest(X25519.PublicKey publicKey)
 type _WireRevokeRequest(String publicKey as "1")
 
 _WireRevokeRequest _toWireRevokeRequest(RevokeRequest message) {
-  _WireRevokeRequest(publicKey = Textual.format(message.publicKey))
+  _WireRevokeRequest(publicKey = Textual.toText(message.publicKey))
 }
 
 RevokeRequest _ofWireRevokeRequest[Fail<ProtobufError>](_WireRevokeRequest wire) {
@@ -1102,7 +1102,7 @@ type DismissRequest(X25519.PublicKey publicKey)
 type _WireDismissRequest(String publicKey as "1")
 
 _WireDismissRequest _toWireDismissRequest(DismissRequest message) {
-  _WireDismissRequest(publicKey = Textual.format(message.publicKey))
+  _WireDismissRequest(publicKey = Textual.toText(message.publicKey))
 }
 
 DismissRequest _ofWireDismissRequest[Fail<ProtobufError>](_WireDismissRequest wire) {
@@ -1174,7 +1174,7 @@ type _WirePairRequest(
 
 _WirePairRequest _toWirePairRequest(PairRequest message) {
   _WirePairRequest(
-    peerKey = Textual.format(message.peerKey),
+    peerKey = Textual.toText(message.peerKey),
     kemPublicKey = Binary.toBytes(message.kemPublicKey),
     proof = message.proof,
     issuedUnix = Time.toUnix(message.issuedUnix)
@@ -1310,7 +1310,7 @@ _WireEnrolSecrets _toWireEnrolSecrets(EnrolSecrets message) {
   _WireEnrolSecrets(
     invitation = message.invitation,
     name = message.name,
-    publicKey = Textual.format(message.publicKey),
+    publicKey = Textual.toText(message.publicKey),
     kemPublicKey = Binary.toBytes(message.kemPublicKey)
   )
 }
@@ -1383,7 +1383,7 @@ type _WireMembership(
 
 _WireMembership _toWireMembership(Membership message) {
   _WireMembership(
-    address = Textual.format(message.address),
+    address = Textual.toText(message.address),
     prefix = message.prefix,
     dns = message.dns,
     hub = message.hub,
@@ -1446,11 +1446,11 @@ type _WireEndpoint(
 
 _WireEndpoint _toWireEndpoint(Endpoint message) {
   _WireEndpoint(
-    publicKey = Textual.format(message.publicKey),
+    publicKey = Textual.toText(message.publicKey),
     presharedKey = message.presharedKey,
     host = message.host,
     port = Protobuf.orMissing(Functor.map(message.port, (value) -> Protobuf.ofUInt16(value))),
-    allowedIps = Functor.map(message.allowedIps, (value) -> Textual.format(value))
+    allowedIps = Functor.map(message.allowedIps, (value) -> Textual.toText(value))
   )
 }
 

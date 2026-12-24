@@ -48,7 +48,7 @@ _answer[Go, Async, Fail<Trouble>](Services services, Request request) {
     ChangeNetwork(options, step) ->
       _atHome(options.signers.trust, (trust) -> NetworkCommand.run(trust, options, step)),
     LockKeygen(making) ->
-      Process.print(Textual.format(LockKey.fingerprintOf(LockFolder.make(making)))),
+      Process.print(Textual.toText(LockKey.fingerprintOf(LockFolder.make(making)))),
     KeepSsh(keeping) ->
       Journal.run(() -> Time.runClock(() -> Command.run(() -> Machine.keep(keeping)))),
     SshPrincipals(path) -> _printPrincipals(path),

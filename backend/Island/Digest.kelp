@@ -22,7 +22,7 @@ instance Binary<RosterDigest> {
 /// 64 hexadecimal digits, as configurations and commands write it.
 instance Textual<RosterDigest> {
   parse(text) { Monad.flatMap(Hex.decode(text), Binary.fromBytes) },
-  format(digest) { Hex.encode(Binary.toBytes(digest)) }
+  toText(digest) { Hex.encode(Binary.toBytes(digest)) }
 }
 
 /// Base64 for addresses, as invitations have it. Everywhere else it is bytes, in the database too, so

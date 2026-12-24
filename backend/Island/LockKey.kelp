@@ -77,7 +77,7 @@ instance Textual<Fingerprint> {
       else -> None
     }
   },
-  format(fingerprint) {
+  toText(fingerprint) {
     Fingerprint(bytes) = fingerprint
     Hex.encode(bytes)
   }

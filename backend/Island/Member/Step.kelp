@@ -147,7 +147,7 @@ _answer[Deciding, Callers](
     OwnSocket -> None
   }
   standing = if caller == None { AsStranger } else { AsMember }
-  match Methods.answer(method, Call(ticket, caller, now), standing, request) {
+  match Methods.serve(method, Call(ticket, caller, now), standing, request) {
     Some(refusal) ->
       Log.warning("a pair offer from ${Calls.nameOf(origin)} was refused: ${refusal.message}", []),
     None -> ()

@@ -172,7 +172,7 @@ revoke[Go, Async, Fail<Trouble>](Revoking revoking) {
 showLocks[Operator, Go, Async, Fail<Trouble>](Listing listing) {
   members = _ask(listing.socket, Wire.islandMembers, Wire.MembersRequest)
   Foldable.forEach(Functor.map(members.offeredLockKeys, LockKey.fromWire), (key) -> {
-    fingerprint = Textual.format(LockKey.fingerprintOf(key))
+    fingerprint = Textual.toText(LockKey.fingerprintOf(key))
     halves = [Base64.encode(Ed25519.toBytes(key.ed25519)), Base64.encode(MlDsa.toBytes(key.mlDsa))]
     Operator.say(String.join([key.name, fingerprint] ++ halves, "\t"))
   })
@@ -182,7 +182,7 @@ offerRecovery[Operator, Go, Async, Fail<Trouble>](Offering offering) {
   key = LockFolder.read(offering.folder, Recovery)
   request = Wire.OfferLockKeyRequest(key = Some(LockKey.toWire(key)))
   _ = _ask(offering.socket, Wire.islandOfferLockKey, request)
-  Operator.say(Textual.format(LockKey.fingerprintOf(key)))
+  Operator.say(Textual.toText(LockKey.fingerprintOf(key)))
 }
 
 /// Makes the key that enrolment is sealed to, unless it is there, and says its public half.

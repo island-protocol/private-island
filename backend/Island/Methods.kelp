@@ -66,7 +66,7 @@ Method<identity, standing, r> stream[Message<q>, Described<q>, Described<a>](
 
 /// Answers a call, or refuses it to who may not make it. Gives the refusal, for the log. What a call
 /// changed before it was refused stays.
-Option<RpcError> answer[Eq<standing>, Callers, r](
+Option<RpcError> serve[Eq<standing>, Callers, r](
   Method<identity, standing, r> method,
   Call<identity> call,
   standing caller,

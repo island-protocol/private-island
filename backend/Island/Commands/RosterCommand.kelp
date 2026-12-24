@@ -162,5 +162,5 @@ String _member(Member member) {
 
 String _lockKey(LockKey key) {
   role = if key.role == Recovery { " (recovery)" } else { "" }
-  "lock key ${key.name}${role} ${Textual.format(LockKey.fingerprintOf(key))}"
+  "lock key ${key.name}${role} ${Textual.toText(LockKey.fingerprintOf(key))}"
 }

@@ -65,7 +65,7 @@ _answer[State<Edge>, Callers, Deployment, Secrets, Random, Log](
   edge = State.get()
   caller = Identity.identify(edge, origin, method.path, now)
   standing = Identity.standingOf(edge, caller)
-  refusal = match Methods.answer(method, Call(ticket, caller, now), standing, request) {
+  refusal = match Methods.serve(method, Call(ticket, caller, now), standing, request) {
     Some(error) -> ", refused: ${Rpc.errorMessage(error)}",
     None -> ""
   }

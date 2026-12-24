@@ -71,7 +71,7 @@ aRecoveryKeyIsOfferedAndListed[Test, Go, Async]() {
     Ok(made) -> made,
     Err(Trouble(words)) -> unreachable(words)
   }
-  fingerprint = Textual.format(LockKey.fingerprintOf(key))
+  fingerprint = Textual.toText(LockKey.fingerprintOf(key))
   Test.assertEqual(Ok([]), asking(edge, showLocks))
   Test.assertEqual(
     Ok([fingerprint]),

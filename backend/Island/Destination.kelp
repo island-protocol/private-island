@@ -40,5 +40,5 @@ instance Show<Destination> {
 
 instance Textual<Destination> {
   parse(text) { parse(text) },
-  format(destination) { format(destination) }
+  toText(destination) { format(destination) }
 }

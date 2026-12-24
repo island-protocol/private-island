@@ -61,7 +61,7 @@ instance Eq<Name>
 
 instance Textual<Name> {
   parse(text) { parse(text) },
-  format(name) { name.text }
+  toText(name) { name.text }
 }
 
 instance Show<Name> {

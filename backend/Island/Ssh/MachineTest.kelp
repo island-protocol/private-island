@@ -95,7 +95,7 @@ onlyTheIslandsHostsAreConfigured[Test]() {
 }
 
 aUsersNameIsAPlainWord[Test]() {
-  read = (String text) -> Functor.map(ClientFiles.parseUser(text), Textual.format)
+  read = (String text) -> Functor.map(ClientFiles.parseUser(text), Textual.toText)
   Test.assertEqual([Some("alice"), Some("_x-1")], Functor.map(["alice", "_x-1"], read))
   refused = ["", "Alice", "1a", "-a", "a b", "a/b", "..", "é", String.repeat("a", 33)]
   Test.assertEqual([], Array.filterMap(refused, read))

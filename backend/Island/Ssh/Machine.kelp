@@ -83,7 +83,7 @@ refresh[Authority, Working, Fail<RpcError>](Keeping keeping) {
     _certify(state, authority, Ssh.Host, "${path}.pub", "${state}/host-cert.pub")
   ))
   Foldable.forEach(users, (user) ->
-    _attempt("the SSH certificate of ${Textual.format(user)} was not renewed", () -> {
+    _attempt("the SSH certificate of ${Textual.toText(user)} was not renewed", () -> {
       key = ClientFiles.keyOf(state, user)
       _makeKey(user, key)
       _certify(state, authority, User, "${key}.pub", "${key}-cert.pub")
@@ -112,7 +112,7 @@ a _asking[Go, Async, Fail<RpcError>, r](
 // Gives the user a key, once. Whom it belongs to is set every time, in case that the program ended
 // before it was.
 _makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
-  name = Textual.format(user)
+  name = Textual.toText(user)
   owner = orFail(Unix.userNamed(name), Trouble(words = "this machine has no such user"))
   isNew = Trouble.withFiles(() -> {
     folder = getOr(String.stripSuffix(key, "/id_ed25519"), key)
