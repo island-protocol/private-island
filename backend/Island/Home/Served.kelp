@@ -37,9 +37,7 @@ Wire.HubPairResponse _pair[State<Home>, Secrets, Log, Fail<RpcError>](
   Wire.HubPairRequest request
 ) {
   own = State.get().settings.publicKey
-  offer = Functor.map(request.offer, (message) ->
-    PairMessage.fromRequest(Identity.keyOf(call.caller), message)
-  )
+  offer = request.offer.map((message) -> PairMessage.fromRequest(call.caller.keyOf(), message))
   answered = match offer {
     Some(made) if made.to == own -> Pairing.answer(made, OverTheLink, call.now),
     else -> None

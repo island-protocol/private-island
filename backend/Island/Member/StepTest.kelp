@@ -24,9 +24,7 @@ atTheStartItRejoinsAndOpensHomesDirectory[Test, Go, Async]() {
   TestStory.comesOnto(0, ["192.168.7.21"])
   Test.assertEqual(
     [True, True, False],
-    Functor.map([Rejoining, Following(FromHome), Following(FromEdge)], (duty) ->
-      TestStory.isBusy(duty)
-    )
+    [Rejoining, Following(FromHome), Following(FromEdge)].map((duty) -> TestStory.isBusy(duty))
   )
   // The edge's stream waits for the link that it comes over.
   TestStory.comesBack(1, Rejoining, Done)
@@ -35,28 +33,26 @@ atTheStartItRejoinsAndOpensHomesDirectory[Test, Go, Async]() {
 
 // Home, the edge and home's answers are 100 ms away, and the first handshakes get lost.
 aMemberThatSleptIsWholeWithinFiveSeconds[Test, Go, Async]() {
-  Foldable.forEach([0, 1, 2], (lost) -> TestStory.settled([], () -> {
+  [0, 1, 2].forEach((lost) -> TestStory.settled([], () -> {
     TestStory.passes(2, 10)
     TestStory.looks(670)
     TestStory.comesBack(670, Rejoining, Done)
-    Foldable.forEach([TestIsland.home, TestIsland.edge], (device) ->
-      reached(device, lost, 670, 676)
-    )
+    [TestIsland.home, TestIsland.edge].forEach((device) -> reached(device, lost, 670, 676))
   }))
 }
 
 // The device looks every second, and a start of the link after the lost ones gets its handshake.
 reached[Test, State<Story>, Go](Int device, Int lost, Int woke, Int until) {
-  Foldable.forEach(Array.range(woke, until), (second) -> {
+  Array.range(woke, until).forEach((second) -> {
     starts = TestStory.restartsOf(device, woke)
     isShaken = match TestStory.peer(device) {
       Some(peer) -> peer.handshake != None,
       None -> False
     }
-    if Array.length(starts) > lost && !isShaken { TestStory.shakes(second, device) }
+    if starts.length() > lost && !isShaken { TestStory.shakes(second, device) }
     if second > woke { TestStory.looks(second) }
   })
-  third = TestKeys.found(Array.get(TestStory.restartsOf(device, woke), lost))
+  third = TestKeys.found(TestStory.restartsOf(device, woke).get(lost))
   Test.assert(third - woke < 5)
 }
 
@@ -165,10 +161,8 @@ Int issued[State<Story>, Go, Async]() {
 }
 
 aLinkThatIsStartedOverAndNeverAnswersIsLeftToWireGuard[Test]() {
-  counts = Foldable.fold(
-    Array.range(1, 20),
-    Restarts.restarted(Restarts.none, TestStory.at(0)),
-    (link, second) -> Restarts.look(link, None, TestStory.at(second))
+  counts = Array.range(1, 20).fold(Restarts.none.restarted(TestStory.at(0)), (link, second) ->
+    link.look(None, TestStory.at(second))
   )
   Test.assertEqual(Restarts.most + 1, counts.count)
 }
@@ -178,8 +172,8 @@ aLinkThatIsStartedOverAndNeverAnswersIsLeftToWireGuard[Test]() {
 
 pairingWithHomeIsTriedOnItsLadder[Test]() {
   Test.assertEqual(
-    Functor.map([5, 10, 20, 40, 60, 60], Time.seconds),
-    Functor.map(Array.range(1, 7), ToHome.retryAfter)
+    [5, 10, 20, 40, 60, 60].map(Time.seconds),
+    Array.range(1, 7).map(ToHome.retryAfter)
   )
 }
 
@@ -203,7 +197,7 @@ onlyHomeItselfAnswersForHome[Test, Go, Async]() {
     121,
     HomeKey,
     Agrees((offer) -> {
-      MlKem.Encapsulated(ciphertext, ...) = MlKem.encapsulate(offer.kem)
+      MlKem.Encapsulated(ciphertext, ...) = offer.kem.encapsulate()
       Wire.PairResponse(
         kemCiphertext = ciphertext,
         proof = Empty.empty(),
@@ -233,7 +227,7 @@ aKeyThatNoHandshakeFollowsGivesWayToTheLastThatWorked[Test, Go, Async]() {
   TestStory.passes(2, 121)
   TestStory.answers(121, HomeKey, TestIsland.home)
   // Pairing goes on failing, so nothing newer takes its place.
-  Foldable.forEach(Array.range(122, 302), (second) -> {
+  Array.range(122, 302).forEach((second) -> {
     TestStory.comesBack(second, HomeKey, Failed(unavailable))
     TestStory.looks(second)
   })
@@ -245,7 +239,7 @@ homesNewAddressIsFollowedAndAWorkingLinkLeftAlone[Test, Go, Async]() {
   lan = Some(TestIsland.endpoint("192.168.7.5:51820"))
   State.update((story) -> Story(
     ...story,
-    peers = Functor.map(story.peers, (peer) ->
+    peers = story.peers.map((peer) ->
       if peer.publicKey == TestIsland.keyOf(TestIsland.home) {
         WireGuard.Peer(...peer, endpoint = lan)
       } else {

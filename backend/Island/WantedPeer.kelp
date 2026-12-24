@@ -30,39 +30,39 @@ Array<PeerChange> between(
   Map<PublicKey, WantedPeer> after,
   Array<Peer> present
 ) {
-  gone = Array.filter(Map.keys(before), (publicKey) -> !Map.contains(after, publicKey))
-  changes = Monad.flatMap(Map.toArray(after), ((publicKey, peer)) -> {
-    old = Map.get(before, publicKey)
-    isAfresh = match old {
-      Some(was) -> was.starts != peer.starts,
-      None -> False
-    }
-    if isAfresh {
-      there = match Foldable.find(present, (one) -> one.publicKey == publicKey) {
-        Some(there) -> _aimed(peer) ++ WireGuard.settingsOf(there) ++ _changed(old, peer),
-        None -> _changed(None, peer)
+  gone = before.keys().filter((publicKey) -> !after.contains(publicKey))
+  changes = after
+    .toArray()
+    .flatMap(((publicKey, peer)) -> {
+      old = before.get(publicKey)
+      isAfresh = match old {
+        Some(was) -> was.starts != peer.starts,
+        None -> False
       }
-      [RemovePeer(publicKey), SetPeer(publicKey, settings = there ++ [PresharedKey(peer.key)])]
-    } else {
-      settings = _changed(old, peer)
-      if Array.isEmpty(settings) { [] } else { [SetPeer(publicKey, settings)] }
-    }
-  })
-  Functor.map(gone, RemovePeer) ++ changes
+      if isAfresh {
+        there = match present.find((one) -> one.publicKey == publicKey) {
+          Some(there) -> peer._aimed() ++ there.settingsOf() ++ _changed(old, peer),
+          None -> _changed(None, peer)
+        }
+        [RemovePeer(publicKey), SetPeer(publicKey, settings = there ++ [PresharedKey(peer.key)])]
+      } else {
+        settings = _changed(old, peer)
+        if settings.isEmpty() { [] } else { [SetPeer(publicKey, settings)] }
+      }
+    })
+  gone.map(RemovePeer) ++ changes
 }
 
 // Only what changed: addresses that are given again are gone for a moment, and packets with them.
 Array<PeerSetting> _changed(Option<WantedPeer> old, WantedPeer peer) {
-  key =
-    if Functor.map(old, (was) -> was.key) == Some(peer.key) { [] } else { [PresharedKey(peer.key)] }
-  aim = if Functor.map(old, (was) -> was.aim) == Some(peer.aim) { [] } else { _aimed(peer) }
-  allowed =
-    if Functor.map(old, (was) -> was.allowed) == Some(peer.allowed) { None } else { peer.allowed }
+  key = if old.map((was) -> was.key) == Some(peer.key) { [] } else { [PresharedKey(peer.key)] }
+  aim = if old.map((was) -> was.aim) == Some(peer.aim) { [] } else { peer._aimed() }
+  allowed = if old.map((was) -> was.allowed) == Some(peer.allowed) { None } else { peer.allowed }
   keepalive = if old == None { peer.keepalive } else { None }
-  rest = [Functor.map(allowed, Allowed), Functor.map(keepalive, Keepalive)]
-  key ++ aim ++ Array.filterMap(rest, (one) -> one)
+  rest = [allowed.map(Allowed), keepalive.map(Keepalive)]
+  key ++ aim ++ rest.filterMap((one) -> one)
 }
 
 Array<PeerSetting> _aimed(WantedPeer peer) {
-  Array.filterMap([peer.aim], (aim) -> Functor.map(aim, (one) -> ReachedAt(one.endpoint)))
+  [peer.aim].filterMap((aim) -> aim.map((one) -> ReachedAt(one.endpoint)))
 }

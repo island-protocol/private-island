@@ -8,7 +8,6 @@
 import Island.Desktop.Config (Config)
 import Island.Desktop.Helper (Callers, Delivery, Files, Helper, Secrets, Settings, Ticket, User, Work)
 import Island.Desktop.Message
-import Island.Desktop.News
 import Island.Desktop.Problem
 import Island.Desktop.Reply
 import Island.Desktop.Request (Request)
@@ -19,7 +18,6 @@ import Lib.Unix (UserId)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Chan (Chan)
-import Std.Json
 import Std.Log (Log)
 import Std.Map (Map)
 import Std.Task
@@ -64,17 +62,17 @@ run[Go, Async, System, Outside, Files, Secrets, Clock, Log, Fail<SocketError>](
   Array<fn[Go, Async, Log](fn[Async](Event))> sources
 ) {
   letters = Chan.make(64)
-  send = (Event event) -> Chan.send(letters, Happened(event))
+  send = (Event event) -> letters.send(Happened(event))
   _ = runState(0, () -> Task.scope(() -> {
     Task.start(() -> _serve(config, letters))
     Task.start(() -> _keepLooking(letters))
-    Foldable.forEach(sources, (source) -> Task.start(() -> source(send)))
-    _own(letters, _Open(helper = Helper.starting(settings, Clock.now()), mailboxes = Empty.empty()))
+    sources.forEach((source) -> Task.start(() -> source(send)))
+    _own(letters, _Open(helper = settings.starting(Clock.now()), mailboxes = Empty.empty()))
   }))
 }
 
 _keepLooking[Async, Clock](Chan<_Letter> letters) {
-  Chan.send(letters, Happened(event = TimeToLook))
+  letters.send(Happened(event = TimeToLook))
   Clock.sleep(betweenLooks)
   _keepLooking(letters)
 }
@@ -83,13 +81,13 @@ _keepLooking[Async, Clock](Chan<_Letter> letters) {
 // The owner
 
 a _own[Async, System, Files, Secrets, Clock, Log](Chan<_Letter> letters, _Open open) {
-  match Chan.receive(letters) {
+  match letters.receive() {
     Some(Opened(ticket, mailbox)) ->
-      _own(letters, _Open(...open, mailboxes = Map.insert(open.mailboxes, ticket, mailbox))),
+      _own(letters, _Open(...open, mailboxes = open.mailboxes.insert(ticket, mailbox))),
     Some(Happened(event)) -> {
-      after = _follow(open, event)
+      after = open._follow(event)
       mailboxes = match event {
-        Left(ticket) -> Map.remove(after.mailboxes, ticket),
+        Left(ticket) -> after.mailboxes.remove(ticket),
         else -> after.mailboxes
       }
       _own(letters, _Open(...after, mailboxes))
@@ -108,13 +106,13 @@ _Open _follow[Async, System, Files, Secrets, Clock, Log](_Open open, Event event
     }
   }
   (told, helper) = Step.step(open.helper, Clock.now(), interface, event)
-  behind = Array.filterMap(told, ((ticket, delivery)) -> match Map.get(open.mailboxes, ticket) {
-    Some(mailbox) -> if _offer(mailbox, delivery) { None } else { Some(ticket) },
+  behind = told.filterMap(((ticket, delivery)) -> match open.mailboxes.get(ticket) {
+    Some(mailbox) -> if mailbox._offer(delivery) { None } else { Some(ticket) },
     None -> None
   })
-  next = Foldable.fold(behind, _Open(...open, helper), _letGo)
+  next = behind.fold(_Open(...open, helper), _letGo)
   match helper.work {
-    Some(work) -> _follow(next, Worked(System.perform(work))),
+    Some(work) -> next._follow(Worked(System.perform(work))),
     None -> next
   }
 }
@@ -122,20 +120,20 @@ _Open _follow[Async, System, Files, Secrets, Clock, Log](_Open open, Event event
 // An app that takes nothing for this long has its connection closed. It then asks again, and is told
 // how everything is.
 _Open _letGo[Async, Log](_Open open, Ticket ticket) {
-  match Map.get(open.mailboxes, ticket) {
+  match open.mailboxes.get(ticket) {
     Some(mailbox) -> {
       Log.warning("an app does not take its news: closing its connection", [])
-      Chan.close(mailbox.letGo)
+      mailbox.letGo.close()
     },
     None -> ()
   }
-  _Open(...open, mailboxes = Map.remove(open.mailboxes, ticket))
+  _Open(...open, mailboxes = open.mailboxes.remove(ticket))
 }
 
 // False when the mailbox is full.
 Bool _offer[Async](_Mailbox mailbox, Delivery delivery) {
   Chan.select([
-    Chan.onSend(mailbox.deliveries, delivery, (isSent) -> isSent),
+    mailbox.deliveries.onSend(delivery, (isSent) -> isSent),
     Chan.onTimeout(Time.milliseconds(10), () -> False)
   ])
 }
@@ -155,7 +153,7 @@ _serve[Go, Async, Outside, Log, State<Int>, Fail<SocketError>](
       OwnUser
     }
   }
-  LocalSocket.serve(Listen(path = config.socket, callers), _connections, (connection, caller) ->
+  Listen(path = config.socket, callers).serve(_connections, (connection, caller) ->
     _connected(letters, connection, caller)
   )
 }
@@ -181,12 +179,12 @@ _connected[Go, Async, Outside, State<Int>](
 ) {
   ticket = Ticket(State.modify((next) -> (next, next + 1)))
   mailbox = _Mailbox(deliveries = Chan.make(_roomInMailbox), letGo = Chan.make(1))
-  process = Monad.flatMap(caller.process, (number) -> Outside.process(number))
+  process = caller.process.flatMap((number) -> Outside.process(number))
   UserId(number) = caller.user
   line = _Line(connection, ticket, mailbox, user = User(number), process)
   using(
-    () -> Chan.send(letters, Opened(ticket, mailbox)),
-    (_) -> Chan.send(letters, Happened(event = Left(ticket))),
+    () -> letters.send(Opened(ticket, mailbox)),
+    (_) -> letters.send(Happened(event = Left(ticket))),
     (_) -> _talk(letters, line)
   )
 }
@@ -196,13 +194,13 @@ _talk[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
     None -> (),
     Some(body) -> match try(() -> Request.parse(body)) {
       Err(error) -> {
-        refusal = Reply.Error(code = Problem.Request, message = Json.errorMessage(error))
-        if _send(line, Reply.encode(refusal)) { _talk(letters, line) }
+        refusal = Reply.Error(code = Problem.Request, message = error.errorMessage())
+        if line._send(refusal.encode()) { _talk(letters, line) }
       },
       Ok(request) -> {
-        Chan.send(letters, Happened(event = Asked(ticket = line.ticket, user = line.user, request)))
+        letters.send(Happened(event = Asked(ticket = line.ticket, user = line.user, request)))
         match request {
-          Watch -> _passOn(line),
+          Watch -> line._passOn(),
           else -> if _waitForAnswer(letters, line) { _talk(letters, line) }
         }
       }
@@ -214,11 +212,11 @@ _talk[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
 Bool _waitForAnswer[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
   _Line(ticket, mailbox, user, process, ...) = line
   again = (Event event) -> {
-    Chan.send(letters, Happened(event))
+    letters.send(Happened(event))
     _waitForAnswer(letters, line)
   }
-  match Chan.receive(mailbox.deliveries) {
-    Some(Answer(reply)) -> _send(line, Reply.encode(reply)),
+  match mailbox.deliveries.receive() {
+    Some(Answer(reply)) -> line._send(reply.encode()),
     Some(Locate(tunnel, hosts)) -> again(Located(ticket, tunnel, places = _locate(hosts))),
     Some(Confirm(message, reason)) -> {
       answer = match process {
@@ -233,10 +231,10 @@ Bool _waitForAnswer[Go, Async, Outside](Chan<_Letter> letters, _Line line) {
 }
 
 Result<String, Map<String, Ip>> _locate[Outside](Array<String> hosts) {
-  Foldable.fold(hosts, Ok(Empty.empty()), (found, host) -> match found {
+  hosts.fold(Ok(Empty.empty()), (found, host) -> match found {
     Err(why) -> Err(why),
     Ok(places) -> match Outside.locate(host) {
-      Some(ip) -> Ok(Map.insert(places, host, ip)),
+      Some(ip) -> Ok(places.insert(host, ip)),
       None -> Err("${host} has no address")
     }
   })
@@ -245,24 +243,26 @@ Result<String, Map<String, Ip>> _locate[Outside](Array<String> hosts) {
 // Sends the news until the app closes the connection, on which it says nothing more, or until the
 // owner lets it go, also when the app has not taken all that was sent before.
 _passOn[Go, Async](_Line line) {
-  untilLetGo = () -> { _ = Chan.receive(line.mailbox.letGo) }
-  Task.race(untilLetGo, () -> Task.race(() -> _sendNews(line), () -> _untilClosed(line.connection)))
+  untilLetGo = () -> { _ = line.mailbox.letGo.receive() }
+  Task.race(untilLetGo, () ->
+    Task.race(() -> line._sendNews(), () -> _untilClosed(line.connection))
+  )
 }
 
 _sendNews[Go, Async](_Line line) {
-  isSent = match Chan.receive(line.mailbox.deliveries) {
-    Some(Answer(reply)) -> _send(line, Reply.encode(reply)),
-    Some(Tell(news)) -> _send(line, News.encode(news)),
+  isSent = match line.mailbox.deliveries.receive() {
+    Some(Answer(reply)) -> line._send(reply.encode()),
+    Some(Tell(news)) -> line._send(news.encode()),
     Some(Locate(...)) | Some(Confirm(...)) -> True,
     None -> False
   }
-  if isSent { _sendNews(line) }
+  if isSent { line._sendNews() }
 }
 
 _untilClosed[Go, Async](Connection connection) {
-  if LocalSocket.receive(connection, 1) != None { _untilClosed(connection) }
+  if connection.receive(1) != None { _untilClosed(connection) }
 }
 
 Bool _send[Go, Async](_Line line, Bytes body) {
-  LocalSocket.offer(line.connection, Message.framed(body))
+  line.connection.offer(Message.framed(body))
 }

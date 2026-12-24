@@ -2,35 +2,34 @@
 
 import Island.Name
 import Std.Array
-import Std.Char
 import Std.String
 import Std.Test
 
 aLabelIsTheNameInDns[Test]() {
-  labels = Functor.map(["Sam's Work Laptop", "Phone 9a", "--x--"], label)
+  labels = ["Sam's Work Laptop", "Phone 9a", "--x--"].map(label)
   Test.assertEqual([Some("sam-s-work-laptop"), Some("phone-9a"), Some("x")], labels)
 }
 
 aNameIsShortPrintableAscii[Test]() {
-  refused = ["", "   ", " -- ", "שלום", "🏝", "a\nb", String.repeat("a", 65)]
-  Test.assertEqual([], Array.filterMap(refused, label))
-  Test.assertEqual(Some(63), Functor.map(label(String.repeat("a", 64)), String.length))
+  refused = ["", "   ", " -- ", "שלום", "🏝", "a\nb", "a".repeat(65)]
+  Test.assertEqual([], refused.filterMap(label))
+  Test.assertEqual(Some(63), label("a".repeat(64)).map(String.length))
 }
 
 everyLabelIsSafeInDns[Test]() {
   Test.forAll((Array<Bool> letters) -> {
-    text = String.join(Functor.map(letters, (letter) -> if letter { "Q" } else { "_" }), "")
-    match label(String.slice(text, 0, 64)) {
+    text = String.join(letters.map((letter) -> if letter { "Q" } else { "_" }), "")
+    match label(text.slice(0, 64)) {
       Some(found) -> {
-        Test.assert(String.length(found) <= 63)
-        Test.assert(!String.startsWith(found, "-") && !String.endsWith(found, "-"))
-        Test.assert(Foldable.all(String.toArray(found), (c) -> c == '-' || Char.isLower(c)))
+        Test.assert(found.length() <= 63)
+        Test.assert(!found.startsWith("-") && !found.endsWith("-"))
+        Test.assert(found.toArray().all((c) -> c == '-' || c.isLower()))
       },
-      None -> Test.assert(!Foldable.any(letters, (letter) -> letter))
+      None -> Test.assert(!letters.any((letter) -> letter))
     }
   })
 }
 
 Option<String> label(String text) {
-  Functor.map(Name.parse(text), (name) -> Name.formatLabel(Name.labelOf(name)))
+  Name.parse(text).map((name) -> name.labelOf().formatLabel())
 }

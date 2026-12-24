@@ -18,7 +18,6 @@ import Lib.MlKem
 import Lib.X25519 (PrivateKey)
 import Std.Bytes (Bytes)
 import Std.File (FileError)
-import Std.Map
 import Std.String
 import Std.Time (Duration, Instant)
 
@@ -30,22 +29,19 @@ Duration exchangeWaits = Time.minutes(2)
 
 Reply newPair[Secrets]() {
   key = Secrets.tunnelKey()
-  Reply.KeyPair(
-    private = expose(X25519.formatPrivate(key)),
-    public = X25519.format(X25519.publicOf(key))
-  )
+  Reply.KeyPair(private = key.formatPrivate().expose(), public = key.publicOf().format())
 }
 
 Reply publicOf(Secret<String> private) {
   match X25519.parsePrivate(private) {
-    Some(key) -> Reply.PublicKey(public = X25519.format(X25519.publicOf(key))),
+    Some(key) -> Reply.PublicKey(public = key.publicOf().format()),
     None -> _refusal(Problem.Tunnel, "not a WireGuard key")
   }
 }
 
 Reply agree(Secret<String> private, String peer) {
   shared = match (X25519.parsePrivate(private), X25519.parse(peer)) {
-    (Some(own), Some(other)) -> X25519.agree(own, other),
+    (Some(own), Some(other)) -> own.agree(other),
     else -> None
   }
   match shared {
@@ -58,12 +54,12 @@ Reply agree(Secret<String> private, String peer) {
 Reply newExchange[State<Helper>, Secrets](User user, Instant now) {
   (key, public) = Secrets.exchangeKey()
   handle = State.modify((helper) -> {
-    waiting = Map.filter(helper.exchanges, (_, (_, made)) -> now < Time.add(made, exchangeWaits))
-    exchanges = Map.insert(waiting, (user, helper.nextExchange), (key, now))
+    waiting = helper.exchanges.filter((_, (_, made)) -> now < made.add(exchangeWaits))
+    exchanges = waiting.insert((user, helper.nextExchange), (key, now))
     next = Helper(...helper, exchanges, nextExchange = helper.nextExchange + 1)
     (helper.nextExchange, next)
   })
-  Reply.KemKeyPair(handle, public = Binary(MlKem.toBytes(public)))
+  Reply.KemKeyPair(handle, public = Binary(public.toBytes()))
 }
 
 Reply answerExchange[Secrets](Binary public) {
@@ -81,11 +77,11 @@ Reply answerExchange[Secrets](Binary public) {
 Reply openExchange[State<Helper>](User user, UInt64 handle, Binary ciphertext, Instant now) {
   Binary(bytes) = ciphertext
   found = State.modify((helper) -> (
-    Map.get(helper.exchanges, (user, handle)),
-    Helper(...helper, exchanges = Map.remove(helper.exchanges, (user, handle)))
+    helper.exchanges.get((user, handle)),
+    Helper(...helper, exchanges = helper.exchanges.remove((user, handle)))
   ))
   opened = match found {
-    Some((key, made)) if now < Time.add(made, exchangeWaits) -> MlKem.open(key, bytes),
+    Some((key, made)) if now < made.add(exchangeWaits) -> key.open(bytes),
     else -> None
   }
   match opened {
@@ -100,7 +96,7 @@ Reply openExchange[State<Helper>](User user, UInt64 handle, Binary ciphertext, I
 /// The user's lock key on this device, if there is one.
 Reply lockKey[Files](User user) {
   match _stored(user) {
-    Ok(found) -> Reply.Lock(lock = Functor.map(found, ((_, key)) -> _halves(key))),
+    Ok(found) -> Reply.Lock(lock = found.map(((_, key)) -> _halves(key))),
     Err(refusal) -> refusal
   }
 }
@@ -111,7 +107,7 @@ Reply makeLockKey[Files, Secrets](User user) {
     Ok(None) -> match Files.write(_lockFile(user), Secrets.seeds()) {
       Ok(()) -> lockKey(user),
       Err(error) ->
-        _refusal(Problem.Lock, "the lock key could not be kept: ${File.errorMessage(error)}")
+        _refusal(Problem.Lock, "the lock key could not be kept: ${error.errorMessage()}")
     },
     else -> lockKey(user)
   }
@@ -120,7 +116,7 @@ Reply makeLockKey[Files, Secrets](User user) {
 /// Asks the user to confirm, `None` meaning that the answer comes later.
 Option<Reply> sign[Files, Callers](User user, Ticket ticket, Binary message, String reason) {
   Binary(bytes) = message
-  if String.isEmpty(String.trim(reason)) {
+  if reason.trim().isEmpty() {
     Some(_refusal(Problem.Lock, "lockSign needs a message and a reason"))
   } else {
     match _stored(user) {
@@ -166,7 +162,7 @@ Reply verify(Halves public, Binary message, Halves signature) {
   Binary(bytes) = message
   Reply.Valid(valid = match (Ed25519.parse(edKey), MlDsa.parse(dsaKey)) {
     (Some(ed25519), Some(mlDsa)) ->
-      Ed25519.isSigned(ed25519, bytes, edSignature) && MlDsa.isSigned(mlDsa, bytes, dsaSignature),
+      ed25519.isSigned(bytes, edSignature) && mlDsa.isSigned(bytes, dsaSignature),
     else -> False
   })
 }
@@ -189,26 +185,26 @@ Result<Reply, Option<(SigningKey, LockKey)>> _stored[Files](User user) {
 
 // A lock key has a name only in a roster.
 Option<(SigningKey, LockKey)> _fromSeeds(Secret<Bytes> seeds) {
-  bytes = expose(seeds)
-  half = (Int from) -> Key.fromBytes(secret(Bytes.slice(bytes, from, from + 32)))
+  bytes = seeds.expose()
+  half = (Int from) -> Key.fromBytes(secret(bytes.slice(from, from + 32)))
   match (half(0), half(32)) {
-    (Some(first), Some(second)) if Bytes.length(bytes) == 64 ->
+    (Some(first), Some(second)) if bytes.length() == 64 ->
       Some(LockKey.fromSeeds((first, second), "", LockKey.Device)),
     else -> None
   }
 }
 
 Halves _halves(LockKey key) {
-  Halves(ed25519 = Binary(Ed25519.toBytes(key.ed25519)), mlDsa = Binary(MlDsa.toBytes(key.mlDsa)))
+  Halves(ed25519 = Binary(key.ed25519.toBytes()), mlDsa = Binary(key.mlDsa.toBytes()))
 }
 
 Secret<Bytes> _bytes(Secret<Binary> seeds) {
-  Binary(bytes) = expose(seeds)
+  Binary(bytes) = seeds.expose()
   secret(bytes)
 }
 
 Binary _shown(Key key) {
-  Binary(expose(Key.toBytes(key)))
+  Binary(key.toBytes().expose())
 }
 
 Reply _noLockKey = _refusal(Problem.Nolock, "this device has no lock key")

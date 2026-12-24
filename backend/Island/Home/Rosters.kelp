@@ -8,7 +8,6 @@ import Island.Home.Beside (Deciding, Outside, Secrets)
 import Island.Home.Home (Duty, Home, PairKeys)
 import Island.LockKey (Fingerprint)
 import Island.Name
-import Island.Pool
 import Island.Roster (Member)
 import Island.RosterMessage
 import Island.Wire
@@ -19,7 +18,6 @@ import Std.Array
 import Std.Log (Log)
 import Std.Map
 import Std.Set
-import Std.SortedMap
 
 /// How many rosters one call for the history gives.
 Int historyLength = 64
@@ -36,8 +34,8 @@ Wire.DeliverResponse deliver[State<Home>, Secrets, Log, Fail<RpcError>](
 
 /// The roster in force, for a device to sign the next one on top of it.
 Wire.CurrentResponse current[State<Home>]() {
-  signed = Functor.map(State.get().approved, (approved) -> approved.signed)
-  Wire.CurrentResponse(roster = Functor.map(signed, RosterMessage.toWire))
+  signed = State.get().approved.map((approved) -> approved.signed)
+  Wire.CurrentResponse(roster = signed.map(RosterMessage.toWire))
 }
 
 /// The rosters after a version, oldest first, for a device to verify its way forward.
@@ -48,13 +46,13 @@ Wire.HistoryResponse history[State<Home>](Wire.HistoryRequest request) {
 /// Takes what the edge says about the members, and hands it the rosters that it lacks.
 fromTheEdge[Deciding](Wire.WatchPeersResponse message) {
   home = State.get()
-  if Home.isLockdown(home) {
-    atTheEdge = getOr(Functor.map(message.roster, _versionOf), 0)
+  if home.isLockdown() {
+    atTheEdge = message.roster.map(_versionOf).getOr(0)
     // What an edge that is behind shows was good once, and is no reason to complain.
     if atTheEdge >= Chain.versionOf(home.approved) { _ = _isInForce(message.roster) }
     _handOver(_after(State.get(), atTheEdge), _before(home, message.earliest))
   } else {
-    named = Array.filterMap(message.peers, (peer) -> _named(home, peer))
+    named = message.peers.filterMap((peer) -> _named(home, peer))
     State.update((before) -> Home(...before, named))
     settle()
   }
@@ -63,31 +61,29 @@ fromTheEdge[Deciding](Wire.WatchPeersResponse message) {
 /// Gives every member a key, and forgets what was kept for those who are none any more.
 settle[State<Home>, Secrets]() {
   home = State.get()
-  members = Functor.map(Home.members(home), (member) -> member.publicKey)
-  known =
-    Set.fromArray(members ++ Functor.map(Home.takingPart(home), (machine) -> machine.publicKey))
-  pairs = Functor.map(members, (key) -> match Map.get(home.pairs, key) {
+  members = home.members().map((member) -> member.publicKey)
+  known = Set.fromArray(members ++ home.takingPart().map((machine) -> machine.publicKey))
+  pairs = members.map((key) -> match home.pairs.get(key) {
     Some(keys) -> (key, keys),
     None -> (key, PairKeys(current = Secrets.unguessable(), proven = None, trial = None))
   })
   State.update((before) -> Home(
     ...before,
     pairs = Map.fromArray(pairs),
-    reports = Map.filter(before.reports, (key, _) -> Set.contains(known, key))
+    reports = before.reports.filter((key, _) -> known.contains(key))
   ))
 }
 
 // Takes the roster when it is the next, and says whether it is the one in force then.
 Bool _isInForce[State<Home>, Secrets, Log](Option<Wire.SignedRoster> roster) {
   home = State.get()
-  taken = Functor.map(roster, (message) ->
-    try(() -> Chain.take(home.settings.trust, home.approved, message))
-  )
+  taken =
+    roster.map((message) -> try(() -> Chain.take(home.settings.trust, home.approved, message)))
   match taken {
     Some(Ok(approved)) -> {
       version = approved.signed.roster.version
       if version != Chain.versionOf(home.approved) {
-        rosters = SortedMap.insert(home.rosters, version, approved.signed)
+        rosters = home.rosters.insert(version, approved.signed)
         State.update((before) -> Home(...before, approved = Some(approved), rosters))
         settle()
         Log.info("roster version ${version} accepted", [])
@@ -114,36 +110,36 @@ String _words(NotTaken reason) {
 // Newer rosters go in their order and older ones from the latest down, each on top of the last. The
 // first that the edge does not take ends it.
 _handOver[Deciding](Array<Wire.SignedRoster> newer, Array<Wire.SignedRoster> older) {
-  if !Array.isEmpty(newer) || !Array.isEmpty(older) {
+  if !newer.isEmpty() || !older.isEmpty() {
     Beside.begin(
       HandingOver,
       () -> try(() -> {
-        Foldable.forEach(newer, (roster) -> {
-          _ = orRaise(Outside.sign(Wire.SignRequest(roster = Some(roster))))
+        newer.forEach((roster) -> {
+          _ = Outside.sign(Wire.SignRequest(roster = Some(roster))).orRaise()
         })
-        Foldable.forEach(older, (roster) -> {
-          _ = orRaise(Outside.keep(Wire.KeepRequest(roster = Some(roster))))
+        older.forEach((roster) -> {
+          _ = Outside.keep(Wire.KeepRequest(roster = Some(roster))).orRaise()
         })
       }),
       (outcome, _) -> match outcome {
-        Ok(()) -> Foldable.forEach(older, (roster) ->
+        Ok(()) -> older.forEach((roster) ->
           Log.info("handed the edge roster version ${_versionOf(roster)}", [])
         ),
-        Err(error) -> Log.info("the edge did not take a roster: ${Rpc.errorMessage(error)}", [])
+        Err(error) -> Log.info("the edge did not take a roster: ${error.errorMessage()}", [])
       }
     )
   }
 }
 
 Array<Wire.SignedRoster> _after(Home home, UInt64 version) {
-  later = SortedMap.values(SortedMap.filter(home.rosters, (held, _) -> held > version))
-  Functor.map(Array.slice(later, 0, historyLength), RosterMessage.toWire)
+  later = home.rosters.filter((held, _) -> held > version).values()
+  later.slice(0, historyLength).map(RosterMessage.toWire)
 }
 
 // The latest first.
 Array<Wire.SignedRoster> _before(Home home, UInt64 version) {
-  earlier = SortedMap.values(SortedMap.filter(home.rosters, (held, _) -> held < version))
-  Functor.map(Array.reverse(earlier), RosterMessage.toWire)
+  earlier = home.rosters.filter((held, _) -> held < version).values()
+  earlier.reverse().map(RosterMessage.toWire)
 }
 
 // 0 for a roster that does not read.
@@ -159,9 +155,9 @@ Option<Member> _named(Home home, Wire.Peer peer) {
   policy = home.settings.trust.policy
   match (Name.parse(peer.name), X25519.parse(peer.publicKey), Ip.parse(peer.address)) {
     (Some(name), Some(publicKey), Some(address))
-        if Pool.contains(policy.pool, address) &&
-          !Set.contains(policy.reservedKeys, publicKey) &&
-          !Set.contains(policy.reservedAddresses, address) ->
+        if policy.pool.contains(address) &&
+          !policy.reservedKeys.contains(publicKey) &&
+          !policy.reservedAddresses.contains(address) ->
       Some(Member(name, publicKey, address, approvedBy = Fingerprint(Empty.empty()))),
     else -> None
   }

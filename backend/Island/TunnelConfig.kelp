@@ -40,69 +40,67 @@ type _Section(String name, Array<(String, String)> fields)
 /// unless it is a list, which goes on.
 TunnelConfig parse[Fail<ConfigError>](String text) {
   sections = _sections(text)
-  interface = orFail(Foldable.find(sections, (section) -> section.name == "Interface"), NoInterface)
-  peers = Array.filter(sections, (section) -> section.name == "Peer")
+  interface = sections.find((section) -> section.name == "Interface").orFail(NoInterface)
+  peers = sections.filter((section) -> section.name == "Peer")
   TunnelConfig(
-    privateKey = _required(interface, "PrivateKey", (value) -> X25519.parsePrivate(secret(value))),
-    addresses = _list(interface, "Address", Ip.parsePrefix),
-    resolvers = _list(interface, "DNS", Ip.parse),
-    listenPort = _optional(interface, "ListenPort", _number),
-    peers = Functor.map(peers, _peer)
+    privateKey = interface._required("PrivateKey", (value) -> X25519.parsePrivate(secret(value))),
+    addresses = interface._list("Address", Ip.parsePrefix),
+    resolvers = interface._list("DNS", Ip.parse),
+    listenPort = interface._optional("ListenPort", _number),
+    peers = peers.map(_peer)
   )
 }
 
 TunnelPeer _peer[Fail<ConfigError>](_Section section) {
-  allowed = _list(section, "AllowedIPs", Ip.parsePrefix)
-  if Foldable.any(allowed, (network) -> Ip.bits(network) == 0) { fail(DefaultRoute) }
+  allowed = section._list("AllowedIPs", Ip.parsePrefix)
+  if allowed.any((network) -> network.bits() == 0) { fail(DefaultRoute) }
   TunnelPeer(
-    publicKey = _required(section, "PublicKey", X25519.parse),
-    presharedKey = _optional(section, "PresharedKey", (value) -> Key.parse(secret(value))),
+    publicKey = section._required("PublicKey", X25519.parse),
+    presharedKey = section._optional("PresharedKey", (value) -> Key.parse(secret(value))),
     allowed,
-    endpoint = _optional(section, "Endpoint", Destination.parse),
-    keepalive = _optional(section, "PersistentKeepalive", _number)
+    endpoint = section._optional("Endpoint", Destination.parse),
+    keepalive = section._optional("PersistentKeepalive", _number)
   )
 }
 
 // What lies between one `[Name]` at the start of a line and the next.
 Array<_Section> _sections(String text) {
-  lines = Functor.map(String.lines(text), String.trim)
-  pieces = String.split("\n${String.join(lines, "\n")}", "\n[")
-  Array.filterMap(Array.slice(pieces, 1, Array.length(pieces)), (piece) ->
-    Functor.map(String.splitOnce(piece, "]"), ((name, rest)) ->
-      _Section(name, fields = Array.filterMap(String.lines(rest), _field))
+  lines = text.lines().map(String.trim)
+  pieces = "\n${String.join(lines, "\n")}".split("\n[")
+  pieces
+    .slice(1, pieces.length())
+    .filterMap((piece) ->
+      piece
+        .splitOnce("]")
+        .map(((name, rest)) -> _Section(name, fields = rest.lines().filterMap(_field)))
     )
-  )
 }
 
 Option<(String, String)> _field(String line) {
-  Functor.map(String.splitOnce(line, "="), ((name, value)) ->
-    (String.trim(name), String.trim(value))
-  )
+  line.splitOnce("=").map(((name, value)) -> (name.trim(), value.trim()))
 }
 
 a _required[Fail<ConfigError>](_Section section, String name, Option<a> fn(String) read) {
-  orFail(_optional(section, name, read), Missing(field = name))
+  section._optional(name, read).orFail(Missing(field = name))
 }
 
 Option<a> _optional[Fail<ConfigError>](_Section section, String name, Option<a> fn(String) read) {
-  Functor.map(Array.last(_values(section, name)), (value) ->
-    orFail(read(value), Malformed(field = name))
-  )
+  section._values(name).last().map((value) -> read(value).orFail(Malformed(field = name)))
 }
 
 Array<a> _list[Fail<ConfigError>](_Section section, String name, Option<a> fn(String) read) {
-  parts = Monad.flatMap(_values(section, name), (value) -> String.split(value, ","))
-  written = Array.filter(Functor.map(parts, String.trim), (part) -> !String.isEmpty(part))
-  Functor.map(written, (part) -> orFail(read(part), Malformed(field = name)))
+  parts = section._values(name).flatMap((value) -> value.split(","))
+  written = parts.map(String.trim).filter((part) -> !part.isEmpty())
+  written.map((part) -> read(part).orFail(Malformed(field = name)))
 }
 
 Array<String> _values(_Section section, String name) {
-  Array.filterMap(section.fields, (field) -> match field {
+  section.fields.filterMap((field) -> match field {
     (label, value) if label == name -> Some(value),
     else -> None
   })
 }
 
 Option<UInt16> _number(String text) {
-  Monad.flatMap(Int.parse(text), UInt16.fromInt)
+  Int.parse(text).flatMap(UInt16.fromInt)
 }

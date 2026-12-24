@@ -49,17 +49,17 @@ itDecidesWhatTheRulesSay[Test, Go]() {
 // What the rules say of a packet that gives its length rightly, and that a packet of the edge, whose
 // address is at `edgeAt`, has a whole TCP header. They are about IPv4 alone.
 Bool rulesAllow(Rule rule, Bytes packet, Int edgeAt) {
-  length = Bytes.length(packet)
-  first = Int.fromUInt8(getOr(Bytes.get(packet, 0), 0))
+  length = packet.length()
+  first = Int.fromUInt8(packet.get(0).getOr(0))
   headerLength = first % 16 * 4
   honest = if length < 4 {
     packet
   } else {
-    Bytes.slice(packet, 0, 2) ++
+    packet.slice(0, 2) ++
       Bytes.fromArray(EdgeFilterTest.twoBytes(length)) ++
-      Bytes.slice(packet, 4, length)
+      packet.slice(4, length)
   }
-  isOfEdge = Bytes.slice(packet, edgeAt, edgeAt + 4) == Ip.toBytes(EdgeFilterTest.edge)
+  isOfEdge = packet.slice(edgeAt, edgeAt + 4) == EdgeFilterTest.edge.toBytes()
   isWhole = headerLength >= 20 && length >= headerLength + 20
   first / 16 != 4 ||
     length >= edgeAt + 4 && EdgeFilterTest.passes(rule, honest) && (!isOfEdge || isWhole)
@@ -69,13 +69,13 @@ whatIsCutShortDoesNotPass[Test, Go]() {
   answer =
     EdgeFilterTest.tcp(EdgeFilterTest.edge, 7400, EdgeFilterTest.device, 51000, EdgeFilterTest.ack)
   Test.assert(allows(Filter.mayArrive, answer))
-  Foldable.forEach(Array.range(1, 40), (length) ->
-    Test.assert(!allows(Filter.mayArrive, Bytes.slice(answer, 0, length)))
+  Array.range(1, 40).forEach((length) ->
+    Test.assert(!allows(Filter.mayArrive, answer.slice(0, length)))
   )
 }
 
 whatIsNotIPv4Passes[Test, Go]() {
-  Foldable.forEach([[], [0x60, 0], [0x00]], (bytes) -> {
+  [[], [0x60, 0], [0x00]].forEach((bytes) -> {
     Test.assert(allows(Filter.mayArrive, Bytes.fromArray(bytes)))
     Test.assert(allows(Filter.mayLeave, Bytes.fromArray(bytes)))
   })
@@ -99,10 +99,7 @@ Bytes changed(Bytes packet, Sample sample) {
     else -> other
   }
   headed = match sample.options % 8 {
-    1 ->
-      over(Bytes.slice(part, 0, 20), 0, [0x46]) ++
-      Bytes.fromArray([1, 1, 1, 0]) ++
-      Bytes.slice(part, 20, 40),
+    1 -> over(part.slice(0, 20), 0, [0x46]) ++ Bytes.fromArray([1, 1, 1, 0]) ++ part.slice(20, 40),
     // A header too short to be one, with a port that passes where the ports would then be.
     2 -> over(over(part, 0, [0x41]), 4, [0, 22]),
     3 -> over(over(part, 0, [0x42]), 10, [0, 22]),
@@ -113,20 +110,17 @@ Bytes changed(Bytes packet, Sample sample) {
   } else {
     headed
   }
-  if sample.cutAt % 5 == 1 { Bytes.slice(damaged, 0, sample.cutAt % 45) } else { damaged }
+  if sample.cutAt % 5 == 1 { damaged.slice(0, sample.cutAt % 45) } else { damaged }
 }
 
 // The packet with these bytes from there on, as long as before.
 Bytes over(Bytes packet, Int at, Array<Byte> bytes) {
-  length = Bytes.length(packet)
-  whole =
-    Bytes.slice(packet, 0, at) ++
-    Bytes.fromArray(bytes) ++
-    Bytes.slice(packet, at + Array.length(bytes), length)
-  Bytes.slice(whole, 0, length)
+  length = packet.length()
+  whole = packet.slice(0, at) ++ Bytes.fromArray(bytes) ++ packet.slice(at + bytes.length(), length)
+  whole.slice(0, length)
 }
 
-Edge edge = match Filter.parse(Ip.format(EdgeFilterTest.edge)) {
+Edge edge = match Filter.parse(EdgeFilterTest.edge.format()) {
   Some(edge) -> edge,
   None -> unreachable("the edge has an address")
 }

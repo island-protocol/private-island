@@ -23,7 +23,7 @@ ask[State<Home>, Log](String reason, Instant now) {
 look[Deciding](Instant now) {
   home = State.get()
   if home.askAt <= now && !Beside.isBusy(home, AskingAddress) {
-    State.update((before) -> Home(...before, askAt = Time.add(now, backstop)))
+    State.update((before) -> Home(...before, askAt = now.add(backstop)))
     Beside.begin(AskingAddress, () -> Outside.publicAddresses(), _hear)
   }
 }
@@ -32,14 +32,14 @@ look[Deciding](Instant now) {
 _hear[State<Home>, Log](Array<Option<Ip>> answers, Instant now) {
   home = State.get()
   match answers {
-    [Some(ip), ...others] if Foldable.all(others, (other) -> other == Some(ip)) -> {
+    [Some(ip), ...others] if others.all((other) -> other == Some(ip)) -> {
       publicAddress = Some(Endpoint(ip, port = home.settings.publicPort))
       if publicAddress != home.publicAddress { Log.info("the hub's public address changed", []) }
       State.update((before) -> Home(...before, publicAddress))
     },
     else -> {
       Log.info("the hub's public address is still unknown; asking again in ${retry}", [])
-      askAt = Ord.min(home.askAt, Time.add(now, retry))
+      askAt = home.askAt.min(now.add(retry))
       State.update((before) -> Home(...before, askAt))
     }
   }

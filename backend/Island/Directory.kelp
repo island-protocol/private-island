@@ -55,22 +55,22 @@ Directory shownTo(Reader reader, Directory directory) {
 /// Whether the reader should be sent the directory of now, given the one it was sent last. A
 /// handshake is news only when it brings a link to life, and its absence when it ends one.
 Bool isNews(Reader reader, Directory last, Directory current) {
-  _told(reader, last) != _told(reader, current)
+  reader._told(last) != reader._told(current)
 }
 
 /// Whether a device still goes by the directory.
 Bool isCurrent(Directory directory, Instant now) {
-  now < Time.add(directory.issued, lifetime) && directory.issued < Time.add(now, lifetime)
+  now < directory.issued.add(lifetime) && directory.issued < now.add(lifetime)
 }
 
 // What matters of a directory: without its time, and with only which links were alive then.
 Directory _told(Reader reader, Directory directory) {
   Reader(publicKey, hub, limited) = reader
   heard = Limited.visibleTo(publicKey, limited, hub, directory.heard, (one) -> one.publicKey)
-  alive = Array.filter(heard, (one) -> Links.isFresh(one.handshake, directory.issued))
+  alive = heard.filter((one) -> Links.isFresh(one.handshake, directory.issued))
   Directory(
-    ...shownTo(reader, directory),
+    ...reader.shownTo(directory),
     issued = Time.fromUnix(0),
-    heard = Functor.map(alive, (one) -> Heard(...one, handshake = None))
+    heard = alive.map((one) -> Heard(...one, handshake = None))
   )
 }

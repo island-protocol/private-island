@@ -24,19 +24,19 @@ Duration resting = Time.minutes(2)
 /// The ladder to a neighbour for a device that holds the addresses `own`, `None` when there is
 /// nothing to try. `seen` is where home sees the neighbour, `reported` what it said of itself.
 Option<Ladder> to(Array<Ip> own, Option<Endpoint> seen, Array<Endpoint> reported) {
-  public = Monad.flatMap(seen, (endpoint) -> Candidates.usableSighting(endpoint, reported))
+  public = seen.flatMap((endpoint) -> Candidates.usableSighting(endpoint, reported))
   // An address the device holds itself, such as a container bridge's, leads back to it.
-  theirs = Array.filter(reported, (candidate) -> !Array.contains(own, candidate.ip))
-  isClose = (Endpoint candidate) -> Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip))
-  close = Array.filter(theirs, isClose)
-  far = Array.filter(theirs, (candidate) -> !isClose(candidate))
+  theirs = reported.filter((candidate) -> !own.contains(candidate.ip))
+  isClose = (Endpoint candidate) -> own.any((ip) -> Candidates.isNear(ip, candidate.ip))
+  close = theirs.filter(isClose)
+  far = theirs.filter((candidate) -> !isClose(candidate))
   between = match public {
     Some(endpoint) -> [endpoint],
     None -> []
   }
-  rungs = Set.toArray(Set.fromArray(close ++ between ++ far))
+  rungs = Set.fromArray(close ++ between ++ far).toArray()
   match rungs {
-    [first, ...] -> Some(Ladder(rungs, rest = getOr(public, first))),
+    [first, ...] -> Some(Ladder(rungs, rest = public.getOr(first))),
     [] -> None
   }
 }
@@ -49,20 +49,20 @@ Trial start(Ladder ladder, Instant now) {
 /// another ladder.
 Trial climb(Trial trial, Ladder ladder, Instant now) {
   if trial.ladder != ladder {
-    start(ladder, now)
-  } else if now < deadline(trial) {
+    ladder.start(now)
+  } else if now < trial.deadline() {
     trial
   } else {
     match trial.left {
       [_, ...left] -> Trial(ladder, left, since = now),
-      [] -> start(ladder, now)
+      [] -> ladder.start(now)
     }
   }
 }
 
 /// When the search moves on by itself.
 Instant deadline(Trial trial) {
-  Time.add(trial.since, if Array.isEmpty(trial.left) { resting } else { perRung })
+  trial.since.add(if trial.left.isEmpty() { resting } else { perRung })
 }
 
 /// Where to look for the neighbour now.

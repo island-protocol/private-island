@@ -13,7 +13,7 @@ type Packet(Go.Bytes buffer, Int start, Int end)
 
 /// The bytes from a place in the buffer to its end.
 Packet from[Go](Go.Bytes buffer, Int start) {
-  Packet(buffer, start, end = Go.bytesLength(buffer))
+  Packet(buffer, start, end = buffer.bytesLength())
 }
 
 Int length(Packet packet) {
@@ -22,18 +22,18 @@ Int length(Packet packet) {
 
 /// Whether it says so in its first byte. An empty packet says nothing.
 Bool isV4[Go](Packet packet) {
-  byte(packet, 0) / 16 == 4
+  packet.byte(0) / 16 == 4
 }
 
 /// A byte of the packet, `None` past its end.
 Option<Byte> byteAt[Go](Packet packet, Int at) {
-  if at < length(packet) { Go.bytesGet(packet.buffer, packet.start + at) } else { None }
+  if at < packet.length() { packet.buffer.bytesGet(packet.start + at) } else { None }
 }
 
 /// A byte of the packet as a number. Past its end that is 0, so whoever reads looks at the length
 /// too, before or after.
 Int byte[Go](Packet packet, Int at) {
-  match byteAt(packet, at) {
+  match packet.byteAt(at) {
     Some(value) -> Int.fromUInt8(value),
     None -> 0
   }
@@ -41,51 +41,49 @@ Int byte[Go](Packet packet, Int at) {
 
 /// The number that two bytes make, such as a port. As everywhere here, the highest comes first.
 Int pair[Go](Packet packet, Int at) {
-  byte(packet, at) * 0x100 + byte(packet, at + 1)
+  packet.byte(at) * 0x100 + packet.byte(at + 1)
 }
 
 /// Where the header ends. It has at least 20 bytes in a packet that is one.
 Int headerLength[Go](Packet packet) {
-  Bits.and(byte(packet, 0), 0x0F) * 4
+  packet.byte(0).and(0x0F) * 4
 }
 
 /// The length the packet gives itself.
 Int statedLength[Go](Packet packet) {
-  pair(packet, 2)
+  packet.pair(2)
 }
 
 /// Where this fragment belongs in the whole, 0 for the first and for a packet in one piece.
 Int fragmentOffset[Go](Packet packet) {
-  Bits.and(pair(packet, 6), 0x1FFF)
+  packet.pair(6).and(0x1FFF)
 }
 
 /// Whether the packet is all there is, and not a fragment.
 Bool isWhole[Go](Packet packet) {
-  Bits.and(pair(packet, 6), 0x3FFF) == 0
+  packet.pair(6).and(0x3FFF) == 0
 }
 
 Int protocol[Go](Packet packet) {
-  byte(packet, 9)
+  packet.byte(9)
 }
 
 /// The address it comes from, as a number.
 Int source[Go](Packet packet) {
-  pair(packet, 12) * 0x10000 + pair(packet, 14)
+  packet.pair(12) * 0x10000 + packet.pair(14)
 }
 
 /// The address it goes to, as a number.
 Int destination[Go](Packet packet) {
-  pair(packet, 16) * 0x10000 + pair(packet, 18)
+  packet.pair(16) * 0x10000 + packet.pair(18)
 }
 
 /// An IPv4 address as `source` and `destination` give it.
 Int addressNumber(Ip address) {
-  Foldable.fold(Bytes.toArray(Ip.toBytes(address)), 0, (number, byte) ->
-    number * 256 + Int.fromUInt8(byte)
-  )
+  address.toBytes().toArray().fold(0, (number, byte) -> number * 256 + Int.fromUInt8(byte))
 }
 
 /// A copy of the bytes from one place in the packet up to another.
 Bytes bytes[Go](Packet packet, Int from, Int to) {
-  Bytes.fromArray(Functor.map(Array.range(from, to), (at) -> Num.fromInt(byte(packet, at))))
+  Bytes.fromArray(Array.range(from, to).map((at) -> Num.fromInt(packet.byte(at))))
 }

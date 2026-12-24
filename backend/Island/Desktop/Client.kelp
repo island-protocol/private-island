@@ -54,11 +54,11 @@ a _connected[Go, Async, Fail<Trouble>](
 
 // When the helper is gone, there is no answer either.
 _ask[Go, Async](Connection helper, String request) {
-  LocalSocket.send(helper, Message.framed(Bytes.fromString(request)))
+  helper.send(Message.framed(Bytes.fromString(request)))
 }
 
 Option<String> _heard[Go, Async](Connection helper) {
-  Monad.flatMap(Message.receive(helper), String.fromBytes)
+  Message.receive(helper).flatMap(String.fromBytes)
 }
 
 Option<String> _kindOf(String reply) {

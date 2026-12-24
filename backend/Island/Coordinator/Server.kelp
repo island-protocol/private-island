@@ -45,8 +45,8 @@ run[Go, Async, Sqlite, WireGuard, Deployment, Secrets, Clock, Random, Log, Fail<
 
 String errorMessage(ServerError error) {
   match error {
-    NotStored(reason) -> "the database: ${Sqlite.errorMessage(reason)}",
-    NotServed(reason) -> "the coordinator cannot serve: ${Rpc.errorMessage(reason)}"
+    NotStored(reason) -> "the database: ${reason.errorMessage()}",
+    NotServed(reason) -> "the coordinator cannot serve: ${reason.errorMessage()}"
   }
 }
 

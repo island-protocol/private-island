@@ -39,7 +39,7 @@ type Event =
   Event event
 ) {
   (((), told), after) = runState(helper, () -> runState([], () ->
-    match _follow(event, interface, now) {
+    match event._follow(interface, now) {
       Callers.tell(ticket, delivery) -> State.update((all) -> all ++ [(ticket, delivery)])
     }
   ))
@@ -67,8 +67,8 @@ _follow[State<Helper>, Callers, Files, Secrets, Log](
     Located(ticket, tunnel, places) -> Tunnels.located(ticket, tunnel, places, now),
     Confirmed(ticket, user, message, answer) ->
       Callers.tell(ticket, Answer(Keys.signConfirmed(user, message, answer))),
-    Left(ticket) -> if Map.contains(State.get().watchers, ticket) {
-      State.update((before) -> Helper(...before, watchers = Map.remove(before.watchers, ticket)))
+    Left(ticket) -> if State.get().watchers.contains(ticket) {
+      State.update((before) -> Helper(...before, watchers = before.watchers.remove(ticket)))
       _hear(now)
     },
     Worked(result) -> Tunnels.worked(result, now)
@@ -104,7 +104,7 @@ _answer[State<Helper>, Callers, Files, Secrets, Log](
     Wanted -> Some(Reply.Wanted(on = Kept.isOn(user))),
     SetWanted(on) -> Some(Tunnels.choose(user, on, now)),
     Log(category, message, error) -> {
-      kind = if getOr(error, False) { Failure } else { Information }
+      kind = if error.getOr(False) { Failure } else { Information }
       Diary.fromApp(user, category, kind, message, now)
       Some(Reply.Done)
     },
@@ -150,9 +150,9 @@ _hear[State<Helper>](Instant now) {
 _keepTime[State<Helper>](Instant now) {
   State.update((helper) -> Helper(
     ...helper,
-    heard = Ord.min(helper.heard, now),
-    agesLogged = Ord.min(helper.agesLogged, now),
-    startAgain = Ord.min(helper.startAgain, Time.add(now, Tunnels.patience)),
-    switchAgain = Ord.min(helper.switchAgain, Time.add(now, Tunnels.patience))
+    heard = helper.heard.min(now),
+    agesLogged = helper.agesLogged.min(now),
+    startAgain = helper.startAgain.min(now.add(Tunnels.patience)),
+    switchAgain = helper.switchAgain.min(now.add(Tunnels.patience))
   ))
 }

@@ -6,7 +6,6 @@
 
 import Island.Ssh.Ledger (Ledger)
 import Island.SshIdentity (Holder, Issued, Standing)
-import Island.Name
 import Island.Wire (CertificateKind)
 import Lib.Ip (Endpoint)
 import Lib.Ssh (Kind, PublicKey)
@@ -37,14 +36,14 @@ type Order(
 ) {
   match (holderAt(holders, from), _kindOf(request.kind), Ssh.parse(request.publicKey)) {
     (Some(holder), Some(kind), Some(key)) if holder.standing == Device || from.port < 1024 ->
-      match SshIdentity.principals(holder, kind, domain) {
+      match holder.principals(kind, domain) {
         Some(principals) -> {
-          serial = Ledger.nextSerial(ledger)
+          serial = ledger.nextSerial()
           (validFrom, validUntil) = SshIdentity.validity(now)
           issued = Issued(serial, holder = holder.key, kind, principals, validUntil)
-          id = "${Name.formatLabel(holder.name)}/${serial}"
+          id = "${holder.name.formatLabel()}/${serial}"
           order = Order(serial, key, kind, principals, id, validFrom, validUntil)
-          (Some(order), Ledger.enter(ledger, issued, now))
+          (Some(order), ledger.enter(issued, now))
         },
         None -> (None, ledger)
       },
@@ -55,7 +54,7 @@ type Order(
 /// Who calls, `None` for whom the island certifies as nobody. Such a caller does not get the
 /// revocation list either.
 Option<Holder> holderAt(Array<Holder> holders, Endpoint from) {
-  Foldable.find(holders, (holder) -> holder.address == from.ip)
+  holders.find((holder) -> holder.address == from.ip)
 }
 
 Option<Kind> _kindOf(CertificateKind kind) {

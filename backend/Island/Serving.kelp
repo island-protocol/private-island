@@ -36,13 +36,13 @@ serve[Go, Async, Fail<RpcError>, r](
 ) {
   letters = Chan.make(64)
   _ = runState(0, () -> Task.scope(() -> {
-    Foldable.forEach(servers, ((listen, methods)) -> {
-      routes = Functor.map(methods, (method) -> _route(letters, method))
+    servers.forEach(((listen, methods)) -> {
+      routes = methods.map((method) -> _route(letters, method))
       Task.start(() -> Server.serve(listen, Server.usual, routes, (_) -> Task.forever()))
     })
-    Task.start(() -> _everySecond(() -> Chan.send(letters, _Look)))
-    Foldable.forEach(sources, (source) -> {
-      send = (e event) -> Chan.send(letters, _Letter(event = Happened(event), from = None))
+    Task.start(() -> _everySecond(() -> letters.send(_Look)))
+    sources.forEach((source) -> {
+      send = (e event) -> letters.send(_Letter(event = Happened(event), from = None))
       Task.start(() -> source(send))
     })
     using(() -> letters, Chan.close, (_) -> _own(letters, state, Empty.empty(), follow, look))
@@ -69,20 +69,20 @@ _own[Go, Async, r](
   (Array<Told>, s) fn[Go, Async, r](s, Event<e, m>) follow,
   (Array<Told>, s) fn[Go, Async, r](s) look
 ) {
-  match Chan.receive(letters) {
+  match letters.receive() {
     None -> (),
     Some(letter) -> {
       open = match letter {
-        _Letter(from = Some((ticket, mailbox)), ...) -> Map.insert(mailboxes, ticket, mailbox),
-        _Letter(event = Left(ticket), ...) -> Map.remove(mailboxes, ticket),
+        _Letter(from = Some((ticket, mailbox)), ...) -> mailboxes.insert(ticket, mailbox),
+        _Letter(event = Left(ticket), ...) -> mailboxes.remove(ticket),
         else -> mailboxes
       }
       (told, after) = match letter {
         _Letter(event, ...) -> follow(state, event),
         _Look -> look(state)
       }
-      Foldable.forEach(told, ((ticket, delivery)) -> match Map.get(open, ticket) {
-        Some(mailbox) -> Chan.send(mailbox, delivery),
+      told.forEach(((ticket, delivery)) -> match open.get(ticket) {
+        Some(mailbox) -> mailbox.send(delivery),
         None -> ()
       })
       _own(letters, after, open, follow, look)
@@ -94,14 +94,14 @@ Route<[State<Int>]> _route(Chan<_Letter<e, Method<i, t, q>>> letters, Method<i, 
   called = (Server.Call call, Bytes request) -> {
     origin = match call.caller {
       Server.Remote(from) ->
-        Network(from, proof = getOr(Http.valueOf(call, EdgeLink.headers.islandCall), "")),
+        Network(from, proof = Http.valueOf(call, EdgeLink.headers.islandCall).getOr("")),
       Server.Local -> OwnSocket
     }
     (Ticket ticket) -> Called(ticket, origin, method, request)
   }
   match method.kind {
     Once(route) -> route((call, request) ->
-      _withMailbox(letters, called(call, request), (_, mailbox) -> match Chan.receive(mailbox) {
+      _withMailbox(letters, called(call, request), (_, mailbox) -> match mailbox.receive() {
         Some(Answered(Ok(bytes))) -> bytes,
         Some(Answered(Err(refusal))) -> fail(refusal),
         else -> fail(RpcError(status = Unavailable, message = "the server is stopping"))
@@ -122,10 +122,10 @@ _passOn[Go, Async, Fail<RpcError>](
   _Mailbox mailbox,
   fn[Go, Async, Fail<RpcError>](Bytes) send
 ) {
-  match Chan.receive(mailbox) {
+  match mailbox.receive() {
     Some(More(bytes)) -> {
       send(bytes)
-      Chan.send(letters, _Letter(event = Taken(ticket), from = None))
+      letters.send(_Letter(event = Taken(ticket), from = None))
       _passOn(letters, ticket, mailbox, send)
     },
     Some(Answered(Err(refusal))) -> fail(refusal),
@@ -143,8 +143,8 @@ b _withMailbox[Async, State<Int>, r](
   ticket = Ticket(State.modify((next) -> (next, next + 1)))
   mailbox = Chan.make(2)
   using(
-    () -> Chan.send(letters, _Letter(event = about(ticket), from = Some((ticket, mailbox)))),
-    (_) -> Chan.send(letters, _Letter(event = Left(ticket), from = None)),
+    () -> letters.send(_Letter(event = about(ticket), from = Some((ticket, mailbox)))),
+    (_) -> letters.send(_Letter(event = Left(ticket), from = None)),
     (_) -> action(ticket, mailbox)
   )
 }

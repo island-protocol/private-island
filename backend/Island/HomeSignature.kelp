@@ -3,8 +3,6 @@
 
 import Island.LockKey (Signature)
 import Island.Network (DirectoryKey)
-import Lib.Ed25519
-import Lib.MlDsa
 import Std.Bytes (Bytes)
 
 type HomeSignature(Bytes ed25519, Bytes mlDsa)
@@ -16,6 +14,5 @@ HomeSignature of(Signature signature) {
 
 /// Whether home signed the message.
 Bool isSigned(DirectoryKey home, Bytes message, HomeSignature signature) {
-  Ed25519.isSigned(home.ed25519, message, signature.ed25519) &&
-    MlDsa.isSigned(home.mlDsa, message, signature.mlDsa)
+  home.ed25519.isSigned(message, signature.ed25519) && home.mlDsa.isSigned(message, signature.mlDsa)
 }

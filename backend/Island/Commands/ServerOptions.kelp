@@ -43,7 +43,7 @@ instance FromFlag<ServerOptions> {
   form(_) {
     Flags.described((server) -> (
       ...server,
-      interface = Flags.about("The WireGuard interface") |> Flags.or(Interface.usual),
+      interface = Flags.about("The WireGuard interface").or(Interface.usual),
       hubAddress = Flags.about("The hub's island address"),
       edgeAddress = Flags.about("The edge's island address"),
       edgeKey = Flags.about("The edge's WireGuard public key"),
@@ -52,11 +52,11 @@ instance FromFlag<ServerOptions> {
       poolFirst = Flags.about("The first address given to devices"),
       poolLast = Flags.about("The last address given to devices"),
       lockKeys = Flags.of("FOLDER", "A trusted lock key, as lock-keygen made it"),
-      minRosterVersion = Flags.about("The lowest version of a roster to accept") |> Flags.or(0),
+      minRosterVersion = Flags.about("The lowest version of a roster to accept").or(0),
       rosterDigest = Flags.about("The SHA-256 of the first roster to accept, in hexadecimal"),
       tunnelAddress =
         Flags.about("Bring up the WireGuard interface with this address; else the host does"),
-      listenPort = Flags.about("The interface's WireGuard port") |> Flags.or(51820),
+      listenPort = Flags.about("The interface's WireGuard port").or(51820),
       peers = Flags.about("A peer the host declares, set when the interface lacks it"),
       runtime = Flags.about("Install until the next boot only")
     ))
@@ -71,7 +71,7 @@ type PeerOption(OwnPeer)
 
 instance FromFlag<MachineOption> {
   form(name) {
-    Flags.one(name, "ADDRESS=PUBLICKEY", (text) -> match String.splitOnce(text, "=") {
+    Flags.one(name, "ADDRESS=PUBLICKEY", (text) -> match text.splitOnce("=") {
       Some((address, key)) -> match (Ip.parse(address), X25519.parse(key)) {
         (Some(ip), Some(publicKey)) -> Some(MachineOption(address = ip, publicKey)),
         else -> None
@@ -103,17 +103,17 @@ Settled settle[Operator, Go, Fail<Trouble>](ServerOptions options) {
       first = Install.needed("pool-first", options.poolFirst),
       last = Install.needed("pool-last", options.poolLast)
     ),
-    lockKeys = Functor.map(options.lockKeys, (folder) -> LockFolder.read(folder, Device)),
+    lockKeys = options.lockKeys.map((folder) -> LockFolder.read(folder, Device)),
     minRosterVersion = Some(options.minRosterVersion),
     rosterDigest = options.rosterDigest,
-    tunnel = Functor.map(options.tunnelAddress, (address) -> {
+    tunnel = options.tunnelAddress.map((address) -> {
       Operator.say("public key ${Install.publicKeyOf(options.privateKeyFile)}")
       OwnTunnel(
         privateKeyFile = options.privateKeyFile,
         listenPort = options.listenPort,
-        address = Ip.address(address),
-        prefix = Ip.bits(address),
-        peers = Functor.map(options.peers, (option) -> {
+        address = address.address(),
+        prefix = address.bits(),
+        peers = options.peers.map((option) -> {
           PeerOption(peer) = option
           peer
         })
@@ -123,13 +123,13 @@ Settled settle[Operator, Go, Fail<Trouble>](ServerOptions options) {
 }
 
 Option<PeerOption> _peer(String text) {
-  parts = Traversable.traverse(String.split(text, ","), (part) -> String.splitOnce(part, "="))
+  parts = text.split(",").traverse((part) -> part.splitOnce("="))
   known = ["key", "allowed", "endpoint", "psk", "keepalive"]
-  Monad.flatMap(parts, (given) -> {
+  parts.flatMap((given) -> {
     all = (String name) ->
-      Array.filterMap(given, ((label, value)) -> if label == name { Some(value) } else { None })
-    isKnown = Foldable.all(given, ((label, _)) -> Array.contains(known, label))
-    allowed = Traversable.traverse(all("allowed"), Ip.parsePrefix)
+      given.filterMap(((label, value)) -> if label == name { Some(value) } else { None })
+    isKnown = given.all(((label, _)) -> known.contains(label))
+    allowed = all("allowed").traverse(Ip.parsePrefix)
     match (all("key"), allowed, _atMostOne(all("endpoint"), Destination.parse)) {
       ([key], Some(allowedIps), Some(endpoint)) if isKnown -> match (
         X25519.parse(key),
@@ -150,7 +150,7 @@ Option<PeerOption> _peer(String text) {
 Option<Option<a>> _atMostOne(Array<String> values, Option<a> fn(String) parse) {
   match values {
     [] -> Some(None),
-    [only] -> Functor.map(parse(only), Some),
+    [only] -> parse(only).map(Some),
     else -> None
   }
 }

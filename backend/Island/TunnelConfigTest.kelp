@@ -4,7 +4,6 @@ import Island.Destination (Destination)
 import Island.TestKeys
 import Island.TunnelConfig (ConfigError, TunnelConfig, TunnelPeer)
 import Lib.Ip
-import Lib.Key
 import Lib.X25519
 import Std.String
 import Std.Test
@@ -20,7 +19,7 @@ theAppsConfigurationIsRead[Test]() {
   edge = TunnelPeer(
     publicKey = TestKeys.publicKey(2),
     presharedKey = None,
-    allowed = [Ip.alone(TestKeys.ip(3))],
+    allowed = [TestKeys.ip(3).alone()],
     endpoint = None,
     keepalive = None
   )
@@ -35,7 +34,7 @@ theAppsConfigurationIsRead[Test]() {
 }
 
 spacingCommentsAndUnknownFieldsDoNotMatter[Test]() {
-  loose = "# made by hand\n" ++ String.replace(written, " = ", "=") ++ "\n  MTU = 1280\n"
+  loose = "# made by hand\n" ++ written.replace(" = ", "=") ++ "\n  MTU = 1280\n"
   Test.assertEqual(read(written), read(loose))
 }
 
@@ -48,7 +47,7 @@ whatIsWrongIsNamedWithoutItsValue[Test]() {
 }
 
 aDefaultRouteIsRefused[Test]() {
-  Test.assertEqual(Err(DefaultRoute), read(String.replace(written, "10.20.0.3/32", "0.0.0.0/0")))
+  Test.assertEqual(Err(DefaultRoute), read(written.replace("10.20.0.3/32", "0.0.0.0/0")))
 }
 
 Result<ConfigError, TunnelConfig> read(String text) {
@@ -65,7 +64,7 @@ String written = """
 
   [Peer]
   PublicKey = ${TestKeys.publicKey(1)}
-  PresharedKey = ${expose(Key.format(TestKeys.sharedKey(9)))}
+  PresharedKey = ${TestKeys.sharedKey(9).format().expose()}
   AllowedIPs = 10.20.0.0/24
   Endpoint = 192.0.2.1:51820
   PersistentKeepalive = 25

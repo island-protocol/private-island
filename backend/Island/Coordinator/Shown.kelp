@@ -5,17 +5,11 @@ import Island.Coordinator.Edge (Audience, Edge)
 import Island.Coordinator.Relay
 import Island.Coordinator.Rosters
 import Island.Limited
-import Island.Name
-import Island.Streams
 import Island.Wire
-import Lib.Ip
 import Lib.Protobuf
 import Lib.X25519 (PublicKey)
-import Std.Array
 import Std.Bytes (Bytes)
 import Std.Int
-import Std.Map
-import Std.SortedMap
 import Std.Time (Instant)
 
 /// Keeps what home says of where everybody is, for the members' streams.
@@ -27,8 +21,7 @@ Wire.PublishResponse publish[State<Edge>](Wire.PublishRequest request) {
 /// Sends every audience what is news to it.
 show[State<Edge>, Callers](Instant now) {
   edge = State.get()
-  streams = Streams.show(
-    edge.streams,
+  streams = edge.streams.show(
     now,
     (audience) -> _messageFor(edge, audience),
     (_, last, current) -> last != current,
@@ -41,30 +34,32 @@ show[State<Edge>, Callers](Instant now) {
 Option<Bytes> _messageFor(Edge edge, Audience audience) {
   match audience {
     ToHome -> Some(Protobuf.encode(_peers(edge))),
-    AboutHome(_) -> Functor.map(_home(edge), Protobuf.encode),
+    AboutHome(_) -> _home(edge).map(Protobuf.encode),
     AboutNeighbours(publicKey) -> Some(Protobuf.encode(_neighbours(edge, publicKey)))
   }
 }
 
 Option<Wire.WatchHubResponse> _home(Edge edge) {
-  Functor.map(edge.home, ((endpoint, since)) -> Wire.WatchHubResponse(
-    host = Ip.format(endpoint.ip),
+  edge.home.map(((endpoint, since)) -> Wire.WatchHubResponse(
+    host = endpoint.ip.format(),
     port = Num.fromInt(Int.fromUInt16(endpoint.port)),
-    observedUnix = Time.toUnix(since)
+    observedUnix = since.toUnix()
   ))
 }
 
 Wire.WatchPeersResponse _peers(Edge edge) {
   Wire.WatchPeersResponse(
-    peers = Functor.map(Edge.members(edge), (member) -> Wire.Peer(
-      publicKey = X25519.format(member.publicKey),
-      address = Ip.format(member.address),
-      presharedKey = "",
-      name = Name.formatLabel(Name.labelOf(member.name))
-    )),
+    peers = edge
+      .members()
+      .map((member) -> Wire.Peer(
+        publicKey = member.publicKey.format(),
+        address = member.address.format(),
+        presharedKey = "",
+        name = member.name.labelOf().formatLabel()
+      )),
     roster = Rosters.inForce(edge),
     offers = Relay.offersFor(edge, edge.settings.hubKey),
-    earliest = match SortedMap.first(edge.rosters) {
+    earliest = match edge.rosters.first() {
       Some((version, _)) -> version,
       None -> 0
     },
@@ -74,22 +69,21 @@ Wire.WatchPeersResponse _peers(Edge edge) {
 
 // A device that waits is told of nobody, and a limited one of no neighbour.
 Wire.WatchMembersResponse _neighbours(Edge edge, PublicKey reader) {
-  if Edge.isMember(edge, reader) {
-    others = Array.filter(Edge.members(edge), (member) -> member.publicKey != reader)
+  if edge.isMember(reader) {
+    others = edge.members().filter((member) -> member.publicKey != reader)
     visible =
-      Limited.visibleTo(reader, Edge.limitedKeys(edge), edge.settings.hubKey, others, (member) ->
+      Limited.visibleTo(reader, edge.limitedKeys(), edge.settings.hubKey, others, (member) ->
         member.publicKey
       )
     Wire.WatchMembersResponse(
-      neighbours = Functor.map(visible, (member) -> {
-        seen = Map.get(edge.sightings, member.publicKey)
+      neighbours = visible.map((member) -> {
+        seen = edge.sightings.get(member.publicKey)
         Wire.Neighbour(
-          name = Name.formatLabel(Name.labelOf(member.name)),
-          address = Ip.format(member.address),
-          publicKey = X25519.format(member.publicKey),
-          host = getOr(Functor.map(seen, (endpoint) -> Ip.format(endpoint.ip)), ""),
-          port =
-            getOr(Functor.map(seen, (endpoint) -> Num.fromInt(Int.fromUInt16(endpoint.port))), 0)
+          name = member.name.labelOf().formatLabel(),
+          address = member.address.format(),
+          publicKey = member.publicKey.format(),
+          host = seen.map((endpoint) -> endpoint.ip.format()).getOr(""),
+          port = seen.map((endpoint) -> Num.fromInt(Int.fromUInt16(endpoint.port))).getOr(0)
         )
       }),
       roster = Rosters.inForce(edge),

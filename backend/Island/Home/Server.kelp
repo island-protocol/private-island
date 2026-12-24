@@ -10,14 +10,12 @@ import Island.Home.Pairing
 import Island.Home.Peers
 import Island.Home.Served (HomeMethod)
 import Island.Home.Step (Outcome)
-import Island.Home.Store
 import Island.Interface
 import Island.Serving (Event)
 import Island.Trouble (Trouble)
 import Lib.Rpc
 import Lib.Rpc.Server (Listen)
 import Lib.WireGuard (WireGuard)
-import Std.Bytes
 import Std.Chan (Chan)
 import Std.File
 import Std.Log (Log)
@@ -35,7 +33,7 @@ run[Following, Outside](
   fn[Go, Async, Fail<Trouble>](fn[Async](Turn)) network
 ) {
   begun = Chan.make(64)
-  Trouble.withFiles(() -> Store.tell(config.places, home))
+  Trouble.withFiles(() -> config.places.tell(home))
   (_, first) = _follow(config, begun, home, Happened(Step.start))
   with Trouble.saying(Rpc.errorMessage)
   Serving.serve(
@@ -49,7 +47,7 @@ run[Following, Outside](
 
 // Each piece of work is a task of its own, so that a slow edge holds up nothing else.
 _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
-  Task.scope(() -> Chan.forEach(begun, (one) -> {
+  Task.scope(() -> begun.forEach((one) -> {
     Work(run, ...) = one
     Task.start(() -> run(give))
   }))
@@ -64,9 +62,9 @@ _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
   Event<Turn, HomeMethod> event
 ) {
   Outcome(home, told, begun = beginning) = Step.step(before, Clock.now(), event)
-  Trouble.withFiles(() -> Store.save(config.places, before, home))
+  Trouble.withFiles(() -> config.places.save(before, home))
   isInLine = Interface.change(config.interface, Peers.between(before, home))
-  Foldable.forEach(beginning, (work) -> Chan.send(begun, work))
+  beginning.forEach((work) -> begun.send(work))
   (Interface.honest(told, isInLine), Pairing.placed(before, home, Clock.now()))
 }
 
@@ -74,7 +72,7 @@ _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
   match Interface.read(config.interface) {
     Some(device) -> {
       _ = Interface.change(config.interface, Peers.repairs(before, device.peers))
-      drain = Monad.flatMap(config.drain, _madeBy)
+      drain = config.drain.flatMap(_madeBy)
       _follow(config, begun, before, Happened(Step.looked(device, drain)))
     },
     None -> ([], before)
@@ -85,7 +83,7 @@ _work[Go, Async, Outside](Chan<Work> begun, fn[Async](Turn) give) {
 Option<LogDrain> _madeBy[Go](Drain drain) {
   read = (String name) -> try(() -> File.readBytes("${drain.keys}/${name}"))
   match (read("x25519.pub"), read("kem.pub")) {
-    (Ok(x25519), Ok(kem)) if Bytes.length(x25519) == 32 && Bytes.length(kem) == 1184 ->
+    (Ok(x25519), Ok(kem)) if x25519.length() == 32 && kem.length() == 1184 ->
       Some(LogDrain(url = drain.url, x25519, kem)),
     else -> None
   }

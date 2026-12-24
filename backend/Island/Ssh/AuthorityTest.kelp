@@ -40,7 +40,7 @@ theListRevokesWhatItNames[Test, Go, Async]() {
   now = Time.runClock(() -> Clock.now())
   (first, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, now)
   (second, _) = asks(ledger, 2, 1000, CertificateKindHost, now)
-  paths = Functor.map([first, second], (ordered) -> {
+  paths = [first, second].map((ordered) -> {
     order = TestKeys.found(ordered)
     path = "${folder}/${order.serial}-cert.pub"
     File.write(path, Authority.sign("${folder}/ssh", order, []).certificate ++ "\n")
@@ -48,15 +48,15 @@ theListRevokesWhatItNames[Test, Go, Async]() {
   })
   isRevoked = (Array<UInt64> serials) -> {
     File.writeBytes("${folder}/list", Authority.list("${folder}/ssh", serials, []).krl)
-    Functor.map(paths, (path) -> Keygen.isRevoked("${folder}/list", path))
+    paths.map((path) -> Keygen.isRevoked("${folder}/list", path))
   }
-  Test.assertEqual([[False, False], [True, False]], Functor.map([[], [1]], isRevoked))
+  Test.assertEqual([[False, False], [True, False]], [[], [1]].map(isRevoked))
 }
 
 onlyRootSpeaksForAMachine[Test]() {
   isCertified = (Int number, UInt16 port, CertificateKind kind) -> {
     (ordered, _) = asks(Empty.empty(), number, port, kind, monday)
-    Functor.map(ordered, (order) -> String.join(order.principals, " "))
+    ordered.map((order) -> String.join(order.principals, " "))
   }
   Test.assertEqual(None, isCertified(2, 1024, CertificateKindUser))
   Test.assertEqual(Some("server"), isCertified(2, 1023, CertificateKindUser))
@@ -72,26 +72,26 @@ onlyRootSpeaksForAMachine[Test]() {
 noSerialIsUsedTwice[Test]() {
   serialOf = (Ledger ledger, Instant now) -> {
     (ordered, after) = asks(ledger, 20, 50000, CertificateKindUser, now)
-    (Functor.map(ordered, (order) -> order.serial), after)
+    (ordered.map((order) -> order.serial), after)
   }
   (first, one) = serialOf(Empty.empty(), monday)
   (second, two) = serialOf(one, monday)
-  (third, three) = serialOf(two, Time.add(monday, Time.hours(24 * 30)))
+  (third, three) = serialOf(two, monday.add(Time.hours(24 * 30)))
   // All have expired, and the number goes on.
-  (fourth, _) = serialOf(three, Time.add(monday, Time.hours(24 * 60)))
+  (fourth, _) = serialOf(three, monday.add(Time.hours(24 * 60)))
   Test.assertEqual([Some(1), Some(2), Some(3), Some(4)], [first, second, third, fourth])
 }
 
 whoLeavesIsRevoked[Test]() {
   (_, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, monday)
-  Test.assertEqual([], Ledger.revoked(ledger, holders, "island", monday))
-  Test.assertEqual([1], Ledger.revoked(ledger, [], "island", monday))
+  Test.assertEqual([], ledger.revoked(holders, "island", monday))
+  Test.assertEqual([1], ledger.revoked([], "island", monday))
 }
 
 theLedgerIsReadAsEarlierVersionsWroteIt[Test]() {
   (_, ledger) = asks(Empty.empty(), 20, 50000, CertificateKindUser, monday)
-  text = "[{\"serial\":1,\"holder\":\"${TestKeys.publicKey(20)}\",\"kind\":\"User\",\"principals\":[\"laptop\"],\"validBefore\":${Time.toUnix(monday) + 7 * 86400}}]"
-  Test.assertEqual(text, Ledger.format(ledger))
+  text = "[{\"serial\":1,\"holder\":\"${TestKeys.publicKey(20)}\",\"kind\":\"User\",\"principals\":[\"laptop\"],\"validBefore\":${monday.toUnix() + 7 * 86400}}]"
+  Test.assertEqual(text, ledger.format())
   Test.assert(try(() -> Ledger.parse(text)) == Ok(ledger))
 }
 
@@ -105,14 +105,12 @@ aCertificateForSomethingElseIsRefused[Test, Go, Async]() {
   signed = match try(() -> Keygen.sign("${folder}/ssh/ca", order)) {
     Commands.run(command) -> Commands.run(Command(
       ...command,
-      arguments =
-        Functor.map(command.arguments, (one) -> if one == "laptop" { "root" } else { one })
+      arguments = command.arguments.map((one) -> if one == "laptop" { "root" } else { one })
     )),
     else result -> result
   }
   match signed {
-    Err(error) ->
-      Test.assertEqual(Keygen.errorMessage(WrongCertificate), Keygen.errorMessage(error)),
+    Err(error) -> Test.assertEqual(Keygen.errorMessage(WrongCertificate), error.errorMessage()),
     Ok(_) -> Test.assert(False)
   }
 }
@@ -154,14 +152,14 @@ within[Test, Go, Async](
 ) {
   match try(() -> try(() -> withKeygen(() -> File.temporary(action)))) {
     Ok(Ok(())) -> (),
-    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Ok(Err(error)) -> unreachable(error.errorMessage()),
     Err(error) -> unreachable(Keygen.errorMessage(error))
   }
 }
 
 /// Runs programs for real. Under Nix a test finds `ssh-keygen` among its files.
 a withKeygen[Go, Async, r](a fn[Commands, r]() action) {
-  own = Functor.map(Process.variable("KELP_TEST_FILES"), (folder) -> "${folder}/ssh-keygen")
+  own = Process.variable("KELP_TEST_FILES").map((folder) -> "${folder}/ssh-keygen")
   isThere = match own {
     Some(path) -> try(() -> File.info(path) != None) == Ok(True),
     None -> False

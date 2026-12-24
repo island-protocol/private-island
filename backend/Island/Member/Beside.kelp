@@ -9,7 +9,6 @@ import Lib.Ip (Endpoint, Ip)
 import Lib.MlKem (Encapsulated)
 import Lib.Rpc (RpcError)
 import Std.Log (Log)
-import Std.Map
 import Std.Time (Instant)
 
 /// Something that happens to the device: what the owner does about it, at the moment it gets to it.
@@ -77,11 +76,9 @@ follow[State<Node>, Jobs](
 ) {
   stop(duty)
   number = State.get().lastWork + 1
-  State.update((node) ->
-    Node(...node, busy = Map.insert(node.busy, duty, number), lastWork = number)
-  )
+  State.update((node) -> Node(...node, busy = node.busy.insert(duty, number), lastWork = number))
   // Of work that was ended, a turn may still be on its way.
-  counts = (Node node) -> Map.get(node.busy, duty) == Some(number)
+  counts = (Node node) -> node.busy.get(duty) == Some(number)
   Jobs.start(
     number,
     Work((give) -> {
@@ -98,15 +95,15 @@ follow[State<Node>, Jobs](
 
 /// Ends the work with this duty. Whatever comes back from it is not heard.
 stop[State<Node>, Jobs](Duty duty) {
-  Foldable.forEach(Map.get(State.get().busy, duty), Jobs.cancel)
+  State.get().busy.get(duty).forEach(Jobs.cancel)
   _forget(duty)
 }
 
 /// Whether work with this duty is under way.
 Bool isBusy(Node node, Duty duty) {
-  Map.contains(node.busy, duty)
+  node.busy.contains(duty)
 }
 
 _forget[State<Node>](Duty duty) {
-  State.update((node) -> Node(...node, busy = Map.remove(node.busy, duty)))
+  State.update((node) -> Node(...node, busy = node.busy.remove(duty)))
 }

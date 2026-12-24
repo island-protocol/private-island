@@ -10,15 +10,16 @@ import Std.Time (Instant)
 
 nothingNewIsNoNews[Test]() {
   Test.forAll((Array<(Bool, Int)> peers) -> {
-    readings = Functor.map(Array.indexed(Array.slice(peers, 0, 6)), ((index, (hasEndpoint, ago))) ->
-      Reading(
+    readings = peers
+      .slice(0, 6)
+      .indexed()
+      .map(((index, (hasEndpoint, ago))) -> Reading(
         peer = TestKeys.publicKey(index),
         endpoint = if hasEndpoint { Some(home) } else { None },
         handshake = Some(at(-(Num.abs(ago % 1000))))
-      )
-    )
+      ))
     (_, links) = Links.read(Empty.empty(), at(0), readings)
-    (transitions, _) = Links.read(links, at(0), readings)
+    (transitions, _) = links.read(at(0), readings)
     Test.assertEqual([], transitions)
   })
 }
@@ -37,11 +38,11 @@ aLinkGoesSilentOnceAfterThreeMinutes[Test]() {
 }
 
 aNewPeerHasThreeMinutesForItsFirstHandshake[Test]() {
-  Foldable.forEach([None, Some(-5000)], (handshake) -> {
+  [None, Some(-5000)].forEach((handshake) -> {
     waiting = reading(None, handshake)
     (_, links) = Links.read(Empty.empty(), at(0), [waiting])
-    (early, still) = Links.read(links, at(179), [waiting])
-    (late, _) = Links.read(still, at(180), [waiting])
+    (early, still) = links.read(at(179), [waiting])
+    (late, _) = still.read(at(180), [waiting])
     Test.assertEqual(([], [WentSilent]), (changes(early), changes(late)))
   })
 }
@@ -73,16 +74,16 @@ aPeerWithoutItsEndpointIsForgottenOnce[Test]() {
 
 aRemovedPeerIsForgottenOnce[Test]() {
   (_, links) = Links.read(Empty.empty(), at(0), [reading(Some(home), None)])
-  (gone, without) = Links.read(links, at(1), [])
-  (after, _) = Links.read(without, at(2), [])
+  (gone, without) = links.read(at(1), [])
+  (after, _) = without.read(at(2), [])
   Test.assertEqual(([Forgotten], []), (changes(gone), changes(after)))
 }
 
 aLinkSaysHowItIsDoingAndSinceWhen[Test]() {
   standingAt = (Int second, Option<Int> handshake) -> {
     (_, begun) = Links.read(Empty.empty(), at(0), [reading(None, handshake)])
-    (_, links) = Links.read(begun, at(second), [reading(None, handshake)])
-    Links.standingOf(links, peer)
+    (_, links) = begun.read(at(second), [reading(None, handshake)])
+    links.standingOf(peer)
   }
   Test.assertEqual(Some(Standing(life = Alive, since = at(-9))), standingAt(170, Some(-9)))
   Test.assertEqual(Some(Standing(life = Silent, since = at(-9))), standingAt(171, Some(-9)))
@@ -92,7 +93,7 @@ aLinkSaysHowItIsDoingAndSinceWhen[Test]() {
 
 onlyALifeSignOrAMoveEncouragesAnotherTry[Test]() {
   all = [MovedTo(home), CameAlive, Handshook(at(0)), WentSilent, Forgotten]
-  Test.assertEqual([MovedTo(home), CameAlive], Array.filter(all, Links.isEncouraging))
+  Test.assertEqual([MovedTo(home), CameAlive], all.filter(Links.isEncouraging))
 }
 
 // One peer, and what is told of it when it is read at these seconds.
@@ -106,11 +107,11 @@ Instant at(Int seconds) {
 }
 
 Reading reading(Option<Endpoint> endpoint, Option<Int> handshake) {
-  Reading(peer, endpoint, handshake = Functor.map(handshake, at))
+  Reading(peer, endpoint, handshake = handshake.map(at))
 }
 
 Array<Array<Change>> told(Array<(Int, Reading)> story) {
-  (all, _) = Foldable.fold(story, ([], Empty.empty()), (sofar, entry) -> {
+  (all, _) = story.fold(([], Empty.empty()), (sofar, entry) -> {
     (before, links) = sofar
     (second, seen) = entry
     (transitions, next) = Links.read(links, at(second), [seen])
@@ -120,5 +121,5 @@ Array<Array<Change>> told(Array<(Int, Reading)> story) {
 }
 
 Array<Change> changes(Array<Transition> transitions) {
-  Functor.map(transitions, (transition) -> transition.change)
+  transitions.map((transition) -> transition.change)
 }

@@ -18,7 +18,6 @@ import Lib.MlKem (Encapsulated)
 import Lib.Rpc (RpcError)
 import Std.Bytes (Bytes)
 import Std.Log (Log)
-import Std.Set
 import Std.Time (Instant)
 
 /// Something that happens to home: what the owner does about it, at the moment it gets to it.
@@ -69,13 +68,13 @@ begin[State<Home>, Jobs](
   fn[Deciding, Callers](a, Instant) then
 ) {
   if !isBusy(State.get(), duty) {
-    State.update((home) -> Home(...home, busy = Set.insert(home.busy, duty)))
+    State.update((home) -> Home(...home, busy = home.busy.insert(duty)))
     Jobs.start(Work(
       duty,
       run = (give) -> {
         result = work()
         give(Turn((now) -> {
-          State.update((home) -> Home(...home, busy = Set.remove(home.busy, duty)))
+          State.update((home) -> Home(...home, busy = home.busy.remove(duty)))
           then(result, now)
         }))
       }
@@ -85,5 +84,5 @@ begin[State<Home>, Jobs](
 
 /// Whether work of this duty is under way.
 Bool isBusy(Home home, Duty duty) {
-  Set.contains(home.busy, duty)
+  home.busy.contains(duty)
 }

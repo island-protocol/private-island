@@ -26,7 +26,6 @@ import Lib.MlKem
 import Lib.Rpc (Address, RpcError)
 import Lib.Rpc.Client (Connection, Destination, Options, Security, Target)
 import Lib.WireGuard (Device, Peer, WireGuard)
-import Lib.X25519
 import Std.Chan (Chan)
 import Std.File (FileError)
 import Std.Log (Log)
@@ -39,16 +38,15 @@ aMemberIsServedAndToldWhenSomebodyComesHome[Test, Go, Async]() {
   (names, seen) = visiting((target, _) -> {
     roster = TestHome.firstRoster([ada])
     _ = asked(target, (connection) ->
-      Client.call(connection, Wire.hubDeliver, TestHome.delivering(roster), options)
+      connection.call(Wire.hubDeliver, TestHome.delivering(roster), options)
     )
     directories = Chan.make(8)
     with Task.scope()
-    watching = () -> asked(target, (connection) -> Client.receive(
-      connection,
+    watching = () -> asked(target, (connection) -> connection.receive(
       Wire.hubWatchDirectory,
       Wire.WatchDirectoryRequest(candidates = [], start = Empty.empty()),
       Options(...options, deadline = None),
-      (response) -> Chan.send(directories, response)
+      (response) -> directories.send(response)
     ))
     read = () -> {
       first = next(directories)
@@ -62,12 +60,12 @@ aMemberIsServedAndToldWhenSomebodyComesHome[Test, Go, Async]() {
       unreachable("the stream ended")
     })
     (
-      Functor.map(told, (directory) -> directory.hubName),
-      Functor.map(told, (directory) -> Functor.map(directory.seen, (one) -> one.publicKey))
+      told.map((directory) -> directory.hubName),
+      told.map((directory) -> directory.seen.map((one) -> one.publicKey))
     )
   })
   Test.assertEqual(["gateway", "gateway"], names)
-  Test.assertEqual([[], [X25519.format(ada.publicKey)]], seen)
+  Test.assertEqual([[], [ada.publicKey.format()]], seen)
 }
 
 aMemberPairsOverTheSocketAndTheKeyIsOnDisk[Test, Go, Async]() {
@@ -78,16 +76,16 @@ aMemberPairsOverTheSocketAndTheKeyIsOnDisk[Test, Go, Async]() {
     (oneTime, kem) = MlKem.oneTime()
     offer = Pair.offer(proofKey, ada.publicKey, TestHome.settings.publicKey, kem, now)
     response = asked(target, (connection) -> {
-      _ = Client.call(connection, Wire.hubDeliver, TestHome.delivering(roster), options)
+      _ = connection.call(Wire.hubDeliver, TestHome.delivering(roster), options)
       request = Wire.HubPairRequest(offer = Some(PairMessage.toRequest(offer)))
-      Client.call(connection, Wire.hubPair, request, options)
+      connection.call(Wire.hubPair, request, options)
     })
     (answer, _) = PairMessage.fromResponse(TestKeys.found(response.answer))
-    agreed = TestKeys.found(MlKem.open(oneTime, answer.ciphertext))
+    agreed = TestKeys.found(oneTime.open(answer.ciphertext))
     key = Pair.presharedKey(ada.publicKey, TestHome.settings.publicKey, agreed)
     kept = readable(() -> File.read("${folder}/pairs"))
-    line = "${ada.publicKey} ${expose(Key.format(key))}\n"
-    (Pair.isAnswer(answer, offer, proofKey), kept == line)
+    line = "${ada.publicKey} ${key.format().expose()}\n"
+    (answer.isAnswer(offer, proofKey), kept == line)
   })
   Test.assert(isGenuine)
   Test.assert(isKept)
@@ -137,7 +135,7 @@ serve[Go, Async, State<Array<Peer>>](String folder, UInt16 port) {
     settings = (_) -> settings
   )
   stopped = try(() -> pretending(signing, () -> {
-    loaded = try(() -> Store.load(config.places, settings, config.edgeBase, None, Clock.now()))
+    loaded = try(() -> config.places.load(settings, config.edgeBase, None, Clock.now()))
     home = match loaded {
       Ok(found) -> found,
       Err(error) -> unreachable(error.words)
@@ -157,36 +155,36 @@ a pretending[Go, Async, State<Array<Peer>>, r](
   // Nobody serves the edge here.
   edge = EdgeAccess(address = here, port = 1, security = Plaintext, base = TestHome.base)
   others = Others(edge, addressServices = [], sshFolder = "")
-  world = () -> Asking.really(others, action)
+  world = () -> others.really(action)
   with Command.run()
-  with Http.run(Http.usual)
+  with Http.usual.run()
   with Time.runClock()
   match world() {
     WireGuard.read(_) -> Ok(Device(privateKey = None, listenPort = 51820, peers = State.get())),
     WireGuard.change(_, _) -> Ok(()),
     Secrets.unguessable() -> Key.random(),
-    Secrets.secretFor(key) -> MlKem.encapsulate(key),
-    Secrets.sign(message) -> Signing.sign(signing, message),
+    Secrets.secretFor(key) -> key.encapsulate(),
+    Secrets.sign(message) -> signing.sign(message),
     Log.write(_, _, _) -> ()
   }
 }
 
 a asked[Go, Async, r](Target target, a fn[Go, Async, Fail<RpcError>, r](Connection) question) {
-  match try(() -> Client.connect(target, question)) {
+  match try(() -> target.connect(question)) {
     Ok(answer) -> answer,
-    Err(error) -> unreachable(Rpc.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
 Wire.Directory next[Async](Chan<Wire.WatchDirectoryResponse> directories) {
-  Wire.WatchDirectoryResponse(directory) = TestKeys.found(Chan.receive(directories))
+  Wire.WatchDirectoryResponse(directory) = TestKeys.found(directories.receive())
   TestHome.contentOf(TestKeys.found(directory))
 }
 
 a readable[Go, r](a fn[Go, Fail<FileError>, r]() action) {
   match try(action) {
     Ok(value) -> value,
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 

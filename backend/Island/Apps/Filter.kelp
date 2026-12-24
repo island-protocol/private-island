@@ -16,39 +16,37 @@ import Std.Int
 type Edge(Int address, Int port)
 
 Option<Edge> parse(String text) {
-  Functor.map(EdgeFilter.parse(text), (EdgeService service) ->
+  EdgeFilter.parse(text).map((EdgeService service) ->
     Edge(address = Packet.addressNumber(service.address), port = Int.fromUInt16(service.port))
   )
 }
 
 /// Whether a packet from WireGuard may go to the device. The edge may only answer.
 Bool mayArrive[Go](Edge edge, Packet packet) {
-  !Packet.isV4(packet) ||
-    Packet.length(packet) >= 16 &&
-      (Packet.source(packet) != edge.address ||
-        _isOfService(edge, packet, 0) && !_opensConnection(packet))
+  !packet.isV4() ||
+    packet.length() >= 16 &&
+      (packet.source() != edge.address || edge._isOfService(packet, 0) && !_opensConnection(packet))
 }
 
 /// Whether a packet of the device may go to WireGuard.
 Bool mayLeave[Go](Edge edge, Packet packet) {
-  !Packet.isV4(packet) ||
-    Packet.length(packet) >= 20 &&
-      (Packet.destination(packet) != edge.address || _isOfService(edge, packet, 2))
+  !packet.isV4() ||
+    packet.length() >= 20 && (packet.destination() != edge.address || edge._isOfService(packet, 2))
 }
 
 // Whether it is TCP with the coordinator's port or that of SSH at `portAt`. Whoever cannot read the
 // ports, in a later fragment or a damaged packet, does not let it pass.
 Bool _isOfService[Go](Edge edge, Packet packet, Int portAt) {
-  header = Packet.headerLength(packet)
-  port = Packet.pair(packet, header + portAt)
+  header = packet.headerLength()
+  port = packet.pair(header + portAt)
   header >= 20 &&
-    Packet.length(packet) >= header + 20 &&
-    Packet.protocol(packet) == 6 &&
-    Packet.fragmentOffset(packet) == 0 &&
+    packet.length() >= header + 20 &&
+    packet.protocol() == 6 &&
+    packet.fragmentOffset() == 0 &&
     (port == edge.port || port == 22)
 }
 
 // SYN without ACK.
 Bool _opensConnection[Go](Packet packet) {
-  Bits.and(Packet.byte(packet, Packet.headerLength(packet) + 13), 0x12) == 0x02
+  packet.byte(packet.headerLength() + 13).and(0x12) == 0x02
 }

@@ -19,7 +19,7 @@ run[Operator, Commands, Go, Fail<Trouble>](String binary, Bool isTemporary) {
   Steps.placeProgram(binary)
   if Unix.groupNamed(group) == None { _tool("groupadd", ["--system", group]) }
   match Process.variable("SUDO_USER") {
-    Some(user) if user != "root" && !String.isEmpty(user) -> {
+    Some(user) if user != "root" && !user.isEmpty() -> {
       _tool("usermod", ["-aG", group, user])
       Operator.say("${user} is in the group ${group} from the next login")
     },
@@ -52,7 +52,7 @@ String unitText(String binary) {
       "ExecStart=${binary} tunneld run --group ${group}",
       "Group=${group}"
     ] ++
-    Array.filter(Steps.hardening, (line) -> !_hidesProcesses(line)) ++
+    Steps.hardening.filter((line) -> !_hidesProcesses(line)) ++
     [
       "StateDirectory=island-tunnel",
       "StateDirectoryMode=0700",
@@ -66,16 +66,16 @@ String unitText(String binary) {
       "[Install]",
       "WantedBy=multi-user.target"
     ]
-  String.join(Functor.map(lines, (line) -> "${line}\n"), "")
+  String.join(lines.map((line) -> "${line}\n"), "")
 }
 
 String _policies = "/usr/share/polkit-1/actions"
 
 // polkit is told when the asking process started, which the helper has to see.
 Bool _hidesProcesses(String line) {
-  String.startsWith(line, "ProtectProc=") || String.startsWith(line, "ProcSubset=")
+  line.startsWith("ProtectProc=") || line.startsWith("ProcSubset=")
 }
 
 _tool[Commands, Fail<Trouble>](String program, Array<String> arguments) {
-  _ = Trouble.saying(Command.errorMessage, () -> Command.outputOf(Command.of(program, arguments)))
+  _ = Trouble.saying(Command.errorMessage, () -> Command.of(program, arguments).outputOf())
 }

@@ -34,7 +34,7 @@ theCoordinatorReadsWhatWasInstalled[Test, Go]() {
     ["--tunnel-address", "10.20.0.3/24", "--private-key-file", keyFile] ++
     ["--peer", "key=${key(1)},allowed=10.20.0.1/32,psk=/etc/island/link.psk"]
   (written, said) = answered([], () -> match read(EdgeCommands.commandLine, options) {
-    EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing),
+    EdgeCommands.Install(installing) -> installing.configuration(),
     else -> unreachable("the command is install")
   })
   EdgeConfig.Written again = decoded(Json.encode(written))
@@ -42,8 +42,8 @@ theCoordinatorReadsWhatWasInstalled[Test, Go]() {
   Test.assertEqual([lock], again.lockKeys)
   Test.assertEqual((None, None), (again.enrolment.certificate, again.enrolment.key))
   // The key was made, and only its public half is said.
-  privateKey = TestKeys.found(X25519.parsePrivate(secret(String.trim(File.read(keyFile)))))
-  Test.assertEqual(["public key ${X25519.publicOf(privateKey)}"], said)
+  privateKey = TestKeys.found(X25519.parsePrivate(secret(File.read(keyFile).trim())))
+  Test.assertEqual(["public key ${privateKey.publicOf()}"], said)
   tunnel = TestKeys.found(again.tunnel)
   Test.assertEqual((TestKeys.ip(3), 24, 51820), (tunnel.address, tunnel.prefix, tunnel.listenPort))
 }
@@ -55,7 +55,7 @@ theAgentReadsWhatWasInstalled[Test, Go]() {
     ["--edge-address", "10.20.0.3", "--edge-key", key(3), "--pool-first", "10.20.0.10"] ++
     ["--pool-last", "10.20.0.20", "--machine", "10.20.0.3=${key(3)}"]
   (written, _) = answered([], () -> match read(HomeCommands.commandLine, options) {
-    HomeCommands.Install(installing) -> HomeInstall.configuration(installing),
+    HomeCommands.Install(installing) -> installing.configuration(),
     else -> unreachable("the command is install")
   })
   HomeConfig.Written again = decoded(Json.encode(written))
@@ -63,7 +63,7 @@ theAgentReadsWhatWasInstalled[Test, Go]() {
   Test.assertEqual(HomeInstall.usualSources, again.publicAddressSources)
   Test.assertEqual(
     [(TestKeys.ip(3), TestKeys.publicKey(3))],
-    Functor.map(again.machines, (one) -> (one.address, one.publicKey))
+    again.machines.map((one) -> (one.address, one.publicKey))
   )
 }
 
@@ -71,7 +71,7 @@ whatIsMissingIsAskedOfAPerson[Test, Go]() {
   with _ = within()
   configure = (Array<String> answers) -> SigningTest.conversing(answers, () -> try(() ->
     match read(EdgeCommands.commandLine, edgeOptions) {
-      EdgeCommands.Install(installing) -> EdgeInstall.configuration(installing).pool.last,
+      EdgeCommands.Install(installing) -> installing.configuration().pool.last,
       else -> unreachable("the command is install")
     }
   ))
@@ -84,7 +84,7 @@ whatIsMissingIsAskedOfAPerson[Test, Go]() {
 
 aPeerIsOneText[Test]() {
   peers = (String text) ->
-    try(() -> Flags.parse(EdgeCommands.commandLine, edgeOptions ++ ["--peer", text]))
+    try(() -> EdgeCommands.commandLine.parse(edgeOptions ++ ["--peer", text]))
   allowed = "key=${key(1)},allowed=10.20.0.1/32"
   whole = "${allowed},allowed=10.20.0.0/24,endpoint=203.0.113.10:51820,psk=/psk,keepalive=1"
   match peers(whole) {
@@ -92,7 +92,7 @@ aPeerIsOneText[Test]() {
       [
         PeerOption(OwnPeer(
           publicKey = TestKeys.publicKey(1),
-          allowedIps = Array.filterMap(["10.20.0.1/32", "10.20.0.0/24"], Ip.parsePrefix),
+          allowedIps = ["10.20.0.1/32", "10.20.0.0/24"].filterMap(Ip.parsePrefix),
           endpoint = Destination.parse("203.0.113.10:51820"),
           presharedKeyFile = Some("/psk"),
           persistentKeepalive = Some(1)
@@ -111,15 +111,15 @@ aPeerIsOneText[Test]() {
     "${allowed},keepalive=often",
     "${allowed},psk"
   ]
-  Foldable.forEach(refused, (text) -> match peers(text) {
+  refused.forEach((text) -> match peers(text) {
     Err(Misused(_)) -> (),
     else -> Test.assertEqual("", text)
   })
 }
 
 aUnitIsHardened[Test]() {
-  text = Install.unitText(HomeInstall.unit, Some("/bin/chmod"))
-  lines = String.lines(text)
+  text = HomeInstall.unit.unitText(Some("/bin/chmod"))
+  lines = text.lines()
   Foldable.forEach(
     Install.hardening ++
       [
@@ -131,10 +131,10 @@ aUnitIsHardened[Test]() {
         "ExecStartPost=/bin/chmod 0755 /var/lib/island-names",
         "WantedBy=multi-user.target"
       ],
-    (line) -> Test.assert(Array.contains(lines, line))
+    (line) -> Test.assert(lines.contains(line))
   )
-  edge = Install.unitText(EdgeInstall.unit, Some("/bin/chmod"))
-  Test.assert(!String.contains(edge, "MemoryMax") && !String.contains(edge, "ExecStartPost"))
+  edge = EdgeInstall.unit.unitText(Some("/bin/chmod"))
+  Test.assert(!edge.contains("MemoryMax") && !edge.contains("ExecStartPost"))
 }
 
 // ---------------------------------------------------------------------------
@@ -146,11 +146,11 @@ Array<String> edgeOptions =
   ["--dns", "10.20.0.1"]
 
 String key(Int number) {
-  X25519.format(TestKeys.publicKey(number))
+  TestKeys.publicKey(number).format()
 }
 
 a read(Flags.Command<a> program, Array<String> arguments) {
-  match try(() -> Flags.parse(program, arguments)) {
+  match try(() -> program.parse(arguments)) {
     Ok(request) -> request,
     Err(Misused(text)) | Err(HelpAsked(text)) -> unreachable(text)
   }
@@ -159,7 +159,7 @@ a read(Flags.Command<a> program, Array<String> arguments) {
 a decoded[Json.FromJson<a>](String text) {
   match try(() -> Json.decode(text)) {
     Ok(value) -> value,
-    Err(error) -> unreachable(Json.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -177,7 +177,7 @@ a decoded[Json.FromJson<a>](String text) {
 within[Test, Go](fn[Test, Go, Fail<FileError>, Fail<Trouble>](String) action) {
   match try(() -> try(() -> File.temporary(action))) {
     Ok(Ok(())) -> (),
-    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Ok(Err(error)) -> unreachable(error.errorMessage()),
     Err(Trouble(words)) -> unreachable(words)
   }
 }

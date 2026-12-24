@@ -15,9 +15,7 @@ aKeyThatWasMadeSignsAfterItIsRead[Test, Go]() {
   read = LockFolder.read("${folder}/key", Device)
   message = Bytes.fromString("a roster")
   Test.assert(key == read)
-  Test.assert(
-    LockKey.isSigned(read, message, LockKey.sign(LockFolder.readSigning("${folder}/key"), message))
-  )
+  Test.assert(read.isSigned(message, LockFolder.readSigning("${folder}/key").sign(message)))
 }
 
 theRecoveryKeyLeavesOnlyItsWords[Test, Go]() {
@@ -38,7 +36,7 @@ nobodyElseReadsTheFiles[Test, Go]() {
   with folder = within()
   _ = made("${folder}/key", "laptop", False)
   paths = ["", "/ed25519.key", "/ml-dsa.key", "/name"]
-  modes = Functor.map(paths, (path) -> Unix.mode("${folder}/key${path}"))
+  modes = paths.map((path) -> Unix.mode("${folder}/key${path}"))
   Test.assertEqual([Unix.privateFolder, Unix.private, Unix.private, Unix.private], modes)
 }
 
@@ -47,18 +45,18 @@ aKeyIsNeverOverwritten[Test, Go]() {
   _ = made(folder, "laptop", False)
   Test.assertEqual(
     Err(Trouble(words = "${folder} already holds a lock key")),
-    Functor.map(try(() -> made(folder, "paper", True)), (key) -> key.name)
+    try(() -> made(folder, "paper", True)).map((key) -> key.name)
   )
 }
 
 LockKey made[Go, Fail<Trouble>](String folder, String name, Bool isRecovery) {
-  LockFolder.make(Making(folder, name, isRecovery))
+  Making(folder, name, isRecovery).make()
 }
 
 within[Test, Go](fn[Test, Go, Fail<FileError>, Fail<Trouble>](String) action) {
   match try(() -> try(() -> File.temporary(action))) {
     Ok(Ok(())) -> (),
-    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Ok(Err(error)) -> unreachable(error.errorMessage()),
     Err(Trouble(words)) -> unreachable(words)
   }
 }

@@ -27,27 +27,27 @@ Streams<a, s> open[Hash<a>, Callers](
   Ticket ticket,
   Instant now
 ) {
-  others = end(streams, audience)
+  others = streams.end(audience)
   stream = _Stream(ticket, shown = None, at = now, isTaken = True)
-  Streams(...others, open = Map.insert(others.open, audience, stream))
+  Streams(...others, open = others.open.insert(audience, stream))
 }
 
 /// Ends the stream of the audience, if it has one.
 Streams<a, s> end[Hash<a>, Callers](Streams<a, s> streams, a audience) {
-  Foldable.forEach(Map.get(streams.open, audience), (stream) -> Callers.tell(stream.ticket, Over))
-  Streams(...streams, open = Map.remove(streams.open, audience))
+  streams.open.get(audience).forEach((stream) -> Callers.tell(stream.ticket, Over))
+  Streams(...streams, open = streams.open.remove(audience))
 }
 
 /// Forgets a stream whose caller went away.
 Streams<a, s> left[Hash<a>](Streams<a, s> streams, Ticket ticket) {
-  Streams(...streams, open = Map.filter(streams.open, (_, stream) -> stream.ticket != ticket))
+  Streams(...streams, open = streams.open.filter((_, stream) -> stream.ticket != ticket))
 }
 
 /// Notes that the caller has the last message.
 Streams<a, s> taken(Streams<a, s> streams, Ticket ticket) {
   Streams(
     ...streams,
-    open = Functor.map(streams.open, (stream) ->
+    open = streams.open.map((stream) ->
       if stream.ticket == ticket { _Stream(...stream, isTaken = True) } else { stream }
     )
   )
@@ -55,7 +55,7 @@ Streams<a, s> taken(Streams<a, s> streams, Ticket ticket) {
 
 /// The audiences with an open stream.
 Array<a> audiences(Streams<a, s> streams) {
-  Map.keys(streams.open)
+  streams.open.keys()
 }
 
 /// Sends every audience its view of now, when that is news against the last or the heartbeat is due.
@@ -67,20 +67,22 @@ Streams<a, s> show[Hash<a>, Callers, r](
   Bool fn[r](a, s, s) isNews,
   Bytes fn[r](a, s) write
 ) {
-  Foldable.fold(Map.toArray(streams.open), streams, (all, (audience, stream)) -> {
-    isDue = Time.add(stream.at, streams.heartbeat) <= now
-    view = if stream.isTaken { viewOf(audience) } else { None }
-    isSame = match (view, stream.shown) {
-      (Some(current), Some(last)) -> !isNews(audience, last, current),
-      else -> False
-    }
-    match view {
-      Some(current) if isDue || !isSame -> {
-        Callers.tell(stream.ticket, More(write(audience, current)))
-        shown = _Stream(...stream, shown = Some(current), at = now, isTaken = False)
-        Streams(...all, open = Map.insert(all.open, audience, shown))
-      },
-      else -> all
-    }
-  })
+  streams.open
+    .toArray()
+    .fold(streams, (all, (audience, stream)) -> {
+      isDue = stream.at.add(streams.heartbeat) <= now
+      view = if stream.isTaken { viewOf(audience) } else { None }
+      isSame = match (view, stream.shown) {
+        (Some(current), Some(last)) -> !isNews(audience, last, current),
+        else -> False
+      }
+      match view {
+        Some(current) if isDue || !isSame -> {
+          Callers.tell(stream.ticket, More(write(audience, current)))
+          shown = _Stream(...stream, shown = Some(current), at = now, isTaken = False)
+          Streams(...all, open = all.open.insert(audience, shown))
+        },
+        else -> all
+      }
+    })
 }

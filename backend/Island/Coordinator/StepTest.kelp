@@ -24,7 +24,6 @@ import Lib.Sealing
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
-import Std.Map
 import Std.Time
 
 // Joining
@@ -39,8 +38,8 @@ anInvitedDeviceGetsAnAddressAndALink[Test, Go]() {
   membership = membershipIn(TestKeys.found(Sealed.open([shared], EnrolReply, reply)))
   Test.assertEqual(TestKeys.ip(10), membership.address)
   // The device works out the same key for its link, from the secret in the answer.
-  base = Functor.map(MlKem.open(own, membership.kemCiphertext), EdgeLink.baseOf)
-  device = TestKeys.found(Map.get(State.get().enrolled, TestKeys.publicKey(20)))
+  base = own.open(membership.kemCiphertext).map(EdgeLink.baseOf)
+  device = TestKeys.found(State.get().enrolled.get(TestKeys.publicKey(20)))
   Test.assert(Some(device.base) == base && device.key == device.base)
 }
 
@@ -84,16 +83,16 @@ everyRefusalToJoinReadsTheSame[Test, Go]() {
       Wire.RejoinRequest(publicKey = "", issuedUnix = 0, proof = Empty.empty())
     )
   ]
-  first = TestKeys.found(Array.get(told, 0))
+  first = TestKeys.found(told.get(0))
   Test.assertEqual(Some(PermissionDenied), TestEdge.refusal(first, 2))
-  Test.assertEqual(Array.repeat(first, 7), told)
+  Test.assertEqual(first.repeat(7), told)
 }
 
 anAddressHasTenAttemptsInTenMinutes[Test, Go]() {
   attempt = (Int second) ->
     TestEdge.refusal(enrol(second, 1, secretsOf(20, "ada", Wire.Code(code = "wrong"))), 1)
   with TestEdge.on(TestEdge.joinedBy([]))
-  first = Functor.map(Array.range(0, 10), attempt)
+  first = Array.range(0, 10).map(attempt)
   Test.assertEqual(Array.repeat(Some(PermissionDenied), 10), first)
   Test.assertEqual(Some(ResourceExhausted), attempt(599))
   Test.assertEqual(Some(PermissionDenied), attempt(600))
@@ -102,10 +101,7 @@ anAddressHasTenAttemptsInTenMinutes[Test, Go]() {
 aLimitedDeviceLivesWhereItWasDeclared[Test, Go]() {
   with TestEdge.on(TestEdge.joinedBy([]))
   Test.assert(TestEdge.isDone(enrol(0, 2, secretsOf(20, "guest", invited("guest"))), 2))
-  Test.assertEqual(
-    [TestKeys.ip(18)],
-    Functor.map(Map.values(State.get().enrolled), (device) -> device.address)
-  )
+  Test.assertEqual([TestKeys.ip(18)], State.get().enrolled.values().map((device) -> device.address))
   Test.assertEqual(Some(AlreadyExists), TestEdge.refusal(invite(3, "guest"), 3))
 }
 
@@ -139,7 +135,7 @@ aDeviceThatWaitsSeesItselfAlone[Test, Go]() {
   with TestEdge.on(approving([ada], [ada, bob]))
   listed = TestEdge.asks(0, bob, 1, Wire.islandMembers, Wire.MembersRequest)
   Wire.MembersResponse(members, roster, ...) = TestKeys.found(TestEdge.answer(listed, 1))
-  Test.assertEqual([TestKeys.name("bob")], Functor.map(members, (member) -> member.name))
+  Test.assertEqual([TestKeys.name("bob")], members.map((member) -> member.name))
   Test.assertEqual(None, roster)
   Test.assertEqual(
     [Wire.WatchMembersResponse(neighbours = [], roster = None, offers = [], directory = None)],
@@ -173,8 +169,8 @@ aRejoinPutsTheLinkOnItsBaseKeyOnce[Test, Go]() {
   ada = Enrolled(...TestEdge.device(10, "ada"), key = TestKeys.sharedKey(99))
   rejoin = EdgeLink.rejoin(ada.base, ada.publicKey, TestEdge.later(5), None)
   request = Wire.RejoinRequest(
-    publicKey = X25519.format(ada.publicKey),
-    issuedUnix = Time.toUnix(rejoin.issued),
+    publicKey = ada.publicKey.format(),
+    issuedUnix = rejoin.issued.toUnix(),
     proof = rejoin.proof
   )
   rejoins = (Int second) -> TestEdge.calls(second, abroad, 1, Wire.enrolmentRejoin.path, request)
@@ -201,9 +197,9 @@ anOfferGoesToItsPeerAndTheAnswerBack[Test, Go]() {
   with TestEdge.on(island([ada, bob, eve]))
   _ = TestEdge.watches(0, bob, 1)
   _ = TestEdge.happens(0, Taken(Ticket(1)))
-  shown = Monad.flatMap(TestEdge.shown(offers(0, ada, 2, bob.publicKey), 1), (one) -> one.offers)
-  offer = TestKeys.found(Array.get(shown, 0))
-  Test.assertEqual((1, X25519.format(ada.publicKey)), (Array.length(shown), offer.fromKey))
+  shown = TestEdge.shown(offers(0, ada, 2, bob.publicKey), 1).flatMap((one) -> one.offers)
+  offer = TestKeys.found(shown.get(0))
+  Test.assertEqual((1, ada.publicKey.format()), (shown.length(), offer.fromKey))
   reply = Wire.AnswerRequest(
     offer = offer.offer,
     kemCiphertext = Bytes.fromArray(Array.repeat(7, 1088)),
@@ -236,7 +232,7 @@ aLimitedMemberPairsWithHomeAlone[Test, Go]() {
   Test.assertEqual(Some(PermissionDenied), pairing(ada, guest.publicKey))
   Test.assertEqual(None, pairing(guest, State.get().settings.hubKey))
   shown = TestEdge.shown(TestEdge.watches(0, guest, 2), 2)
-  Test.assertEqual([[]], Functor.map(shown, (one) -> one.neighbours))
+  Test.assertEqual([[]], shown.map((one) -> one.neighbours))
 }
 
 // Rosters
@@ -248,8 +244,8 @@ aSignedRosterRemovesAMember[Test, Go]() {
   without = Roster(...nextRoster(), members = [TestEdge.admitted(ada)])
   signed = TestEdge.signed(without, [TestEdge.laptop])
   told = TestEdge.homeAsks(0, 2, Wire.islandSign, message(signed))
-  Test.assert(TestEdge.isDone(told, 2) && Array.contains(told, (Ticket(1), Over)))
-  Test.assertEqual([ada.publicKey], Map.keys(State.get().enrolled))
+  Test.assert(TestEdge.isDone(told, 2) && told.contains((Ticket(1), Over)))
+  Test.assertEqual([ada.publicKey], State.get().enrolled.keys())
 }
 
 aChangeOfKeysWaitsForASecondDevice[Test, Go]() {
@@ -270,7 +266,7 @@ aChangeOfKeysWaitsForASecondDevice[Test, Go]() {
 
 aStreamSpeaksOnNewsAndOtherwiseEvery25Seconds[Test, Go]() {
   ada = TestEdge.device(10, "ada")
-  said = (Array<Told> told) -> Array.length(TestEdge.shown(told, 1))
+  said = (Array<Told> told) -> TestEdge.shown(told, 1).length()
   with TestEdge.on(island([ada]))
   Test.assertEqual(1, said(TestEdge.watches(0, ada, 1)))
   _ = TestEdge.happens(0, Taken(Ticket(1)))
@@ -286,7 +282,7 @@ aStreamSpeaksOnNewsAndOtherwiseEvery25Seconds[Test, Go]() {
   Test.assertEqual(0, said(TestEdge.homeAsks(26, 2, Wire.islandPublish, published)))
   Test.assertEqual(
     [Some(directory)],
-    Functor.map(TestEdge.shown(TestEdge.happens(26, Taken(Ticket(1))), 1), (one) -> one.directory)
+    TestEdge.shown(TestEdge.happens(26, Taken(Ticket(1))), 1).map((one) -> one.directory)
   )
 }
 
@@ -294,7 +290,7 @@ aNewStreamTakesThePlaceOfTheOld[Test, Go]() {
   ada = TestEdge.device(10, "ada")
   with TestEdge.on(island([ada]))
   _ = TestEdge.watches(0, ada, 1)
-  Test.assert(Array.contains(TestEdge.watches(0, ada, 2), (Ticket(1), Over)))
+  Test.assert(TestEdge.watches(0, ada, 2).contains((Ticket(1), Over)))
 }
 
 // What the tests above do more than once
@@ -348,7 +344,7 @@ Wire.EnrolSecrets secretsOf[Go](Int number, String name, Wire.Invitation invitat
 
 /// Seals it to the edge's key: the secret that seals the answer too, and the request.
 (Key, Wire.EnrolRequest) sealed[State<Edge>, Go](Wire.EnrolSecrets secrets) {
-  made = MlKem.encapsulate(MlKem.publicOf(State.get().settings.kem))
+  made = State.get().settings.kem.publicOf().encapsulate()
   bytes = Protobuf.encode(secrets)
   seal = Sealed.seal([made.secret], EnrolRequest, Sealing.random(), bytes)
   (made.secret, Wire.EnrolRequest(edgeKemCiphertext = made.ciphertext, sealed = seal))
@@ -372,7 +368,7 @@ Wire.Membership membershipIn(Bytes message) {
   request = Wire.RotateRequest(kemPublicKey = kem)
   told = TestEdge.asks(0, device, 1, Wire.islandRotate, request)
   Wire.RotateResponse(kemCiphertext, rotation) = TestKeys.found(TestEdge.answer(told, 1))
-  secret = TestKeys.found(MlKem.open(own, kemCiphertext))
+  secret = TestKeys.found(own.open(kemCiphertext))
   (rotation, EdgeLink.rotated(device.base, secret))
 }
 
@@ -382,7 +378,7 @@ Array<Told> confirms[State<Edge>, Go](Int second, Enrolled device, UInt64 rotati
 
 /// The key that the device's link runs on at the edge.
 Key keyOf[State<Edge>](Enrolled device) {
-  TestKeys.found(Map.get(State.get().enrolled, device.publicKey)).key
+  TestKeys.found(State.get().enrolled.get(device.publicKey)).key
 }
 
 Array<Told> offers[State<Edge>, Go](Int second, Enrolled from, Int ticket, PublicKey to) {

@@ -32,12 +32,12 @@ type Unit(
 /// next boot.
 install[Commands, Go, Fail<Trouble>](Unit unit, String configuration, Bool isTemporary) {
   requireRoot()
-  placeProgram(_binaryOf(unit))
+  placeProgram(unit._binaryOf())
   Trouble.withFiles(() -> {
     File.createFolder(_folderOf(unit.config))
     Unix.replace(unit.config, Bytes.fromString(configuration), Unix.private)
   })
-  start(unit.name, unitText(unit, _found("chmod")), isTemporary)
+  start(unit.name, unit.unitText(_found("chmod")), isTemporary)
 }
 
 /// Fails unless root runs the command.
@@ -69,7 +69,7 @@ start[Commands, Go, Fail<Trouble>](String name, String text, Bool isTemporary) {
 
 systemctl[Commands, Fail<Trouble>](Array<String> arguments) {
   asked = Command.of("systemctl", arguments)
-  _ = Trouble.saying(Command.errorMessage, () -> Command.outputOf(asked))
+  _ = Trouble.saying(Command.errorMessage, () -> asked.outputOf())
 }
 
 /// What a unit of the island may not do.
@@ -108,9 +108,9 @@ Array<String> hardening = [
 String unitText(Unit unit, Option<String> chmod) {
   Unit(folder, sharedFolder, memoryMax, ...) = unit
   capabilities = String.join(unit.capabilities, " ")
-  limited = Functor.map(memoryMax, (most) -> "MemoryMax=${most}")
-  opened = Monad.flatMap(sharedFolder, (shared) ->
-    Functor.map(chmod, (path) -> "ExecStartPost=${path} 0755 /var/lib/${shared}")
+  limited = memoryMax.map((most) -> "MemoryMax=${most}")
+  opened = sharedFolder.flatMap((shared) ->
+    chmod.map((path) -> "ExecStartPost=${path} 0755 /var/lib/${shared}")
   )
   Lines.format(
     [
@@ -120,11 +120,11 @@ String unitText(Unit unit, Option<String> chmod) {
       "After=network-online.target",
       "",
       "[Service]",
-      "ExecStart=${_binaryOf(unit)} run ${unit.config}"
+      "ExecStart=${unit._binaryOf()} run ${unit.config}"
     ] ++
       hardening ++
       [
-        "StateDirectory=${folder}${getOr(Functor.map(sharedFolder, (one) -> " ${one}"), "")}",
+        "StateDirectory=${folder}${sharedFolder.map((one) -> " ${one}").getOr("")}",
         "StateDirectoryMode=0700",
         "RuntimeDirectory=${folder}",
         "RuntimeDirectoryMode=0700",
@@ -134,7 +134,7 @@ String unitText(Unit unit, Option<String> chmod) {
         "Restart=always",
         "RestartSec=5"
       ] ++
-      Array.filterMap([limited, opened], (line) -> line) ++
+      [limited, opened].filterMap((line) -> line) ++
       ["", "[Install]", "WantedBy=multi-user.target"]
   )
 }
@@ -144,7 +144,7 @@ a needed[Textual<a>, Operator, Fail<Trouble>](String option, Option<a> given) {
   match given {
     Some(value) -> value,
     None -> match Operator.askPerson("${option}: ") {
-      Some(answer) -> needed(option, Textual.parse(String.trim(answer))),
+      Some(answer) -> needed(option, Textual.parse(answer.trim())),
       None -> Trouble.trouble("--${option} is needed")
     }
   }
@@ -154,14 +154,14 @@ a needed[Textual<a>, Operator, Fail<Trouble>](String option, Option<a> given) {
 PublicKey publicKeyOf[Go, Fail<Trouble>](String path) {
   text = Trouble.withFiles(() -> {
     if File.info(path) == None {
-      made = X25519.formatPrivate(X25519.random())
+      made = X25519.random().formatPrivate()
       File.createFolder(_folderOf(path))
-      File.writePrivate(path, Bytes.fromString("${expose(made)}\n"))
+      File.writePrivate(path, Bytes.fromString("${made.expose()}\n"))
     }
     File.read(path)
   })
-  key = X25519.parsePrivate(secret(String.trim(text)))
-  X25519.publicOf(orFail(key, Trouble(words = "${path} does not hold a WireGuard key")))
+  key = X25519.parsePrivate(secret(text.trim()))
+  key.orFail(Trouble(words = "${path} does not hold a WireGuard key")).publicOf()
 }
 
 String _binaryOf(Unit unit) {
@@ -170,12 +170,12 @@ String _binaryOf(Unit unit) {
 
 // Where the search path has the program.
 Option<String> _found[Go](String program) {
-  folders = String.split(getOr(Process.variable("PATH"), ""), ":")
-  paths = Functor.map(folders, (folder) -> "${folder}/${program}")
-  Foldable.find(paths, (path) -> try(() -> File.info(path) != None) == Ok(True))
+  folders = Process.variable("PATH").getOr("").split(":")
+  paths = folders.map((folder) -> "${folder}/${program}")
+  paths.find((path) -> try(() -> File.info(path) != None) == Ok(True))
 }
 
 String _folderOf(String path) {
-  parts = String.split(path, "/")
-  String.join(Array.slice(parts, 0, Array.length(parts) - 1), "/")
+  parts = path.split("/")
+  String.join(parts.slice(0, parts.length() - 1), "/")
 }

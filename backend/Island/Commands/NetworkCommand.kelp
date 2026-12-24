@@ -46,9 +46,7 @@ run[Operator, Rosters, Go, Fail<Trouble>](Trust trust, Options options, Step ste
     Some(digest) -> "the network descriptor in force is ${_format(digest)}",
     None -> "the island keeps the network descriptor it started from"
   })
-  Foldable.forEach(inForce, (network) ->
-    Operator.say("  its digest is ${_format(_digestOf(network))}")
-  )
+  inForce.forEach((network) -> Operator.say("  its digest is ${_format(_digestOf(network))}"))
   match step {
     Show -> (),
     Propose(path) -> _propose(trust, options, held, inForce, Deployment.load(path)),
@@ -63,8 +61,7 @@ _propose[Operator, Rosters, Go, Fail<Trouble>](
   Option<Network> inForce,
   Network wanted
 ) {
-  current = orFail(
-    inForce,
+  current = inForce.orFail(
     Trouble(words = "the descriptor in force is not known here: pass it with --from")
   )
   if NetworkChange.isSame(current, wanted) { Trouble.trouble("this descriptor changes nothing") }
@@ -73,7 +70,7 @@ _propose[Operator, Rosters, Go, Fail<Trouble>](
   Signing.confirm()
   roster = Roster(...RosterChange.next(held), network = Some(_digestOf(next)))
   signed = Signing.sign(roster, options.signers)
-  carried = RosterMessage.carriedNetwork(Network.encode(next))
+  carried = RosterMessage.carriedNetwork(next.encode())
   _settle(trust, options, held, SignedRoster(...signed, carried))
 }
 
@@ -84,11 +81,10 @@ _approve[Operator, Rosters, Go, Fail<Trouble>](
   Option<Network> inForce,
   SignedRoster proposal
 ) {
-  next =
-    match Functor.map(proposal.carried, (carried) -> try(() -> Network.decode(carried.bytes))) {
-      Some(Ok(network)) -> network,
-      else -> Trouble.trouble("the proposal carries no network descriptor")
-    }
+  next = match proposal.carried.map((carried) -> try(() -> Network.decode(carried.bytes))) {
+    Some(Ok(network)) -> network,
+    else -> Trouble.trouble("the proposal carries no network descriptor")
+  }
   match inForce {
     Some(current) -> _show(current, next),
     None -> Operator.say("the descriptor in force is not known here, so the change cannot be shown")
@@ -104,7 +100,7 @@ _settle[Operator, Rosters, Go, Fail<Trouble>](
   Approved held,
   SignedRoster signed
 ) {
-  match try(() -> Approval.approve(trust, Some(held), signed)) {
+  match try(() -> trust.approve(Some(held), signed)) {
     Ok(approved) -> {
       Signing.deliver(signed)
       named = match approved.signed.roster.network {
@@ -160,11 +156,11 @@ SignedRoster _proposalIn[Go, Fail<Trouble>](String path) {
 
 _show[Operator](Network current, Network next) {
   Operator.say("this change:")
-  Foldable.forEach(NetworkChange.between(current, next), (line) -> Operator.say("  ${line}"))
+  NetworkChange.between(current, next).forEach((line) -> Operator.say("  ${line}"))
 }
 
 NetworkDigest _digestOf(Network network) {
-  Network.digestOf(Network.encode(network))
+  Network.digestOf(network.encode())
 }
 
 String _format(NetworkDigest digest) {

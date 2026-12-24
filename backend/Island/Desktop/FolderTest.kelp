@@ -12,7 +12,7 @@ onlyTheOwnerReadsWhatIsKept[Test, Go]() {
     _ = Files.write("lock-1000", secret(Bytes.fromString("a")))
     _ = Files.write("secrets-1000/6b", secret(Bytes.fromString("a")))
     _ = Files.append("log-1000", "a\n")
-    Functor.map(["lock-1000", "secrets-1000", "secrets-1000/6b", "log-1000"], (name) ->
+    ["lock-1000", "secrets-1000", "secrets-1000/6b", "log-1000"].map((name) ->
       try(() -> Unix.mode("${folder}/${name}"))
     )
   })
@@ -35,12 +35,10 @@ whatIsNotThereIsNoFailure[Test, Go]() {
 
 aFullLogIsPutAsideOnce[Test, Go]() {
   sizes = inFolder((folder) -> {
-    line = String.repeat("x", 99_999) ++ "\n"
-    Foldable.forEach([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (_) -> {
-      _ = Files.append("log-1000", line)
-    })
-    Functor.map(["log-1000.1", "log-1000"], (name) ->
-      try(() -> Functor.map(File.info("${folder}/${name}"), (info) -> info.size))
+    line = "x".repeat(99_999) ++ "\n"
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].forEach((_) -> { _ = Files.append("log-1000", line) })
+    ["log-1000.1", "log-1000"].map((name) ->
+      try(() -> File.info("${folder}/${name}").map((info) -> info.size))
     )
   })
   Test.assertEqual([Ok(Some(1_000_000)), Ok(Some(200_000))], sizes)
@@ -49,6 +47,6 @@ aFullLogIsPutAsideOnce[Test, Go]() {
 a inFolder[Go](a fn[Go, Files](String) action) {
   match try(() -> File.temporary((folder) -> Folder.run(folder, () -> action(folder)))) {
     Ok(result) -> result,
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }

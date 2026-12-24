@@ -33,7 +33,7 @@ Restarts restarted(Restarts restarts, Instant now) {
 Restarts look(Restarts restarts, Option<Instant> handshake, Instant now) {
   match (restarts.waiting, handshake) {
     (Some(attempt), Some(at)) if at > attempt.since -> Restarts(...restarts, waiting = None),
-    (Some(Attempt(since, left)), _) if Time.add(since, patience) <= now -> if left > 0 {
+    (Some(Attempt(since, left)), _) if since.add(patience) <= now -> if left > 0 {
       next = Attempt(since = now, left = left - 1)
       Restarts(count = restarts.count + 1, waiting = Some(next))
     } else {
@@ -45,5 +45,5 @@ Restarts look(Restarts restarts, Option<Instant> handshake, Instant now) {
 
 /// Whether the link was started again once, since the first start had no handshake.
 Bool isSecond(Restarts restarts) {
-  Functor.map(restarts.waiting, (attempt) -> attempt.left) == Some(most - 1)
+  restarts.waiting.map((attempt) -> attempt.left) == Some(most - 1)
 }

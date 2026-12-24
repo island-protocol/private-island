@@ -84,46 +84,46 @@ type InvitationText(String code, String requestToken, String text)
 /// The vectors. A byte sequence that the file gives as a rule is written out here.
 Vectors load[Go]() {
   read = try(() -> {
-    Vectors vectors = Json.decode(Json.encode(tree()))
+    Vectors vectors = Json.decode(tree().encode())
     vectors
   })
   match read {
     Ok(vectors) -> vectors,
-    Err(error) -> unreachable(Json.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
 /// The file as it is, without its explanations, and with every rule written out.
 Json tree[Go]() {
-  folder = getOr(Process.variable("KELP_TEST_FILES"), ".")
+  folder = Process.variable("KELP_TEST_FILES").getOr(".")
   text = match try(() -> File.read("${folder}/vectors.json")) {
     Ok(text) -> text,
-    Err(error) -> unreachable("KELP_TEST_FILES has to name the folder: ${File.errorMessage(error)}")
+    Err(error) -> unreachable("KELP_TEST_FILES has to name the folder: ${error.errorMessage()}")
   }
   match try(() -> Json.decode(text)) {
     Ok(json) -> _writtenOut(json),
-    Err(error) -> unreachable(Json.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
 Json _writtenOut(Json json) {
   match json {
-    JsonObject(fields) -> match (Map.get(fields, "length"), Map.get(fields, "byte")) {
+    JsonObject(fields) -> match (fields.get("length"), fields.get("byte")) {
       (Some(JsonInt(length)), Some(JsonString(rule))) ->
         JsonString(_inForm(fields, _bytes(rule, length))),
-      else -> JsonObject(Functor.map(Map.remove(fields, "about"), _writtenOut))
+      else -> JsonObject(fields.remove("about").map(_writtenOut))
     },
-    JsonArray(items) -> JsonArray(Functor.map(items, _writtenOut)),
+    JsonArray(items) -> JsonArray(items.map(_writtenOut)),
     else -> json
   }
 }
 
 // As base64, unless the rule asks for hexadecimal digits or for a PEM file.
 String _inForm(Map<String, Json> rule, Bytes bytes) {
-  match (Map.get(rule, "pem"), Map.get(rule, "hex")) {
+  match (rule.get("pem"), rule.get("hex")) {
     (Some(JsonString(label)), _) -> {
-      body = Array.chunk(String.toArray(Base64.encode(bytes)), 64)
-      lines = Functor.map(body, String.fromArray)
+      body = Base64.encode(bytes).toArray().chunk(64)
+      lines = body.map(String.fromArray)
       String.join(["-----BEGIN ${label}-----"] ++ lines ++ ["-----END ${label}-----", ""], "\n")
     },
     (_, Some(_)) -> Hex.encode(bytes),
@@ -133,13 +133,13 @@ String _inForm(Map<String, Json> rule, Bytes bytes) {
 
 // Byte `i` of so many, by a rule such as `7 * i` or `i + 1`, modulo 256.
 Bytes _bytes(String rule, Int length) {
-  (factor, first) = match Functor.map(String.words(rule), Int.parse) {
+  (factor, first) = match rule.words().map(Int.parse) {
     [None] -> (1, 0),
-    [Some(number), None, None] if String.contains(rule, "*") -> (number, 0),
+    [Some(number), None, None] if rule.contains("*") -> (number, 0),
     [Some(number), None, None] | [None, None, Some(number)] -> (1, number),
     else -> unreachable("${rule} is a rule this does not know")
   }
-  Bytes.fromArray(Array.filterMap(Array.range(0, length), (index) ->
-    UInt8.fromInt((factor * index + first) % 256)
-  ))
+  Bytes.fromArray(
+    Array.range(0, length).filterMap((index) -> UInt8.fromInt((factor * index + first) % 256))
+  )
 }

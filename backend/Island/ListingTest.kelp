@@ -9,42 +9,42 @@ import Std.Bytes (Bytes)
 otherCandidatesAreAMove[Test]() {
   there = Listing(...laptop, candidates = [at("10.120.7.9")])
   reordered = Listing(...laptop, candidates = [at("fd00::21"), at("192.168.1.23")])
-  Test.assert(Listing.hasMoved(laptop, there))
-  Test.assert(!Listing.hasMoved(laptop, reordered))
+  Test.assert(laptop.hasMoved(there))
+  Test.assert(!laptop.hasMoved(reordered))
 }
 
 aMissingOrFirstReportIsNoMove[Test]() {
   silent = Listing(...laptop, candidates = [])
-  Test.assert(!Listing.hasMoved(laptop, silent))
-  Test.assert(!Listing.hasMoved(silent, laptop))
+  Test.assert(!laptop.hasMoved(silent))
+  Test.assert(!silent.hasMoved(laptop))
 }
 
 aMoveIsNoticedAcrossAMissingReport[Test]() {
   silent = Listing(...laptop, candidates = [], start = None)
-  remembered = Listing.remembered(laptop, silent)
-  Test.assert(Listing.hasMoved(remembered, Listing(...laptop, candidates = [at("10.120.7.9")])))
-  Test.assert(Listing.hasRestarted(remembered, Listing(...laptop, start = start("two"))))
+  remembered = laptop.remembered(silent)
+  Test.assert(remembered.hasMoved(Listing(...laptop, candidates = [at("10.120.7.9")])))
+  Test.assert(remembered.hasRestarted(Listing(...laptop, start = start("two"))))
 }
 
 anotherPublicAddressIsAMove[Test]() {
   seenAt = (Endpoint seen) -> Listing(...laptop, seen)
-  Test.assert(Listing.hasMoved(laptop, seenAt(at("198.51.100.77"))))
-  Test.assert(!Listing.hasMoved(laptop, seenAt(Endpoint(...laptop.seen, port = 40001))))
+  Test.assert(laptop.hasMoved(seenAt(at("198.51.100.77"))))
+  Test.assert(!laptop.hasMoved(seenAt(Endpoint(...laptop.seen, port = 40001))))
 }
 
 aPrivateAddressThatHomeSeesIsNoMove[Test]() {
   router = Listing(...laptop, seen = at("192.168.1.1"))
-  Test.assert(!Listing.hasMoved(laptop, router))
-  Test.assert(!Listing.hasMoved(router, laptop))
-  Test.assert(!Listing.hasMoved(router, Listing(...laptop, seen = at("192.168.1.47"))))
+  Test.assert(!laptop.hasMoved(router))
+  Test.assert(!router.hasMoved(laptop))
+  Test.assert(!router.hasMoved(Listing(...laptop, seen = at("192.168.1.47"))))
 }
 
 anotherStartIsARestart[Test]() {
   started = (Option<Start> start) -> Listing(...laptop, start)
-  Test.assert(Listing.hasRestarted(laptop, started(start("two"))))
-  Test.assert(!Listing.hasRestarted(laptop, laptop))
-  Test.assert(!Listing.hasRestarted(laptop, started(None)))
-  Test.assert(!Listing.hasRestarted(started(None), laptop))
+  Test.assert(laptop.hasRestarted(started(start("two"))))
+  Test.assert(!laptop.hasRestarted(laptop))
+  Test.assert(!laptop.hasRestarted(started(None)))
+  Test.assert(!started(None).hasRestarted(laptop))
 }
 
 Listing laptop = Listing(

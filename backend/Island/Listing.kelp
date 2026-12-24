@@ -38,13 +38,13 @@ Bool hasRestarted(Listing before, Listing after) {
 Listing remembered(Listing before, Listing after) {
   Listing(
     ...after,
-    candidates = if Array.isEmpty(after.candidates) { before.candidates } else { after.candidates },
+    candidates = if after.candidates.isEmpty() { before.candidates } else { after.candidates },
     start = if after.start == None { before.start } else { after.start }
   )
 }
 
 Bool _haveChanged(Array<Endpoint> before, Array<Endpoint> after) {
-  !Array.isEmpty(before) && !Array.isEmpty(after) && Set.fromArray(before) != Set.fromArray(after)
+  !before.isEmpty() && !after.isEmpty() && Set.fromArray(before) != Set.fromArray(after)
 }
 
 Bool _isElsewhere(Endpoint before, Endpoint after) {

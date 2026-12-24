@@ -28,7 +28,6 @@ import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Log (Log)
-import Std.Map
 import Std.Random (Random)
 import Std.Set
 import Std.String
@@ -50,11 +49,10 @@ Wire.InviteResponse invite[State<Edge>, Deployment, Secrets, Random, Log, Fail<R
   place = _placeOf(edge, call.caller, request)
   // One for a limited device takes the place of the one still open for it.
   others = match place {
-    Reserved(address) if !String.isEmpty(request.slot) ->
-      Invitations.withdraw(edge.invitations, address),
+    Reserved(address) if !request.slot.isEmpty() -> edge.invitations.withdraw(address),
     else -> edge.invitations
   }
-  pin = if request.pin { Some(Invitations.unusedPin(others, now)) } else { None }
+  pin = if request.pin { Some(others.unusedPin(now)) } else { None }
   invitations = mapError(
     (error) -> match error {
       TooManyOpen ->
@@ -63,14 +61,14 @@ Wire.InviteResponse invite[State<Edge>, Deployment, Secrets, Random, Log, Fail<R
         RpcError(status = AlreadyExists, message = "an open invitation already names the address"),
       PinInUse -> RpcError(status = Unavailable, message = "the pin was taken meanwhile")
     },
-    () -> Invitations.open(others, now, Invitation(code, pin, place))
+    () -> others.open(now, Invitation(code, pin, place))
   )
   _setInvitations(invitations)
   Log.info("invitation opened", [])
   Wire.InviteResponse(
-    code = Code.format(code),
-    pin = getOr(Functor.map(pin, Pin.format), ""),
-    expiresUnix = Time.toUnix(Time.add(now, Invitations.lifetime)),
+    code = code.format(),
+    pin = pin.map(Pin.format).getOr(""),
+    expiresUnix = now.add(Invitations.lifetime).toUnix(),
     // Only the edge's own command line trusts the edge for the digest. An app writes its own.
     text = if call.caller == TheEdge { _linkFor(code) } else { "" }
   )
@@ -83,9 +81,9 @@ Wire.NetworkResponse network[State<Edge>, Deployment, Log, Fail<RpcError>](
 ) {
   _countAttempt(call)
   edge = State.get()
-  if !Invitations.isOpen(edge.invitations, call.now, Token(request.token)) { _refuse() }
+  if !edge.invitations.isOpen(call.now, Token(request.token)) { _refuse() }
   // An invitation from a device that has not taken the latest version names an earlier one.
-  named = Map.get(edge.descriptors.known, NetworkDigest(request.digest))
+  named = edge.descriptors.known.get(NetworkDigest(request.digest))
   match if named == None { Descriptors.inForce() } else { named } {
     Some(network) -> Wire.NetworkResponse(network),
     None -> _refuse()
@@ -98,14 +96,14 @@ Wire.EnrolResponse enrol[State<Edge>, Secrets, Log, Fail<RpcError>](
   Wire.EnrolRequest request
 ) {
   _countAttempt(call)
-  (shared, secrets) = orFail(_opened(State.get().settings.kem, request), _refusal)
+  (shared, secrets) = _opened(State.get().settings.kem, request).orFail(_refusal)
   Wire.EnrolSecrets(publicKey, kemPublicKey, ...) = secrets
-  attempt = orFail(_attemptOf(secrets), _refusal)
-  name = orFail(Name.parse(String.trim(secrets.name)), _refusal)
+  attempt = _attemptOf(secrets).orFail(_refusal)
+  name = Name.parse(secrets.name.trim()).orFail(_refusal)
 
-  (redeemed, invitations) = Invitations.redeem(State.get().invitations, call.now, attempt)
+  (redeemed, invitations) = State.get().invitations.redeem(call.now, attempt)
   _setInvitations(invitations)
-  place = orFail(redeemed, _refusal)
+  place = redeemed.orFail(_refusal)
   edge = State.get()
   if _isTaken(edge, name, publicKey) { _refuse() }
   address = match _addressAt(edge, place) {
@@ -116,37 +114,35 @@ Wire.EnrolResponse enrol[State<Edge>, Secrets, Log, Fail<RpcError>](
   Encapsulated(secret, ciphertext) = Secrets.secretFor(kemPublicKey)
   base = EdgeLink.baseOf(secret)
   device = Enrolled(name, publicKey, address, key = base, base, joined = call.now, rejoined = None)
-  Edge.put(device)
-  Log.info("enrolled ${Name.labelOf(name)} at ${address}", [])
+  device.put()
+  Log.info("enrolled ${name.labelOf()} at ${address}", [])
   membership = Protobuf.encode(_membership(edge, address, ciphertext))
   Wire.EnrolResponse(sealed = Sealed.seal([shared], EnrolReply, Secrets.nonce(), membership))
 }
 
 /// The names of limited devices that have not joined, with their addresses.
 Array<(String, Ip)> freeSlots(Edge edge) {
-  Array.filter(Map.toArray(edge.settings.limited), ((_, address)) ->
-    _claimed(edge, address) == Ok(address)
-  )
+  edge.settings.limited.toArray().filter(((_, address)) -> _claimed(edge, address) == Ok(address))
 }
 
 Place _placeOf[Fail<RpcError>](Edge edge, Identity caller, Wire.InviteRequest request) {
   match caller {
-    Joined(device) if Edge.isLimited(edge, device.address) ->
+    Joined(device) if edge.isLimited(device.address) ->
       Calls.refuse(PermissionDenied, "a limited member cannot invite devices"),
     else -> ()
   }
-  if !String.isEmpty(request.slot) {
-    match Map.get(edge.settings.limited, request.slot) {
+  if !request.slot.isEmpty() {
+    match edge.settings.limited.get(request.slot) {
       Some(address) if _claimed(edge, address) == Ok(address) -> Reserved(address),
       Some(_) -> Calls.refuse(AlreadyExists, "this device has already joined"),
       None -> Calls.refuse(NotFound, "no limited device has this name")
     }
-  } else if String.isEmpty(request.address) {
+  } else if request.address.isEmpty() {
     FirstFree
   } else if caller != TheEdge {
     Calls.refuse(PermissionDenied, "only the edge itself names an invitation's address")
   } else {
-    match Functor.map(Ip.parse(request.address), (address) -> _claimed(edge, address)) {
+    match Ip.parse(request.address).map((address) -> _claimed(edge, address)) {
       Some(Ok(address)) -> Reserved(address),
       Some(Err(AddressTaken)) -> Calls.refuse(AlreadyExists, "the address is taken"),
       Some(Err(OutsidePool)) -> Calls.refuse(InvalidArgument, "the address is outside the pool"),
@@ -159,8 +155,8 @@ Place _placeOf[Fail<RpcError>](Edge edge, Identity caller, Wire.InviteRequest re
 Option<Ip> _addressAt(Edge edge, Place place) {
   match place {
     FirstFree -> {
-      limited = Set.fromArray(Map.values(edge.settings.limited))
-      Pool.firstFree(edge.settings.trust.policy.pool, Edge.takenAddresses(edge) ++ limited)
+      limited = Set.fromArray(edge.settings.limited.values())
+      edge.settings.trust.policy.pool.firstFree(edge.takenAddresses() ++ limited)
     },
     Reserved(address) -> match _claimed(edge, address) {
       Ok(free) -> Some(free),
@@ -170,42 +166,42 @@ Option<Ip> _addressAt(Edge edge, Place place) {
 }
 
 Result<PoolError, Ip> _claimed(Edge edge, Ip address) {
-  try(() -> Pool.claim(edge.settings.trust.policy.pool, Edge.takenAddresses(edge), address))
+  try(() -> edge.settings.trust.policy.pool.claim(edge.takenAddresses(), address))
 }
 
 // Whether another device or machine has the key, or a name that gives the same label.
 Bool _isTaken(Edge edge, Name name, PublicKey publicKey) {
-  Edge.isFixed(edge, publicKey) ||
-    Foldable.any(edge.enrolled, (device) ->
-      device.publicKey == publicKey || Name.labelOf(device.name) == Name.labelOf(name)
+  edge.isFixed(publicKey) ||
+    edge.enrolled.any((device) ->
+      device.publicKey == publicKey || device.name.labelOf() == name.labelOf()
     )
 }
 
 // What the device sealed to the edge's key, and the secret that seals the answer.
 Option<(Key, Wire.EnrolSecrets)> _opened(StoredKey kem, Wire.EnrolRequest request) {
-  Monad.flatMap(MlKem.openStored(kem, request.edgeKemCiphertext), (shared) ->
-    Monad.flatMap(Sealed.open([shared], EnrolRequest, request.sealed), (message) ->
+  kem
+    .openStored(request.edgeKemCiphertext)
+    .flatMap((shared) -> Sealed.open([shared], EnrolRequest, request.sealed).flatMap((message) ->
       match try(() -> Protobuf.decode(message)) {
         Ok(secrets) -> Some((shared, secrets)),
         Err(_) -> None
       }
-    )
-  )
+    ))
 }
 
 Option<Attempt> _attemptOf(Wire.EnrolSecrets secrets) {
   match secrets.invitation {
-    Some(Wire.Code(code)) -> Functor.map(Code.parse(code), ByCode),
-    Some(Wire.Pin(pin)) -> Functor.map(Pin.parse(pin), ByPin),
+    Some(Wire.Code(code)) -> Code.parse(code).map(ByCode),
+    Some(Wire.Pin(pin)) -> Pin.parse(pin).map(ByPin),
     None -> None
   }
 }
 
 Wire.Membership _membership(Edge edge, Ip address, Bytes ciphertext) {
   settings = edge.settings
-  prefix = match Ip.prefix(settings.hubAddress, settings.prefix) {
+  prefix = match settings.hubAddress.prefix(settings.prefix) {
     Some(prefix) -> prefix,
-    None -> Ip.alone(settings.hubAddress)
+    None -> settings.hubAddress.alone()
   }
   // The device works the keys out by itself, and takes home's endpoint from home alone.
   Wire.Membership(
@@ -217,14 +213,14 @@ Wire.Membership _membership(Edge edge, Ip address, Bytes ciphertext) {
       presharedKey = "",
       host = "",
       port = None,
-      allowedIps = [Ip.network(prefix)]
+      allowedIps = [prefix.network()]
     )),
     edge = Some(Wire.Endpoint(
       publicKey = settings.edgeKey,
       presharedKey = "",
       host = settings.host,
       port = Some(settings.wireGuardPort),
-      allowedIps = [Ip.alone(settings.edgeAddress)]
+      allowedIps = [settings.edgeAddress.alone()]
     )),
     coordinator = "${settings.edgeAddress}:${settings.port}",
     kemCiphertext = ciphertext
@@ -232,12 +228,10 @@ Wire.Membership _membership(Edge edge, Ip address, Bytes ciphertext) {
 }
 
 String _linkFor[State<Edge>, Deployment, Log](Code code) {
-  match Monad.flatMap(Descriptors.inForce(), Descriptors.read) {
-    Some(network) -> InviteLink.format(InviteLink(
-      code,
-      edge = network.edge.enrolment,
-      network = Network.digestOf(Network.encode(network))
-    )),
+  match Descriptors.inForce().flatMap(Descriptors.read) {
+    Some(network) -> InviteLink.format(
+      InviteLink(code, edge = network.edge.enrolment, network = Network.digestOf(network.encode()))
+    ),
     None -> ""
   }
 }
@@ -251,10 +245,9 @@ _countAttempt[State<Edge>, Fail<RpcError>](Call<Identity> call) {
     Stranger(source) -> source,
     else -> _refuse()
   }
-  recent =
-    Map.filter(State.get().attempts, (_, (_, since)) -> call.now < Time.add(since, attemptsLast))
-  (count, since) = getOr(Map.get(recent, source), (0, call.now))
-  State.update((edge) -> Edge(...edge, attempts = Map.insert(recent, source, (count + 1, since))))
+  recent = State.get().attempts.filter((_, (_, since)) -> call.now < since.add(attemptsLast))
+  (count, since) = recent.get(source).getOr((0, call.now))
+  State.update((edge) -> Edge(...edge, attempts = recent.insert(source, (count + 1, since))))
   if count >= mostAttempts {
     Calls.refuse(ResourceExhausted, "too many enrolment attempts; try again later")
   }

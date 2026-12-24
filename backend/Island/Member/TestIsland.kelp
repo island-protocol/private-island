@@ -34,7 +34,7 @@ Int edge = 3
 
 /// A key that has its private half, unlike those of `TestKeys`.
 PublicKey keyOf(Int device) {
-  X25519.publicOf(TestKeys.privateKey(device))
+  TestKeys.privateKey(device).publicOf()
 }
 
 Signer signer = TestKeys.signer(101, "phone", LockKey.Device)
@@ -114,7 +114,7 @@ Peer peer(Int device, Int shared, String at, String allowed) {
 Wire.SignedRoster firstRoster[Go](Array<Int> devices) {
   signed(Roster(
     version = 1,
-    members = Functor.map(devices, admitted),
+    members = devices.map(admitted),
     lockKeys = [signer.key],
     previous = None,
     network = None
@@ -132,7 +132,7 @@ Member admitted(Int device) {
 
 Wire.SignedRoster signed[Go](Roster roster) {
   bytes = RosterMessage.encode(roster)
-  signature = LockKey.sign(signer.signing, Approval.signedBytes(bytes))
+  signature = signer.signing.sign(Approval.signedBytes(bytes))
   RosterMessage.toWire(
     SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
   )
@@ -142,7 +142,7 @@ Wire.SignedRoster signed[Go](Roster roster) {
 Directory directory(Instant now, UInt64 rosterVersion, Array<(Int, Listing)> devices) {
   Directory(
     issued = now,
-    seen = Functor.map(devices, ((device, listing)) -> Seen(publicKey = keyOf(device), listing)),
+    seen = devices.map(((device, listing)) -> Seen(publicKey = keyOf(device), listing)),
     heard = [],
     rosterVersion,
     roster = None,
@@ -158,25 +158,25 @@ Directory directory(Instant now, UInt64 rosterVersion, Array<(Int, Listing)> dev
 Listing at(String seen, Array<String> candidates) {
   Listing(
     seen = endpoint(seen),
-    candidates = Functor.map(candidates, endpoint),
+    candidates = candidates.map(endpoint),
     start = Some(Start(Bytes.fromArray([1])))
   )
 }
 
 Wire.SignedDirectory fromHome[Go](Directory directory) {
   bytes = DirectoryMessage.encode(directory)
-  signature = LockKey.sign(homeSigner.signing, DirectoryMessage.signedBytes(bytes))
+  signature = homeSigner.signing.sign(DirectoryMessage.signedBytes(bytes))
   DirectoryMessage.toWire(bytes, HomeSignature.of(signature))
 }
 
 /// The answer of a device to an offer, and the key that the pair then has. Home signs its own.
 (Wire.PairResponse, Key) answerOf[Go](Int device, Offer offer) {
-  Encapsulated(secret, ciphertext) = MlKem.encapsulate(offer.kem)
+  Encapsulated(secret, ciphertext) = offer.kem.encapsulate()
   proofKey = TestKeys.found(Pair.proofKey(TestKeys.privateKey(device), offer.from))
-  answer = Pair.answer(offer, proofKey, ciphertext)
+  answer = offer.answer(proofKey, ciphertext)
   signature = if device == home {
-    covered = Pair.answerBytes(offer, ciphertext)
-    Some(HomeSignature.of(LockKey.sign(homeSigner.signing, covered)))
+    covered = offer.answerBytes(ciphertext)
+    Some(HomeSignature.of(homeSigner.signing.sign(covered)))
   } else {
     None
   }
@@ -190,15 +190,15 @@ Endpoint endpoint(String text) {
 
 /// A device whose key comes after this one's, so that this one makes the offers.
 Int after(Int device) {
-  _found(device, (one) -> X25519.format(keyOf(device)) < X25519.format(keyOf(one)))
+  _found(device, (one) -> keyOf(device).format() < keyOf(one).format())
 }
 
 /// A device whose key comes before this one's, and which so makes the offers.
 Int before(Int device) {
-  _found(device, (one) -> X25519.format(keyOf(one)) < X25519.format(keyOf(device)))
+  _found(device, (one) -> keyOf(one).format() < keyOf(device).format())
 }
 
 Int _found(Int device, Bool fn(Int) isRight) {
-  others = Array.filter(Array.range(11, 30), (one) -> one != device && isRight(one))
-  TestKeys.found(Array.get(others, 0))
+  others = Array.range(11, 30).filter((one) -> one != device && isRight(one))
+  TestKeys.found(others.get(0))
 }

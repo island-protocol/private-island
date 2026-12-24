@@ -86,10 +86,10 @@ String errorMessage(NetworkError error) {
 
 /// How a device knows the edge where it enrols: by the certificate, or not at all without TLS.
 Security enrolmentOf[Fail<NetworkError>](Edge edge) {
-  if Bytes.isEmpty(edge.certificate) {
+  if edge.certificate.isEmpty() {
     Plaintext
   } else {
-    Pinned(orFail(Certificate.fromDer(edge.certificate), Malformed(field = "certificate")))
+    Pinned(Certificate.fromDer(edge.certificate).orFail(Malformed(field = "certificate")))
   }
 }
 
@@ -97,12 +97,12 @@ Security enrolmentOf[Fail<NetworkError>](Edge edge) {
 Network decode[Fail<NetworkError>](Bytes bytes) {
   Wire.Network wire = mapError(Unreadable, () -> Protobuf.decode(bytes))
   network = fromWire(wire)
-  if encode(network) != bytes { fail(NotCanonical) }
+  if network.encode() != bytes { fail(NotCanonical) }
   network
 }
 
 Bytes encode(Network network) {
-  Protobuf.encode(_toWire(network))
+  Protobuf.encode(network._toWire())
 }
 
 NetworkDigest digestOf(Bytes encoded) {
@@ -125,19 +125,19 @@ Wire.Network _toWire(Network network) {
     edgeAddress = edge.address,
     edgeName = edge.name,
     edgePort = edge.wireGuardPort,
-    prefix = Num.fromInt(Ip.bits(subnet)),
+    prefix = Num.fromInt(subnet.bits()),
     coordinatorPort = edge.port,
     edgeKem = edge.kem,
     hubEd25519 = hub.directoryKey.ed25519,
     hubMlDsa = hub.directoryKey.mlDsa,
     poolFirst = pool.first,
     poolLast = pool.last,
-    machines = Functor.map(machines, (machine) -> Wire.NetworkMachine(
+    machines = machines.map((machine) -> Wire.NetworkMachine(
       name = machine.name,
       address = machine.address,
       publicKey = machine.publicKey
     )),
-    lockKeys = Functor.map(lockKeys, LockKey.toWire),
+    lockKeys = lockKeys.map(LockKey.toWire),
     minRosterVersion = floor,
     deliverPort = hub.port,
     rosterDigest = firstRoster,
@@ -148,9 +148,8 @@ Wire.Network _toWire(Network network) {
 /// The descriptor in a message, however the message came about.
 Network fromWire[Fail<NetworkError>](Wire.Network wire) {
   if wire.version != version { fail(UnknownVersion(version = wire.version)) }
-  subnet =
-    orFail(Ip.prefix(wire.hubAddress, Int.fromUInt32(wire.prefix)), Malformed(field = "prefix"))
-  if Bytes.length(wire.edgeKem) != 1184 { fail(Malformed(field = "edgeKem")) }
+  subnet = wire.hubAddress.prefix(Int.fromUInt32(wire.prefix)).orFail(Malformed(field = "prefix"))
+  if wire.edgeKem.length() != 1184 { fail(Malformed(field = "edgeKem")) }
   Network(
     hub = Hub(
       publicKey = wire.hubKey,
@@ -168,12 +167,12 @@ Network fromWire[Fail<NetworkError>](Wire.Network wire) {
       certificate = wire.certificate,
       kem = wire.edgeKem
     ),
-    machines = Functor.map(wire.machines, (machine) ->
+    machines = wire.machines.map((machine) ->
       Machine(name = machine.name, address = machine.address, publicKey = machine.publicKey)
     ),
-    subnet = Ip.network(subnet),
+    subnet = subnet.network(),
     pool = Pool(first = wire.poolFirst, last = wire.poolLast),
-    lockKeys = Functor.map(wire.lockKeys, LockKey.fromWire),
+    lockKeys = wire.lockKeys.map(LockKey.fromWire),
     floor = wire.minRosterVersion,
     firstRoster = wire.rosterDigest,
     previous = wire.previous

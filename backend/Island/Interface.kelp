@@ -25,7 +25,7 @@ Option<Device> read[WireGuard, Log](InterfaceName interface) {
   match WireGuard.read(interface) {
     Ok(device) -> Some(device),
     Err(error) -> {
-      Log.warning("${interface} does not read: ${WireGuard.errorMessage(error)}", [])
+      Log.warning("${interface} does not read: ${error.errorMessage()}", [])
       None
     }
   }
@@ -39,13 +39,13 @@ KeyedDevice whenKeyed[Clock, WireGuard, Log](InterfaceName interface) {
 
 /// Makes the changes. `False` when the kernel refused, which the next look puts right.
 Bool change[WireGuard, Log](InterfaceName interface, Array<PeerChange> peers) {
-  if Array.isEmpty(peers) {
+  if peers.isEmpty() {
     True
   } else {
     match WireGuard.change(interface, [Peers(peers)]) {
       Ok(()) -> True,
       Err(error) -> {
-        Log.error("the peers were not changed: ${WireGuard.errorMessage(error)}", [])
+        Log.error("the peers were not changed: ${error.errorMessage()}", [])
         False
       }
     }
@@ -54,7 +54,7 @@ Bool change[WireGuard, Log](InterfaceName interface, Array<PeerChange> peers) {
 
 /// What the callers may be told: no call was a success when the interface is not in line.
 Array<Told> honest(Array<Told> told, Bool isInLine) {
-  Functor.map(told, ((ticket, delivery)) -> match delivery {
+  told.map(((ticket, delivery)) -> match delivery {
     Answered(Ok(_)) if !isInLine -> (ticket, Answered(Err(_notInLine))),
     else -> (ticket, delivery)
   })
@@ -68,7 +68,7 @@ KeyedDevice _whenKeyed[WireGuard, Clock, Log](InterfaceName interface, Bool isTo
     Ok(Device(privateKey = Some(privateKey), ...) as device) -> KeyedDevice(privateKey, device),
     else -> {
       reason = match read {
-        Err(error) -> WireGuard.errorMessage(error),
+        Err(error) -> error.errorMessage(),
         Ok(_) -> "it has no key"
       }
       if !isTold { Log.warning("waiting for ${interface}: ${reason}", []) }

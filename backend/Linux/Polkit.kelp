@@ -24,8 +24,7 @@ type Interaction(UInt32)
 
 type Decision(Bool isAuthorized, Bool isChallenge, Map<String, String> details)
 
-Authority authority =
-  DBus.interface(DBus.below(DBus.main("org.freedesktop.PolicyKit1"), "Authority"))
+Authority authority = DBus.main("org.freedesktop.PolicyKit1").below("Authority").interface()
 
 /// The person may be asked.
 Interaction withThePerson = Interaction(1)

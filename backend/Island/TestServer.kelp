@@ -13,9 +13,9 @@ waitFor[Go, Async](Target target) {
 
 _waitFor[Go, Async](Target target, Int tries) {
   options = Options(...Client.usual, deadline = Some(Time.seconds(5)))
-  answered = try(() -> Client.connect(target, (connection) ->
-    Client.call(connection, Wire.hubCurrent, Wire.CurrentRequest, options)
-  ))
+  answered = try(() ->
+    target.connect((connection) -> connection.call(Wire.hubCurrent, Wire.CurrentRequest, options))
+  )
   match answered {
     Err(RpcError(status = Unavailable, message)) -> {
       if tries == 0 { unreachable(message) }

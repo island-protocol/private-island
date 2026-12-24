@@ -18,12 +18,12 @@ renamingChangesTheMemberAndItsLockKeyAlone[Test]() {
 
 twoMembersNeverShareALabel[Test]() {
   taken = TestKeys.name("Phone!")
-  Test.assertEqual(Err(LabelInUse(label = Name.labelOf(taken))), renaming(laptop, taken))
+  Test.assertEqual(Err(LabelInUse(label = taken.labelOf())), renaming(laptop, taken))
   respelled = renaming(laptop, TestKeys.name("Laptop"))
   Test.assertEqual(
     Ok("Laptop"),
-    Functor.map(respelled, (changed) -> match changed.members {
-      [first, ...] -> Name.format(first.name),
+    respelled.map((changed) -> match changed.members {
+      [first, ...] -> first.name.format(),
       [] -> ""
     })
   )
@@ -51,7 +51,7 @@ aNewRecoveryKeyReplacesTheOld[Test]() {
 }
 
 anUntrustedKeyIsGone[Test]() {
-  left = RosterChange.untrusting(roster, LockKey.fingerprintOf(phoneKey))
+  left = RosterChange.untrusting(roster, phoneKey.fingerprintOf())
   Test.assertEqual([laptopKey, recovery], left.lockKeys)
 }
 

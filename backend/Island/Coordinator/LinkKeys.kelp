@@ -12,7 +12,6 @@ import Lib.Rpc (RpcError, Status)
 import Lib.WireGuard (Peer)
 import Lib.X25519 (PublicKey)
 import Std.Log (Log)
-import Std.Map
 import Std.Random (Random)
 import Std.Time (Duration, Instant)
 
@@ -31,7 +30,7 @@ Wire.RotateResponse rotate[State<Edge>, Secrets, Random, Fail<RpcError>](
   Encapsulated(secret, ciphertext) = Secrets.secretFor(request.kemPublicKey)
   number = Num.fromInt(Random.between(1, Bounded.maximum()))
   key = EdgeLink.rotated(base, secret)
-  _setRotation(peer, Agreed(number, key, expires = Time.add(call.now, patience)))
+  _setRotation(peer, Agreed(number, key, expires = call.now.add(patience)))
   Wire.RotateResponse(kemCiphertext = ciphertext, rotation = number)
 }
 
@@ -42,12 +41,12 @@ Wire.ConfirmResponse confirm[State<Edge>, Fail<RpcError>](
 ) {
   edge = State.get()
   (peer, _) = _linkOf(edge, call)
-  match Map.get(edge.rotations, peer) {
+  match edge.rotations.get(peer) {
     Some(Confirmed(number)) if number == request.rotation -> (),
     Some(Agreed(number, key, expires)) if number == request.rotation && call.now <= expires -> {
       _setRotation(peer, Confirmed(number))
       match call.caller {
-        Joined(device) -> Edge.put(Enrolled(...device, key)),
+        Joined(device) -> Enrolled(...device, key).put(),
         else -> State.update((before) -> Edge(...before, homeKey = Some(key)))
       }
     },
@@ -63,16 +62,15 @@ Wire.RejoinResponse rejoin[State<Edge>, Log, Fail<RpcError>](
 ) {
   Wire.RejoinRequest(publicKey, issuedUnix, proof) = request
   issued = Time.fromUnix(issuedUnix)
-  known = Monad.flatMap(X25519.parse(publicKey), (key) -> Map.get(State.get().enrolled, key))
+  known = X25519.parse(publicKey).flatMap((key) -> State.get().enrolled.get(key))
   match known {
     Some(device)
-        if EdgeLink.isAcceptable(
-          Rejoin(publicKey = device.publicKey, issued, proof),
+        if Rejoin(publicKey = device.publicKey, issued, proof).isAcceptable(
           device.base,
           call.now,
           device.rejoined
         ) -> {
-      Edge.put(Enrolled(...device, key = device.base, rejoined = Some(issued)))
+      Enrolled(...device, key = device.base, rejoined = Some(issued)).put()
       Log.info("the link to ${device.address} rejoined on its base key", [])
     },
     else -> Calls.refuse(PermissionDenied, "enrolment refused")
@@ -82,13 +80,12 @@ Wire.RejoinResponse rejoin[State<Edge>, Log, Fail<RpcError>](
 
 /// Puts a link that fell silent back on its base key, for the devices whose rejoin got lost.
 heal[State<Edge>, Log](Array<Peer> peers, Instant now) {
-  Foldable.forEach(State.get().enrolled, (device) -> {
-    peer = Foldable.find(peers, (one) -> one.publicKey == device.publicKey)
-    signs = [Monad.flatMap(peer, (one) -> one.handshake), device.rejoined]
-    heard =
-      Foldable.fold(signs, device.joined, (latest, sign) -> Ord.max(latest, getOr(sign, latest)))
-    if device.key != device.base && Time.add(heard, silence) < now {
-      Edge.put(Enrolled(...device, key = device.base))
+  State.get().enrolled.forEach((device) -> {
+    peer = peers.find((one) -> one.publicKey == device.publicKey)
+    signs = [peer.flatMap((one) -> one.handshake), device.rejoined]
+    heard = signs.fold(device.joined, (latest, sign) -> latest.max(sign.getOr(latest)))
+    if device.key != device.base && heard.add(silence) < now {
+      Enrolled(...device, key = device.base).put()
       Log.info(
         "the link to ${device.address} was silent for 10 minutes with no rejoin: it is back on its base key",
         []
@@ -107,5 +104,5 @@ heal[State<Edge>, Log](Array<Peer> peers, Instant now) {
 }
 
 _setRotation[State<Edge>](PublicKey peer, Rotation rotation) {
-  State.update((edge) -> Edge(...edge, rotations = Map.insert(edge.rotations, peer, rotation)))
+  State.update((edge) -> Edge(...edge, rotations = edge.rotations.insert(peer, rotation)))
 }

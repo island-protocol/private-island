@@ -22,7 +22,7 @@ import Std.String
 
 nothingStartsWithoutTheEdgesAddress[Test, Go]() {
   with TestHelper.on()
-  Foldable.forEach([None, Some(""), Some("fd00::3"), Some("edge")], (edge) -> {
+  [None, Some(""), Some("fd00::3"), Some("edge")].forEach((edge) -> {
     answer = TestHelper.asks(1, TestHelper.alice, Apply(config = TestHelper.config, edge))
     Test.assert(isRefused(answer))
   })
@@ -31,7 +31,7 @@ nothingStartsWithoutTheEdgesAddress[Test, Go]() {
 
 aConfigurationThatIsRefusedLeavesItsReason[Test, Go]() {
   with TestHelper.on()
-  everywhere = String.replace(TestHelper.config, "10.20.0.3/32", "0.0.0.0/0")
+  everywhere = TestHelper.config.replace("10.20.0.3/32", "0.0.0.0/0")
   answer =
     TestHelper.asks(1, TestHelper.alice, Apply(config = everywhere, edge = Some("10.20.0.3")))
   why = "the island never carries a default route"
@@ -118,7 +118,7 @@ aLostInterfaceIsMadeAgain[Test, Go]() {
   told = TestHelper.news(TestHelper.happens(3, NetworkChanged(isElsewhere = False)), 2)
   Test.assertEqual(["start 2", "start 2"], TestHelper.works())
   Test.assertEqual([Connecting, Connected], states(told))
-  Test.assert(!Array.contains(told, News.Wake))
+  Test.assert(!told.contains(News.Wake))
 }
 
 aLostInterfaceStaysAwayWhenIslandIsOff[Test, Go]() {
@@ -244,7 +244,7 @@ linksAndLogAreTheirOwnersAlone[Test, Go]() {
   _ = TestHelper.applies(2, [])
   TestHelper.handshook(3)
   told = TestHelper.happens(5, TimeToLook)
-  Test.assert(Foldable.any(TestHelper.news(told, 2), isPrivate))
+  Test.assert(TestHelper.news(told, 2).any(isPrivate))
   Test.assertEqual([], TestHelper.news(told, 3))
   _ = TestHelper.watches(6, TestHelper.bob, 4)
   Test.assertEqual([News.State(state = Connected)], TestHelper.watches(6, TestHelper.bob, 5))
@@ -258,7 +258,7 @@ everybodyHearsThatTheMachineWokeOrMoved[Test, Go]() {
   moved = TestHelper.happens(2, NetworkChanged(isElsewhere = True))
   woken = TestHelper.happens(3, Awoke)
   own = TestHelper.happens(4, NetworkChanged(isElsewhere = False))
-  Foldable.forEach([2, 3], (number) -> {
+  [2, 3].forEach((number) -> {
     Test.assertEqual([News.Wake], TestHelper.news(moved, number))
     Test.assertEqual([News.Wake], TestHelper.news(woken, number))
     Test.assertEqual([], TestHelper.news(own, number))
@@ -272,12 +272,8 @@ aLinkThatGoesSilentIsNews[Test, Go]() {
   _ = TestHelper.happens(5, TimeToLook)
   _ = TestHelper.watches(6, TestHelper.alice, 2)
   told = TestHelper.news(TestHelper.happens(181, TimeToLook), 2)
-  Test.assert(
-    Array.contains(told, News.Link(handshake = 1795700001, key = "${TestKeys.publicKey(1)}"))
-  )
-  Test.assert(
-    String.contains(logOf(), "tunnel tunnel: home AQEBAQEB is silent: last handshake 3 min ago")
-  )
+  Test.assert(told.contains(News.Link(handshake = 1795700001, key = "${TestKeys.publicKey(1)}")))
+  Test.assert(logOf().contains("tunnel tunnel: home AQEBAQEB is silent: last handshake 3 min ago"))
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +291,7 @@ theLogHasNoKeys[Test, Go]() {
   _ = TestHelper.applies(0, [11])
   TestHelper.handshook(1)
   _ = TestHelper.happens(100, TimeToLook)
-  Foldable.forEach(keysIn(TestHelper.config), (key) -> Test.assert(!String.contains(logOf(), key)))
+  keysIn(TestHelper.config).forEach((key) -> Test.assert(!logOf().contains(key)))
 }
 
 // ---------------------------------------------------------------------------
@@ -337,7 +333,7 @@ aLockKeyIsMadeOnceForEachUser[Test, Go]() {
   Test.assertEqual(made, TestHelper.asks(3, TestHelper.alice, LockCreate))
   Test.assertEqual(made, TestHelper.asks(4, TestHelper.alice, LockPublic))
   Test.assertNotEqual(made, TestHelper.asks(5, TestHelper.bob, LockCreate))
-  Test.assertEqual(Some(64), Functor.map(fileOf("lock-1000"), Bytes.length))
+  Test.assertEqual(Some(64), fileOf("lock-1000").map(Bytes.length))
 }
 
 aLockKeySignsWhatItsOwnerConfirmed[Test, Go]() {
@@ -396,7 +392,7 @@ aRecoveryPhraseSignsByItself[Test, Go]() {
     LockSignWithSeeds(seeds = seeds(64), message = Binary(Bytes.fromString("a roster")))
   )
   Test.assert(!isRefused(signed))
-  Foldable.forEach([0, 32, 63, 65, 128], (count) -> Test.assert(
+  [0, 32, 63, 65, 128].forEach((count) -> Test.assert(
     isRefused(TestHelper.asks(2, TestHelper.alice, LockPublicFromSeeds(seeds = seeds(count))))
   ))
 }
@@ -422,8 +418,8 @@ noKeyLeadsOutOfItsUsersFolder[Test, Go]() {
   with TestHelper.on()
   write = SecretWrite(key = "../lock-1001", value = secret("x"))
   Test.assertEqual(Reply.Done, TestHelper.asks(1, TestHelper.alice, write))
-  Test.assertEqual(["secrets-1000/2e2e2f6c6f636b2d31303031"], Map.keys(State.get().files))
-  Foldable.forEach(["", String.repeat("k", 129)], (key) ->
+  Test.assertEqual(["secrets-1000/2e2e2f6c6f636b2d31303031"], State.get().files.keys())
+  ["", "k".repeat(129)].forEach((key) ->
     Test.assert(isRefused(TestHelper.asks(2, TestHelper.alice, SecretRead(key))))
   )
 }
@@ -438,7 +434,7 @@ Bool isRefused(Reply.Reply reply) {
 }
 
 Array<TunnelState> states(Array<News.News> news) {
-  Array.filterMap(news, (one) -> match one {
+  news.filterMap((one) -> match one {
     News.State(state) -> Some(state),
     else -> None
   })
@@ -453,17 +449,19 @@ Bool isPrivate(News.News news) {
 }
 
 Option<Bytes> fileOf[State<Scene>](String name) {
-  Map.get(State.get().files, name)
+  State.get().files.get(name)
 }
 
 String logOf[State<Scene>]() {
-  getOr(Monad.flatMap(fileOf("log-1000"), String.fromBytes), "")
+  fileOf("log-1000").flatMap(String.fromBytes).getOr("")
 }
 
 // The private key and the pre-shared ones.
 Array<String> keysIn(String config) {
-  Array.filterMap(String.lines(config), (line) -> match String.splitOnce(line, " = ") {
-    Some(("PrivateKey" | "PresharedKey", key)) -> Some(key),
-    else -> None
-  })
+  config
+    .lines()
+    .filterMap((line) -> match line.splitOnce(" = ") {
+      Some(("PrivateKey" | "PresharedKey", key)) -> Some(key),
+      else -> None
+    })
 }

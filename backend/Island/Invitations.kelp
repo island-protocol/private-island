@@ -37,27 +37,25 @@ Int mostOpen = 16
 
 Invitations open[Fail<NotOpened>](Invitations invitations, Instant now, Invitation invitation) {
   Invitation(code, pin, place) = invitation
-  current = _live(invitations, now)
-  if Array.length(current) >= mostOpen { fail(TooManyOpen) }
-  if place != FirstFree && Foldable.any(current, (other) -> other.place == place) {
-    fail(AddressReserved)
-  }
+  current = invitations._live(now)
+  if current.length() >= mostOpen { fail(TooManyOpen) }
+  if place != FirstFree && current.any((other) -> other.place == place) { fail(AddressReserved) }
   guarded = match pin {
     Some(wanted) if _isInUse(wanted, current) -> fail(PinInUse),
     Some(wanted) -> Some(_Guarded(pin = wanted, guessesLeft = guesses)),
     None -> None
   }
-  added = _Open(token = Code.tokenOf(code), pin = guarded, place, expires = Time.add(now, lifetime))
+  added = _Open(token = code.tokenOf(), pin = guarded, place, expires = now.add(lifetime))
   Invitations(all = current ++ [added])
 }
 
 /// Uses up the invitation the attempt fits, and tells where its device will live. `None` is a
 /// refusal, which reads the same whatever was wrong.
 (Option<Place>, Invitations) redeem(Invitations invitations, Instant now, Attempt attempt) {
-  current = _live(invitations, now)
-  match Foldable.find(current, (invitation) -> _admits(invitation, attempt)) {
+  current = invitations._live(now)
+  match current.find((invitation) -> invitation._admits(attempt)) {
     Some(used) -> {
-      left = Array.filter(current, (invitation) -> invitation.token != used.token)
+      left = current.filter((invitation) -> invitation.token != used.token)
       (Some(used.place), Invitations(all = left))
     },
     None -> (None, Invitations(all = _afterRefusal(current, attempt)))
@@ -66,42 +64,42 @@ Invitations open[Fail<NotOpened>](Invitations invitations, Instant now, Invitati
 
 /// Whether the token is that of an open invitation.
 Bool isOpen(Invitations invitations, Instant now, Token token) {
-  Foldable.any(_live(invitations, now), (invitation) -> invitation.token == token)
+  invitations._live(now).any((invitation) -> invitation.token == token)
 }
 
 /// Closes the invitation that reserves the address, if there is one.
 Invitations withdraw(Invitations invitations, Ip address) {
-  left = Array.filter(invitations.all, (invitation) -> invitation.place != Reserved(address))
+  left = invitations.all.filter((invitation) -> invitation.place != Reserved(address))
   Invitations(all = left)
 }
 
 /// A random pin that no open invitation has.
 Pin unusedPin[Random](Invitations invitations, Instant now) {
   drawn = Pin.random()
-  if _isInUse(drawn, _live(invitations, now)) { unusedPin(invitations, now) } else { drawn }
+  if _isInUse(drawn, invitations._live(now)) { invitations.unusedPin(now) } else { drawn }
 }
 
 Array<_Open> _live(Invitations invitations, Instant now) {
-  Array.filter(invitations.all, (invitation) -> now < invitation.expires)
+  invitations.all.filter((invitation) -> now < invitation.expires)
 }
 
 Bool _admits(_Open invitation, Attempt attempt) {
   match (attempt, invitation.pin) {
-    (ByCode(code), _) -> invitation.token == Code.tokenOf(code),
+    (ByCode(code), _) -> invitation.token == code.tokenOf(),
     (ByPin(tried), Some(guarded)) -> guarded.pin == tried,
     (ByPin(_), None) -> False
   }
 }
 
 Bool _isInUse(Pin pin, Array<_Open> invitations) {
-  Foldable.any(invitations, (invitation) -> _admits(invitation, ByPin(pin)))
+  invitations.any((invitation) -> invitation._admits(ByPin(pin)))
 }
 
 // A wrong pin counts against every invitation that has one, since nothing says which was meant.
 Array<_Open> _afterRefusal(Array<_Open> invitations, Attempt attempt) {
   match attempt {
     ByCode(_) -> invitations,
-    ByPin(_) -> Array.filterMap(invitations, _afterWrongPin)
+    ByPin(_) -> invitations.filterMap(_afterWrongPin)
   }
 }
 

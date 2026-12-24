@@ -7,17 +7,17 @@ import Std.Bytes (Bytes)
 import Std.Time (Instant)
 
 Bytes about(String purpose, Array<Bytes> parts) {
-  Foldable.fold(parts, Bytes.fromString("island/v1 ${purpose}"), (statement, part) ->
+  parts.fold(Bytes.fromString("island/v1 ${purpose}"), (statement, part) ->
     statement ++ Bytes.fromArray([0]) ++ part
   )
 }
 
 /// A time as a part: seconds since 1970, in decimal.
 Bytes time(Instant instant) {
-  Bytes.fromString("${Time.toUnix(instant)}")
+  Bytes.fromString("${instant.toUnix()}")
 }
 
 /// A WireGuard key as a part: its base64 text.
 Bytes key(PublicKey key) {
-  Bytes.fromString(X25519.format(key))
+  Bytes.fromString(key.format())
 }

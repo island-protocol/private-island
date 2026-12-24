@@ -12,17 +12,13 @@ import Island.Network
 import Island.Trouble (Trouble)
 import Island.Wire
 import Lib.Base64
-import Lib.Ed25519
 import Lib.Flags (Argument, Command, Detail, FromFlag)
 import Lib.Ip (Ip)
-import Lib.MlDsa
-import Lib.MlKem
 import Lib.Protobuf (Message)
 import Lib.Qr
 import Lib.Rpc (Address, Unary)
 import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.X25519 (PublicKey)
-import Std.Bytes
 import Std.File
 import Std.String
 import Std.Task
@@ -107,7 +103,7 @@ instance FromFlag<_Configured> {
 }
 
 Detail<String> _socket =
-  Flags.of("SOCKET", "The coordinator's own socket") |> Flags.or("/run/island/admin.sock")
+  Flags.of("SOCKET", "The coordinator's own socket").or("/run/island/admin.sock")
 
 Command<Request> commandLine = Flags.group(
   "island-coordinator",
@@ -150,15 +146,15 @@ Command<Request> commandLine = Flags.group(
 invite[Operator, Go, Async, Fail<Trouble>](Inviting inviting) {
   request = Wire.InviteRequest(
     pin = inviting.hasPin,
-    address = getOr(Functor.map(inviting.address, Ip.format), ""),
+    address = inviting.address.map(Ip.format).getOr(""),
     slot = ""
   )
   invitation = _ask(inviting.socket, Wire.islandInvite, request)
   Operator.say("code ${invitation.code}")
   Operator.say("pin ${invitation.pin}")
-  if !String.isEmpty(invitation.text) {
+  if !invitation.text.isEmpty() {
     Operator.say("invite ${invitation.text}")
-    Foldable.forEach(Qr.encode(invitation.text), (code) -> Operator.say(Qr.toTerminal(code)))
+    Qr.encode(invitation.text).forEach((code) -> Operator.say(code.toTerminal()))
   }
 }
 
@@ -171,32 +167,34 @@ revoke[Go, Async, Fail<Trouble>](Revoking revoking) {
 /// between them.
 showLocks[Operator, Go, Async, Fail<Trouble>](Listing listing) {
   members = _ask(listing.socket, Wire.islandMembers, Wire.MembersRequest)
-  Foldable.forEach(Functor.map(members.offeredLockKeys, LockKey.fromWire), (key) -> {
-    fingerprint = Textual.toText(LockKey.fingerprintOf(key))
-    halves = [Base64.encode(Ed25519.toBytes(key.ed25519)), Base64.encode(MlDsa.toBytes(key.mlDsa))]
-    Operator.say(String.join([key.name, fingerprint] ++ halves, "\t"))
-  })
+  members.offeredLockKeys
+    .map(LockKey.fromWire)
+    .forEach((key) -> {
+      fingerprint = key.fingerprintOf().toText()
+      halves = [Base64.encode(key.ed25519.toBytes()), Base64.encode(key.mlDsa.toBytes())]
+      Operator.say(String.join([key.name, fingerprint] ++ halves, "\t"))
+    })
 }
 
 offerRecovery[Operator, Go, Async, Fail<Trouble>](Offering offering) {
   key = LockFolder.read(offering.folder, Recovery)
-  request = Wire.OfferLockKeyRequest(key = Some(LockKey.toWire(key)))
+  request = Wire.OfferLockKeyRequest(key = Some(key.toWire()))
   _ = _ask(offering.socket, Wire.islandOfferLockKey, request)
-  Operator.say(Textual.toText(LockKey.fingerprintOf(key)))
+  Operator.say(key.fingerprintOf().toText())
 }
 
 /// Makes the key that enrolment is sealed to, unless it is there, and says its public half.
 kemKeygen[Operator, Go, Fail<Trouble>](Folder kem) {
   key = Trouble.saying(Config.errorMessage, () -> Config.kemKey(kem.folder))
-  Operator.say(Base64.encode(MlKem.toBytes(MlKem.publicOf(key))))
+  Operator.say(Base64.encode(key.publicOf().toBytes()))
 }
 
 /// Says the digest and the size of the descriptor in the file.
 describeNetwork[Operator, Go, Fail<Trouble>](Described described) {
-  bytes = Network.encode(Deployment.load(described.path))
+  bytes = Deployment.load(described.path).encode()
   NetworkDigest(digest) = Network.digestOf(bytes)
   Operator.say("digest ${Base64.encodeUrl(digest)}")
-  Operator.say("bytes ${Bytes.length(bytes)}")
+  Operator.say("bytes ${bytes.length()}")
 }
 
 /// How long a coordinator that is just starting may take to open its socket.
@@ -212,8 +210,8 @@ a _ask[Go, Async, Fail<Trouble>, Message<q>, Message<a>](
   _ = Task.timeout(patience, () -> _untilThere(socket))
   target = Target(to = At(Socket(socket)), security = Plaintext)
   with Trouble.saying(Rpc.errorMessage)
-  with connection = Client.connect(target)
-  Client.call(connection, method, request, Client.usual)
+  with connection = target.connect()
+  connection.call(method, request, Client.usual)
 }
 
 _untilThere[Go, Async](String path) {

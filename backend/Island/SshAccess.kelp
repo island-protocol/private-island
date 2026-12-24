@@ -5,7 +5,6 @@
 /// than it was meant is refused rather than escaped.
 
 import Std.Array
-import Std.Char
 import Std.String
 
 /// Lets a name in. The fields are as the NixOS module writes them.
@@ -24,7 +23,7 @@ type AccessError =
 
 /// The whole file, a line for each.
 String format[Fail<AccessError>](Array<Access> accesses) {
-  String.join(Functor.map(accesses, (access) -> "${_line(access)}\n"), "")
+  String.join(accesses.map((access) -> "${access._line()}\n"), "")
 }
 
 String errorMessage(AccessError error) {
@@ -36,16 +35,16 @@ String errorMessage(AccessError error) {
 }
 
 String _line[Fail<AccessError>](Access access) {
-  patterns = getOr(access.from, [])
+  patterns = access.from.getOr([])
   if !_isPlain(access.principal, "._@-") { fail(UnsafePrincipal(text = access.principal)) }
-  Foldable.forEach(patterns, (pattern) ->
+  patterns.forEach((pattern) ->
     if !_isPlain(pattern, "._@-:/*?!") { fail(UnsafePattern(text = pattern)) }
   )
   command = match access.command {
     Some(text) -> ["command=\"${_quoted(text)}\""],
     None -> []
   }
-  from = if Array.isEmpty(patterns) { [] } else { ["from=\"${String.join(patterns, ",")}\""] }
+  from = if patterns.isEmpty() { [] } else { ["from=\"${String.join(patterns, ",")}\""] }
   match command ++ from {
     [] -> access.principal,
     else options -> "${String.join(options, ",")} ${access.principal}"
@@ -54,20 +53,21 @@ String _line[Fail<AccessError>](Access access) {
 
 // Letters, digits and the given signs, which sshd never takes apart. A `#` would begin a comment.
 Bool _isPlain(String text, String signs) {
-  !String.isEmpty(text) &&
-    Foldable.all(String.toArray(text), (character) ->
-      character <= '~' && Char.isLetter(character) ||
-      Char.isDigit(character) ||
-      String.contains(signs, String.fromArray([character]))
-    )
+  !text.isEmpty() &&
+    text
+      .toArray()
+      .all((character) ->
+        character <= '~' && character.isLetter() ||
+        character.isDigit() ||
+        signs.contains(String.fromArray([character]))
+      )
 }
 
 // A backslash at the end would take the closing quote with it.
 String _quoted[Fail<AccessError>](String command) {
-  hasControl =
-    Foldable.any(String.toArray(command), (character) -> character < ' ' || character == '\u{7f}')
-  if String.isEmpty(command) || hasControl || String.endsWith(command, "\\") {
+  hasControl = command.toArray().any((character) -> character < ' ' || character == '\u{7f}')
+  if command.isEmpty() || hasControl || command.endsWith("\\") {
     fail(UnsafeCommand(text = command))
   }
-  String.replace(command, "\"", "\\\"")
+  command.replace("\"", "\\\"")
 }

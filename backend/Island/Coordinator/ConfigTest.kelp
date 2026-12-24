@@ -3,11 +3,8 @@
 import Island.Coordinator.Config (ConfigError)
 import Island.TestKeys
 import Lib.Certificate
-import Lib.MlKem
 import Lib.Rpc.Server (Listen)
-import Lib.X25519
 import Std.File (FileError)
-import Std.Map
 import Std.String
 
 theModulesFileIsReadAndTheKeysAreMadeOnce[Test, Go, Async]() {
@@ -15,11 +12,8 @@ theModulesFileIsReadAndTheKeysAreMadeOnce[Test, Go, Async]() {
   first = loaded(folder, written(folder))
   second = loaded(folder, written(folder))
   Test.assertEqual((TestKeys.ip(1), 24), (first.settings.hubAddress, first.settings.prefix))
-  Test.assertEqual(
-    [TestKeys.ip(18)],
-    Functor.map(Map.toArray(first.settings.limited), ((_, ip)) -> ip)
-  )
-  Test.assert(MlKem.publicOf(first.settings.kem) == MlKem.publicOf(second.settings.kem))
+  Test.assertEqual([TestKeys.ip(18)], first.settings.limited.toArray().map(((_, ip)) -> ip))
+  Test.assert(first.settings.kem.publicOf() == second.settings.kem.publicOf())
   match first.enrolment {
     Tls(certificateFile, ...) -> Test.assert(Certificate.parse(File.read(certificateFile)) != None),
     else -> Test.assert(False)
@@ -29,11 +23,11 @@ theModulesFileIsReadAndTheKeysAreMadeOnce[Test, Go, Async]() {
 aMistakeIsReportedWithItsPlace[Test, Go, Async]() {
   with folder = within()
   path = "${folder}/coordinator.json"
-  File.write(path, String.replace(written(folder), "\"10.20.0.1\"", "\"10.20.0.01\""))
+  File.write(path, written(folder).replace("\"10.20.0.1\"", "\"10.20.0.01\""))
   match try(() -> Config.load(path)) {
     Err(error) -> Test.assertEqual(
       "the configuration does not read: hub.address: \"10.20.0.01\" is not a valid Ip",
-      Config.errorMessage(error)
+      error.errorMessage()
     ),
     Ok(_) -> Test.assert(False)
   }
@@ -42,7 +36,7 @@ aMistakeIsReportedWithItsPlace[Test, Go, Async]() {
 within[Go, r](fn[Go, Fail<FileError>, r](String) action) {
   match try(() -> File.temporary(action)) {
     Ok(()) -> (),
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -51,12 +45,12 @@ Config.Config loaded[Go, Async, Fail<FileError>](String folder, String text) {
   File.write(path, text)
   match try(() -> Config.load(path)) {
     Ok(config) -> config,
-    Err(error) -> unreachable(Config.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
 String written(String folder) {
-  key = (Int number) -> X25519.format(TestKeys.publicKey(number))
+  key = (Int number) -> TestKeys.publicKey(number).format()
   """
     {
       "interface": "island",

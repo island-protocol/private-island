@@ -30,15 +30,15 @@ aChangedDirectoryIsRefused[Test, Go]() {
 
 aDirectoryIsBelievedForFiveMinutes[Test, Go]() {
   signed = signedBy(home)
-  Test.assert(read(home, Time.add(now, Time.seconds(299)), signed) != None)
-  Test.assertEqual(None, read(home, Time.add(now, Time.seconds(300)), signed))
+  Test.assert(read(home, now.add(Time.seconds(299)), signed) != None)
+  Test.assertEqual(None, read(home, now.add(Time.seconds(300)), signed))
 }
 
 aCandidateInsideTheIslandIsLeftOut[Test]() {
   candidates = [endpoint("10.20.0.5:51820"), endpoint("192.168.7.5:51820")]
   Test.assertEqual(
     [endpoint("192.168.7.5:51820")],
-    DirectoryMessage.fromCandidates(island, Functor.map(candidates, DirectoryMessage.toCandidate))
+    DirectoryMessage.fromCandidates(island, candidates.map(DirectoryMessage.toCandidate))
   )
 }
 
@@ -83,7 +83,7 @@ Directory directory = Directory(
 
 Wire.SignedDirectory signedBy[Go](Signer signer) {
   bytes = DirectoryMessage.encode(directory)
-  signature = LockKey.sign(signer.signing, DirectoryMessage.signedBytes(bytes))
+  signature = signer.signing.sign(DirectoryMessage.signedBytes(bytes))
   DirectoryMessage.toWire(bytes, HomeSignature.of(signature))
 }
 

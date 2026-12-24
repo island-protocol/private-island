@@ -19,7 +19,7 @@ aLimitedDeviceIsShownHomeAlone[Test]() {
 
 aMoveIsNewsToThoseWhoMayPair[Test]() {
   moved = (PublicKey who) -> {
-    seen = Functor.map(directory.seen, (one) ->
+    seen = directory.seen.map((one) ->
       if one.publicKey == who {
         Seen(...one, listing = Listing(...one.listing, seen = endpoint(99)))
       } else {
@@ -58,14 +58,12 @@ whatConcernsTheIslandIsNewsToAll[Test]() {
       Directory(...directory, homeCandidates = []),
       Directory(...directory, logDrain = Some(drain))
     ],
-    (changed) ->
-      Test.assert(Foldable.all([laptop, phone, guest], (reader) -> isNewsTo(reader, changed)))
+    (changed) -> Test.assert([laptop, phone, guest].all((reader) -> isNewsTo(reader, changed)))
   )
 }
 
 aDirectoryIsGoodForFiveMinutes[Test]() {
-  current =
-    Array.filter([-300, -299, 0, 299, 300], (second) -> Directory.isCurrent(directory, at(second)))
+  current = [-300, -299, 0, 299, 300].filter((second) -> directory.isCurrent(at(second)))
   Test.assertEqual([-299, 0, 299], current)
 }
 
@@ -103,11 +101,11 @@ Reader reader(PublicKey publicKey) {
 }
 
 Array<PublicKey> shownTo(PublicKey who) {
-  Functor.map(Directory.shownTo(reader(who), directory).seen, (one) -> one.publicKey)
+  reader(who).shownTo(directory).seen.map((one) -> one.publicKey)
 }
 
 Bool isNewsTo(PublicKey who, Directory current) {
-  Directory.isNews(reader(who), directory, current)
+  reader(who).isNews(directory, current)
 }
 
 Instant at(Int second) {

@@ -14,12 +14,10 @@
 import Island.Approval (Approved, SignedRoster)
 import Island.EdgeKeys (EdgeKeys)
 import Island.Home.Home (Home, PairKeys, Settings, Trial)
-import Island.Name
 import Island.RosterMessage
 import Island.Ssh.Ledger
 import Island.Trouble (Trouble)
 import Island.Wire
-import Lib.Ip
 import Lib.Key (Key)
 import Lib.Protobuf (ProtobufError)
 import Lib.Unix
@@ -28,7 +26,6 @@ import Std.Array
 import Std.Bytes
 import Std.File (FileError)
 import Std.Int
-import Std.Json
 import Std.Map (Map)
 import Std.SortedMap
 import Std.String
@@ -52,64 +49,61 @@ String sshFolder(Places places) {
 /// Writes what home knows now and did not know before.
 save[Go, Fail<FileError>](Places places, Home before, Home after) {
   // Oldest first, so that `roster` ends with the latest.
-  Foldable.forEach(SortedMap.toArray(after.rosters), ((version, signed)) ->
-    if !SortedMap.contains(before.rosters, version) {
-      bytes = Protobuf.encode(RosterMessage.toWire(signed))
-      File.writePrivate("${places.state}/rosters/${version}", bytes)
-      File.writePrivate("${places.state}/roster", bytes)
-    }
-  )
-  Foldable.forEach(Array.zip(_private(before), _private(after)), ((old, new)) -> {
-    (name, text) = new
-    if old != new { File.writePrivate("${places.state}/${name}", Bytes.fromString(text)) }
-  })
-  if Home.members(before) != Home.members(after) { tell(places, after) }
+  after.rosters
+    .toArray()
+    .forEach(((version, signed)) ->
+      if !before.rosters.contains(version) {
+        bytes = Protobuf.encode(RosterMessage.toWire(signed))
+        File.writePrivate("${places.state}/rosters/${version}", bytes)
+        File.writePrivate("${places.state}/roster", bytes)
+      }
+    )
+  _private(before)
+    .zip(_private(after))
+    .forEach(((old, new)) -> {
+      (name, text) = new
+      if old != new { File.writePrivate("${places.state}/${name}", Bytes.fromString(text)) }
+    })
+  if before.members() != after.members() { places.tell(after) }
 }
 
 /// Writes the files that others read.
 tell[Go, Fail<FileError>](Places places, Home home) {
-  members = Functor.map(Home.members(home), (member) ->
-    (member, Name.formatLabel(Name.labelOf(member.name)))
-  )
+  members = home.members().map((member) -> (member, member.name.labelOf().formatLabel()))
   // Everybody may read them, whatever umask the program was started with.
   publish = (String path, Array<String> lines) ->
     Unix.replace(path, Bytes.fromString(_lines(lines)), Unix.readable)
   publish(
     places.names,
-    Functor.map(members, ((member, name)) ->
-      "${Ip.format(member.address)} ${name}.${home.settings.domain}"
-    )
+    members.map(((member, name)) -> "${member.address.format()} ${name}.${home.settings.domain}")
   )
-  Foldable.forEach(places.drainMembers, (path) ->
-    publish(path, Functor.map(members, ((member, name)) -> "${member.publicKey} ${name}"))
+  places.drainMembers.forEach((path) ->
+    publish(path, members.map(((member, name)) -> "${member.publicKey} ${name}"))
   )
 }
 
 // The files that only home reads, by their names in its folder. `pending` comes first: with it, a
 // key that nobody has proven is taken back after a crash.
 Array<(String, String)> _private(Home home) {
-  written = (Key key) -> expose(Key.format(key))
+  written = (Key key) -> key.format().expose()
   each = (Option<String> fn(PublicKey, PairKeys) line) ->
-    _lines(Array.filterMap(Map.toArray(home.pairs), ((member, keys)) -> line(member, keys)))
+    _lines(home.pairs.toArray().filterMap(((member, keys)) -> line(member, keys)))
   [
     (
       "pending",
-      each((member, keys) -> Functor.map(keys.trial, (trial) ->
-        "${member} ${written(trial.fallback)} ${Time.toUnix(trial.since)} ${written(keys.current)}"
+      each((member, keys) -> keys.trial.map((trial) ->
+        "${member} ${written(trial.fallback)} ${trial.since.toUnix()} ${written(keys.current)}"
       ))
     ),
     ("pairs", each((member, keys) -> Some("${member} ${written(keys.current)}"))),
-    (
-      "confirmed",
-      each((member, keys) -> Functor.map(keys.proven, (key) -> "${member} ${written(key)}"))
-    ),
-    ("edge-pending", _lines(Functor.map(EdgeKeys.possible(home.edgeKeys), written))),
-    ("ssh/issued.json", Ledger.format(home.ledger))
+    ("confirmed", each((member, keys) -> keys.proven.map((key) -> "${member} ${written(key)}"))),
+    ("edge-pending", _lines(home.edgeKeys.possible().map(written))),
+    ("ssh/issued.json", home.ledger.format())
   ]
 }
 
 String _lines(Array<String> lines) {
-  String.join(Functor.map(lines, (line) -> "${line}\n"), "")
+  String.join(lines.map((line) -> "${line}\n"), "")
 }
 
 // ---------------------------------------------------------------------------
@@ -125,25 +119,23 @@ Home load[Go, Fail<Trouble>](
 ) {
   Trouble.withFiles(() -> {
     File.createPrivateFolder("${places.state}/rosters")
-    File.createPrivateFolder(sshFolder(places))
+    File.createPrivateFolder(places.sshFolder())
   })
-  rosters = SortedMap.fromArray(Functor.map(_rosterFiles(places.state), (path) -> {
+  rosters = SortedMap.fromArray(_rosterFiles(places.state).map((path) -> {
     signed = _roster(path)
     (signed.roster.version, signed)
   }))
-  ledger = match _text("${sshFolder(places)}/issued.json") {
+  ledger = match _text("${places.sshFolder()}/issued.json") {
     "" -> Empty.empty(),
     // Without the ledger no certificate could be revoked.
     else text -> Trouble.saying(
-      (error) -> "the ledger of SSH certificates does not read: ${Json.errorMessage(error)}",
+      (error) -> "the ledger of SSH certificates does not read: ${error.errorMessage()}",
       () -> Ledger.parse(text)
     )
   }
   Home(
-    ...Home.empty(settings, _edgeKeys(places.state, edgeBase, inUse, now), now),
-    approved = Functor.map(SortedMap.last(rosters), ((_, latest)) ->
-      _approved(latest, SortedMap.values(rosters))
-    ),
+    ...settings.empty(_edgeKeys(places.state, edgeBase, inUse, now), now),
+    approved = rosters.last().map(((_, latest)) -> _approved(latest, rosters.values())),
     rosters,
     pairs = _pairs(places.state),
     ledger
@@ -153,9 +145,9 @@ Home load[Go, Fail<Trouble>](
 Array<String> _rosterFiles[Go, Fail<Trouble>](String state) {
   names = Trouble.withFiles(() -> File.list("${state}/rosters"))
   // Another name than a number is a file that was not finished.
-  numbered = Array.filter(names, (name) -> Int.parse(name) != None)
+  numbered = names.filter((name) -> Int.parse(name) != None)
   inForce = if _exists("${state}/roster") { ["${state}/roster"] } else { [] }
-  Functor.map(numbered, (name) -> "${state}/rosters/${name}") ++ inForce
+  numbered.map((name) -> "${state}/rosters/${name}") ++ inForce
 }
 
 // To go on without a roster that does not read would mean to accept an older one.
@@ -170,8 +162,8 @@ SignedRoster _roster[Go, Fail<Trouble>](String path) {
 
 // The descriptor in force came with the roster that named it first.
 Approved _approved(SignedRoster latest, Array<SignedRoster> all) {
-  carried = Array.filterMap(all, (signed) -> signed.carried)
-  network = Foldable.find(carried, (one) -> Some(one.digest) == latest.roster.network)
+  carried = all.filterMap((signed) -> signed.carried)
+  network = carried.find((one) -> Some(one.digest) == latest.roster.network)
   Approved(signed = latest, network)
 }
 
@@ -184,21 +176,23 @@ Map<PublicKey, PairKeys> _pairs[Go, Fail<Trouble>](String state) {
   trials = Map.fromArray(_rows("${state}/pending", (words) -> match words {
     [member, fallback, since, expected] -> {
       // The file has whole seconds, and a handshake in that one may still be on the old key.
-      at = Time.fromUnix(orFail(Int.parse(since), Unreadable) + 1)
+      at = Time.fromUnix(Int.parse(since).orFail(Unreadable) + 1)
       trial = Trial(fallback = _key(fallback), since = at, isRestarted = False)
       (_member(member), (_key(expected), trial))
     },
     else -> fail(Unreadable)
   }))
-  pairs = Functor.map(Map.toArray(keys("pairs")), ((member, key)) -> {
-    worked = Map.get(proven, member)
-    match Map.get(trials, member) {
-      // Whichever file was written last, the key on trial may be what the member has.
-      Some((expected, trial)) if worked != Some(expected) ->
-        (member, PairKeys(current = expected, proven = worked, trial = Some(trial))),
-      else -> (member, PairKeys(current = key, proven = worked, trial = None))
-    }
-  })
+  pairs = keys("pairs")
+    .toArray()
+    .map(((member, key)) -> {
+      worked = proven.get(member)
+      match trials.get(member) {
+        // Whichever file was written last, the key on trial may be what the member has.
+        Some((expected, trial)) if worked != Some(expected) ->
+          (member, PairKeys(current = expected, proven = worked, trial = Some(trial))),
+        else -> (member, PairKeys(current = key, proven = worked, trial = None))
+      }
+    })
   Map.fromArray(pairs)
 }
 
@@ -211,7 +205,7 @@ EdgeKeys _edgeKeys[Go, Fail<Trouble>](String state, Key base, Option<Key> inUse,
     (_, [first, ...]) -> first,
     else -> base
   }
-  EdgeKeys.start(base, key, Array.filter(kept, (other) -> other != key), now)
+  EdgeKeys.start(base, key, kept.filter((other) -> other != key), now)
 }
 
 /// A line that is not as home writes it.
@@ -219,17 +213,15 @@ type Unreadable
 
 // What the lines of a file say, without those that do not read. None when the file is not there.
 Array<a> _rows[Go, Fail<Trouble>](String path, a fn[Fail<Unreadable>](Array<String>) read) {
-  Array.filterMap(String.lines(_text(path)), (line) ->
-    toOption(try(() -> read(String.words(line))))
-  )
+  _text(path).lines().filterMap((line) -> try(() -> read(line.words())).toOption())
 }
 
 PublicKey _member[Fail<Unreadable>](String text) {
-  orFail(X25519.parse(text), Unreadable)
+  X25519.parse(text).orFail(Unreadable)
 }
 
 Key _key[Fail<Unreadable>](String text) {
-  orFail(Key.parse(secret(text)), Unreadable)
+  Key.parse(secret(text)).orFail(Unreadable)
 }
 
 // Empty when the file is not there.

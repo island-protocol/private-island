@@ -9,10 +9,7 @@ import Island.Coordinator.LinkKeys
 import Island.Coordinator.Relay
 import Island.Coordinator.Served (EdgeMethod)
 import Island.Coordinator.Shown
-import Island.Methods
 import Island.Serving (Event)
-import Island.Streams
-import Lib.Rpc
 import Lib.WireGuard (Peer)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -38,10 +35,10 @@ type News =
     match event {
       Called(ticket, origin, method, request) -> _answer(ticket, origin, method, request, now),
       Taken(ticket) ->
-        State.update((before) -> Edge(...before, streams = Streams.taken(before.streams, ticket))),
+        State.update((before) -> Edge(...before, streams = before.streams.taken(ticket))),
       Left(ticket) -> {
         Relay.withdraw(ticket)
-        State.update((before) -> Edge(...before, streams = Streams.left(before.streams, ticket)))
+        State.update((before) -> Edge(...before, streams = before.streams.left(ticket)))
       },
       Happened(Started) -> Descriptors.announce(),
       Happened(Looked(peers)) -> {
@@ -65,30 +62,30 @@ _answer[State<Edge>, Callers, Deployment, Secrets, Random, Log](
   edge = State.get()
   caller = Identity.identify(edge, origin, method.path, now)
   standing = Identity.standingOf(edge, caller)
-  refusal = match Methods.serve(method, Call(ticket, caller, now), standing, request) {
-    Some(error) -> ", refused: ${Rpc.errorMessage(error)}",
+  refusal = match method.serve(Call(ticket, caller, now), standing, request) {
+    Some(error) -> ", refused: ${error.errorMessage()}",
     None -> ""
   }
   // Anybody can make the others, as often as they like.
-  if !Array.contains(method.callers, AsStranger) {
-    Log.info("${Methods.nameOf(method)} from ${Calls.nameOf(origin)}${refusal}", [])
+  if !method.callers.contains(AsStranger) {
+    Log.info("${method.nameOf()} from ${origin.nameOf()}${refusal}", [])
   }
 }
 
 // Notes where home and the devices are. WireGuard has authenticated every one of them.
 _locate[State<Edge>, Log](Array<Peer> peers, Instant now) {
   edge = State.get()
-  places = Map.fromArray(Array.filterMap(peers, (peer) ->
-    Functor.map(peer.endpoint, (endpoint) -> (peer.publicKey, endpoint))
-  ))
-  before = Functor.map(edge.home, ((endpoint, _)) -> endpoint)
-  home = match Map.get(places, edge.settings.hubKey) {
+  places = Map.fromArray(
+    peers.filterMap((peer) -> peer.endpoint.map((endpoint) -> (peer.publicKey, endpoint)))
+  )
+  before = edge.home.map(((endpoint, _)) -> endpoint)
+  home = match places.get(edge.settings.hubKey) {
     Some(endpoint) if before != Some(endpoint) -> {
       Log.info("the hub moved", [])
       Some((endpoint, now))
     },
     else -> edge.home
   }
-  sightings = Map.filter(places, (publicKey, _) -> !Edge.isFixed(edge, publicKey))
+  sightings = places.filter((publicKey, _) -> !edge.isFixed(publicKey))
   State.update((current) -> Edge(...current, home, sightings))
 }

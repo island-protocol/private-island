@@ -154,66 +154,59 @@ Edge empty(Settings settings) {
 
 /// Whether only a signed roster makes members.
 Bool isLockdown(Edge edge) {
-  !Array.isEmpty(edge.settings.trust.genesis)
+  !edge.settings.trust.genesis.isEmpty()
 }
 
 Bool isMember(Edge edge, PublicKey publicKey) {
-  if isLockdown(edge) {
-    isApproved(edge, publicKey)
-  } else {
-    Map.contains(edge.enrolled, publicKey)
-  }
+  if edge.isLockdown() { edge.isApproved(publicKey) } else { edge.enrolled.contains(publicKey) }
 }
 
 /// Whether the roster in force has the device.
 Bool isApproved(Edge edge, PublicKey publicKey) {
   match edge.approved {
-    Some(approved) ->
-      Foldable.any(approved.signed.roster.members, (member) -> member.publicKey == publicKey),
+    Some(approved) -> approved.signed.roster.members.any((member) -> member.publicKey == publicKey),
     None -> False
   }
 }
 
 /// The devices that are members, in the order they joined.
 Array<Enrolled> members(Edge edge) {
-  Array.filter(Map.values(edge.enrolled), (device) -> isMember(edge, device.publicKey))
+  edge.enrolled.values().filter((device) -> edge.isMember(device.publicKey))
 }
 
 Bool isLimited(Edge edge, Ip address) {
-  Array.contains(Map.values(edge.settings.limited), address)
+  edge.settings.limited.values().contains(address)
 }
 
 /// The devices that reach only home.
 Set<PublicKey> limitedKeys(Edge edge) {
-  limited = Map.filter(edge.enrolled, (_, device) -> isLimited(edge, device.address))
-  Set.fromArray(Map.keys(limited))
+  limited = edge.enrolled.filter((_, device) -> edge.isLimited(device.address))
+  Set.fromArray(limited.keys())
 }
 
 /// The addresses that no other device can have.
 Set<Ip> takenAddresses(Edge edge) {
   edge.settings.trust.policy.reservedAddresses ++
-    Set.fromArray(Functor.map(Map.values(edge.enrolled), (device) -> device.address))
+    Set.fromArray(edge.enrolled.values().map((device) -> device.address))
 }
 
 /// Whether the key is that of a machine which the edge's configuration has, not a device's.
 Bool isFixed(Edge edge, PublicKey publicKey) {
-  Set.contains(edge.settings.trust.policy.reservedKeys, publicKey)
+  edge.settings.trust.policy.reservedKeys.contains(publicKey)
 }
 
 /// Adds the device, or replaces what is known of it.
 put[State<Edge>](Enrolled device) {
-  State.update((edge) ->
-    Edge(...edge, enrolled = Map.insert(edge.enrolled, device.publicKey, device))
-  )
+  State.update((edge) -> Edge(...edge, enrolled = edge.enrolled.insert(device.publicKey, device)))
 }
 
 /// Takes a device out, for good.
 forget[State<Edge>, Callers](PublicKey publicKey) {
-  streams = Streams.end(State.get().streams, AboutNeighbours(publicKey))
+  streams = State.get().streams.end(AboutNeighbours(publicKey))
   State.update((edge) -> Edge(
     ...edge,
-    enrolled = Map.remove(edge.enrolled, publicKey),
-    rotations = Map.remove(edge.rotations, publicKey),
+    enrolled = edge.enrolled.remove(publicKey),
+    rotations = edge.rotations.remove(publicKey),
     streams
   ))
 }

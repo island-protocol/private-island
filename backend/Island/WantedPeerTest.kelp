@@ -36,7 +36,7 @@ aPeerStartedAfreshGoesWhereItIsAimedAnew[Test]() {
 aPeerStartedAfreshWithoutAnEndpointGoesWhereItWasAimed[Test]() {
   lost = Peer(...present, endpoint = None)
   changes = WantedPeer.between(only(peer), only(WantedPeer(...peer, starts = 1)), [lost])
-  after = TestKeys.found(Array.get(TestWireGuard.changed([lost], changes), 0))
+  after = TestKeys.found(TestWireGuard.changed([lost], changes).get(0))
   Test.assertEqual(Some(lan), after.endpoint)
 }
 
@@ -49,7 +49,7 @@ aPeerThatIsMissingComesBackWhole[Test]() {
   wanted = WantedPeer(...peer, starts = 1)
   made = TestWireGuard.changed([], WantedPeer.between(only(peer), only(wanted), []))
   Test.assert(
-    Functor.map(made, (one) -> (one.presharedKey, one.allowed, one.endpoint)) ==
+    made.map((one) -> (one.presharedKey, one.allowed, one.endpoint)) ==
       [(Some(peer.key), present.allowed, Some(lan))]
   )
 }
@@ -64,7 +64,7 @@ Endpoint lan = endpoint("192.168.7.22:51820")
 
 WantedPeer peer = WantedPeer(
   key = TestKeys.sharedKey(1),
-  allowed = Some([Ip.alone(TestKeys.ip(10))]),
+  allowed = Some([TestKeys.ip(10).alone()]),
   keepalive = Some(Time.seconds(5)),
   aim = Some(Aim(endpoint = lan, count = 0)),
   starts = 0
@@ -78,7 +78,7 @@ Peer present = Peer(
   handshake = Some(Time.fromUnix(1795700000)),
   received = 0,
   sent = 0,
-  allowed = [Ip.alone(TestKeys.ip(10))],
+  allowed = [TestKeys.ip(10).alone()],
   keepalive = peer.keepalive
 )
 
@@ -87,7 +87,7 @@ Array<PeerChange> changes(WantedPeer before, WantedPeer after) {
 }
 
 Peer started(WantedPeer after) {
-  TestKeys.found(Array.get(TestWireGuard.changed([present], changes(peer, after)), 0))
+  TestKeys.found(TestWireGuard.changed([present], changes(peer, after)).get(0))
 }
 
 Map<PublicKey, WantedPeer> only(WantedPeer wanted) {

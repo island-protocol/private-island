@@ -25,11 +25,9 @@ import Lib.MlKem
 import Lib.Protobuf
 import Lib.Rpc (RpcError, Status)
 import Lib.WireGuard (PeerChange)
-import Lib.X25519
 import Std.Array
 import Std.Bytes
 import Std.Set
-import Std.Time
 
 // ---------------------------------------------------------------------------
 // Finding a neighbour
@@ -37,7 +35,7 @@ import Std.Time
 aNeighbourIsDialledByTheLadderOfItsCandidates[Test, Go, Async]() {
   with TestStory.settled([(beta, nearby)])
   TestStory.answers(1, NeighbourKey(TestIsland.keyOf(beta)), beta)
-  dialled = Functor.map([(2, 11), (11, 21), (21, 31), (31, 151), (151, 152)], ((from, to)) -> {
+  dialled = [(2, 11), (11, 21), (21, 31), (31, 151), (151, 152)].map(((from, to)) -> {
     TestStory.passes(from, to)
     TestStory.endpoint(beta)
   })
@@ -105,7 +103,7 @@ aNeighbourWhomTheRosterRemovesIsGone[Test, Go, Async]() {
     ...first.roster,
     version = 2,
     members = [TestIsland.admitted(10)],
-    previous = Some(Approval.digestOf(first))
+    previous = Some(first.digestOf())
   )
   TestStory.comesBack(5, Following(FromEdge), members(Some(TestIsland.signed(second)), []))
   Test.assert(TestStory.peer(beta) == None)
@@ -121,7 +119,7 @@ peersOfAnEarlierRunAreRemovedAndTheHostsKept[Test, Go, Async]() {
   Test.assert(strangers(TestIsland.settings(10)) == [RemovePeer(TestIsland.keyOf(beta))])
   keeping = Settings(
     ...TestIsland.machine(),
-    fixed = Set.fromArray(Functor.map([TestIsland.home, TestIsland.edge, beta], TestIsland.keyOf))
+    fixed = Set.fromArray([TestIsland.home, TestIsland.edge, beta].map(TestIsland.keyOf))
   )
   Test.assert(strangers(keeping) == [])
 }
@@ -271,7 +269,7 @@ Array<Told> asks[State<Story>, Go](Int device, Int second) {
     Called(
       ticket = Ticket(1),
       origin = Network(from = Endpoint(ip = TestKeys.ip(device), port = 4000), proof = ""),
-      method = TestKeys.found(Array.get(Step.machine, 0)),
+      method = TestKeys.found(Step.machine.get(0)),
       request = Protobuf.encode(request)
     )
   )
@@ -309,9 +307,11 @@ aDeviceThatIsAdmittedPairsWithHomeAtOnce[Test, Go, Async]() {
 
 aRosterThatNamesAnotherDescriptorSaysWhichToFollow[Test, Go, Async]() {
   own = NetworkTest.network
-  bytes = Network.encode(
-    Network.Network(...own, machines = [], previous = Some(Network.digestOf(NetworkTest.encoded)))
-  )
+  bytes = Network.Network(
+    ...own,
+    machines = [],
+    previous = Some(Network.digestOf(NetworkTest.encoded))
+  ).encode()
   recovery = TestKeys.signer(103, "recovery", Recovery)
   settings = TestIsland.settings(10)
   roster = Roster(
@@ -325,7 +325,7 @@ aRosterThatNamesAnotherDescriptorSaysWhichToFollow[Test, Go, Async]() {
   signed = SignedRoster(
     bytes = encoded,
     roster,
-    signature = LockKey.sign(recovery.signing, Approval.signedBytes(encoded)),
+    signature = recovery.signing.sign(Approval.signedBytes(encoded)),
     countersignatures = [],
     carried = RosterMessage.carriedNetwork(bytes)
   )
@@ -384,7 +384,7 @@ aStreamThatFailsWaitsForTheLinkOrHalfAMinute[Test, Go, Async]() {
   // Home came back at another address.
   State.update((story) -> Story(
     ...story,
-    peers = Functor.map(story.peers, (peer) ->
+    peers = story.peers.map((peer) ->
       if peer.publicKey == TestIsland.keyOf(TestIsland.home) {
         WireGuard.Peer(...peer, endpoint = Some(TestIsland.endpoint("203.0.113.4:51820")))
       } else {
@@ -433,10 +433,10 @@ Reply members(Option<Wire.SignedRoster> roster, Array<Wire.PairOffer> offers) {
   request = PairMessage.toRequest(offer)
   message = Wire.PairOffer(
     offer = 5,
-    fromKey = X25519.format(offer.from),
-    kemPublicKey = MlKem.toBytes(request.kemPublicKey),
+    fromKey = offer.from.format(),
+    kemPublicKey = request.kemPublicKey.toBytes(),
     proof = request.proof,
-    issuedUnix = Time.toUnix(request.issuedUnix)
+    issuedUnix = request.issuedUnix.toUnix()
   )
   (offer, message)
 }

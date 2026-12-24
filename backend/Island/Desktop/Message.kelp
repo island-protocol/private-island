@@ -6,7 +6,6 @@ import Lib.Base64
 import Lib.LocalSocket (Connection)
 import Std.Bits (Bits)
 import Std.Bytes (Bytes)
-import Std.Char
 import Std.Int
 import Std.Json (FromJson, Json, JsonError, JsonOptions, JsonVariants, ToJson)
 import Std.String
@@ -21,23 +20,22 @@ Int limit = 8 * 1024 * 1024
 Int headerLength = 4
 
 Bytes framed(Bytes body) {
-  length = Bytes.length(body)
-  header =
-    Functor.map([24, 16, 8, 0], (places) -> Num.fromInt(length / Bits.shiftLeft(1, places) % 256))
+  length = body.length()
+  header = [24, 16, 8, 0].map((places) -> Num.fromInt(length / Bits.shiftLeft(1, places) % 256))
   Bytes.fromArray(header) ++ body
 }
 
 /// The length that a header states, `None` when it is above the limit.
 Option<Int> lengthIn(Bytes header) {
-  length = Foldable.fold(Bytes.toArray(header), 0, (sum, byte) -> sum * 256 + Int.fromUInt8(byte))
+  length = header.toArray().fold(0, (sum, byte) -> sum * 256 + Int.fromUInt8(byte))
   if length <= limit { Some(length) } else { None }
 }
 
 /// The next message on the connection, `None` when the other side is gone or announces one above the
 /// limit.
 Option<Bytes> receive[Go, Async](Connection connection) {
-  match Monad.flatMap(LocalSocket.receive(connection, headerLength), lengthIn) {
-    Some(count) -> LocalSocket.receive(connection, count),
+  match connection.receive(headerLength).flatMap(lengthIn) {
+    Some(count) -> connection.receive(count),
     None -> None
   }
 }
@@ -47,8 +45,8 @@ JsonOptions options(String field) {
   JsonOptions(
     ...Json.defaults,
     variants = VariantAsField(name = field),
-    naming = (name) -> match String.toArray(name) {
-      [first, ...rest] -> String.fromArray([Char.toLower(first)] ++ rest),
+    naming = (name) -> match name.toArray() {
+      [first, ...rest] -> String.fromArray([first.toLower()] ++ rest),
       [] -> name
     }
   )
@@ -64,9 +62,9 @@ instance ToJson<Binary> {
 instance FromJson<Binary> {
   fromJson(value, options) {
     read = match value {
-      JsonString(text) -> Functor.map(Base64.decode(text), Binary),
+      JsonString(text) -> Base64.decode(text).map(Binary),
       else -> None
     }
-    orFail(read, JsonMismatch(path = "", message = "expected base64"))
+    read.orFail(JsonMismatch(path = "", message = "expected base64"))
   }
 }

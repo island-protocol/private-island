@@ -29,10 +29,8 @@ aConfigurationIsAppliedAndAWatcherLearnsOfIt[Test, Go, Async]() {
     first
   )
   Test.assertEqual("{\"reply\":\"applied\",\"started\":true}", applied)
-  Test.assert(Array.contains(news, "{\"event\":\"state\",\"state\":\"connected\"}"))
-  Test.assert(
-    Foldable.any(news, (line) -> String.contains(line, " tunnel tunnel: started: 2 peers"))
-  )
+  Test.assert(news.contains("{\"event\":\"state\",\"state\":\"connected\"}"))
+  Test.assert(news.any((line) -> line.contains(" tunnel tunnel: started: 2 peers")))
 }
 
 endpointsThatAreNamesAreFoundFirst[Test, Go, Async]() {
@@ -63,15 +61,17 @@ aLockKeySignsOnlyWhenItsOwnerConfirms[Test, Go, Async]() {
       "\"reply\":\"signature\"",
       "\"code\":\"cancelled\""
     ],
-    Array.filterMap(Array.zip(answers, answers), ((answer, _)) -> Foldable.find(
-      [
-        "\"code\":\"nolock\"",
-        "\"reply\":\"lock\"",
-        "\"reply\":\"signature\"",
-        "\"code\":\"cancelled\""
-      ],
-      (part) -> String.contains(answer, part)
-    ))
+    answers
+      .zip(answers)
+      .filterMap(((answer, _)) -> Foldable.find(
+        [
+          "\"code\":\"nolock\"",
+          "\"reply\":\"lock\"",
+          "\"reply\":\"signature\"",
+          "\"code\":\"cancelled\""
+        ],
+        (part) -> answer.contains(part)
+      ))
   )
 }
 
@@ -80,28 +80,25 @@ whatDoesNotReadIsRefusedAndTheConnectionGoesOn[Test, Go, Async]() {
     [asked(app, "{\"call\":\"format\"}"), asked(app, "{\"call\":\"wanted\"}")]
   ))
   Test.assert(match answers {
-    [refused, "{\"reply\":\"wanted\",\"on\":true}"] ->
-      String.contains(refused, "\"code\":\"request\""),
+    [refused, "{\"reply\":\"wanted\",\"on\":true}"] -> refused.contains("\"code\":\"request\""),
     else -> False
   })
 }
 
 aMessageAboveTheLimitEndsTheConnection[Test, Go, Async]() {
   answer = served((path) -> connected(path, (app) -> {
-    LocalSocket.send(app, Bytes.fromArray([0x7F, 0xFF, 0xFF, 0xFF]))
-    LocalSocket.receive(app, 1)
+    app.send(Bytes.fromArray([0x7F, 0xFF, 0xFF, 0xFF]))
+    app.receive(1)
   }))
   Test.assertEqual(None, answer)
 }
 
 // Each refusal is a long line in the user's log, which is news. The watcher reads none of it meanwhile.
 anAppThatTakesNoNewsIsLetGo[Test, Go, Async]() {
-  refused = TestHelper.applyCallTo("${String.repeat("a", 4000)}.example")
+  refused = TestHelper.applyCallTo("${"a".repeat(4000)}.example")
   isLetGo = served((path) -> connected(path, (watcher) -> {
     _ = asked(watcher, "{\"call\":\"watch\"}")
-    connected(path, (app) ->
-      Foldable.forEach(Array.range(0, 500), (_) -> { _ = asked(app, refused) })
-    )
+    connected(path, (app) -> Array.range(0, 500).forEach((_) -> { _ = asked(app, refused) }))
     endsWithin(watcher, 450)
   }))
   Test.assert(isLetGo)
@@ -118,12 +115,12 @@ Bool endsWithin[Go, Async](Connection connection, Int messages) {
 // ---------------------------------------------------------------------------
 
 String asked[Go, Async](Connection connection, String request) {
-  LocalSocket.send(connection, Message.framed(Bytes.fromString(request)))
+  connection.send(Message.framed(Bytes.fromString(request)))
   heard(connection)
 }
 
 String heard[Go, Async](Connection connection) {
-  match Monad.flatMap(Message.receive(connection), String.fromBytes) {
+  match Message.receive(connection).flatMap(String.fromBytes) {
     Some(text) -> text,
     None -> unreachable("the helper closed the connection")
   }
@@ -132,7 +129,7 @@ String heard[Go, Async](Connection connection) {
 a connected[Go, Async](String path, a fn[Go, Async](Connection) action) {
   match try(() -> LocalSocket.connect(path, action)) {
     Ok(result) -> result,
-    Err(error) -> unreachable(LocalSocket.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -154,7 +151,7 @@ a served[Go, Async](a fn[Go, Async](String) action) {
   }))
   match done {
     Ok(result) -> result,
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 

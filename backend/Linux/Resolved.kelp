@@ -21,10 +21,10 @@ type Family = InIPv4 | InIPv6
 /// put behind names of one word.
 type Domain(String name, Bool isForRoutingOnly)
 
-Manager manager = DBus.interface(DBus.main("org.freedesktop.resolve1"))
+Manager manager = DBus.main("org.freedesktop.resolve1").interface()
 
 Resolver resolver(Ip ip) {
-  Resolver(family = if Ip.isV4(ip) { InIPv4 } else { InIPv6 }, address = Ip.toBytes(ip))
+  Resolver(family = if ip.isV4() { InIPv4 } else { InIPv6 }, address = ip.toBytes())
 }
 
 /// Every name there is.

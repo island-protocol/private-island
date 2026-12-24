@@ -2,23 +2,20 @@ import Island.Watching (Watching)
 import Std.Time (Instant)
 
 aStreamThatServedForAWhileIsOpenedAgainAtOnce[Test]() {
-  Test.assertEqual(Watching.opened(at(30)), Watching.ended(served, at(30)))
+  Test.assertEqual(Watching.opened(at(30)), served.ended(at(30)))
 }
 
 aStreamThatFailedSoonWaitsHalfAMinute[Test]() {
-  lost = Watching.ended(served, at(29))
+  lost = served.ended(at(29))
   Test.assertEqual(Lost(since = at(29)), lost)
-  Test.assertEqual(
-    [False, True],
-    [Watching.isOverdue(lost, at(58)), Watching.isOverdue(lost, at(59))]
-  )
+  Test.assertEqual([False, True], [lost.isOverdue(at(58)), lost.isOverdue(at(59))])
 }
 
 aStreamThatNeverSpokeWaitsHoweverLongItLasted[Test]() {
-  Test.assertEqual(Lost(since = at(100)), Watching.ended(Watching.opened(at(0)), at(100)))
+  Test.assertEqual(Lost(since = at(100)), Watching.opened(at(0)).ended(at(100)))
 }
 
-Watching served = Watching.spoke(Watching.opened(at(0)), at(1))
+Watching served = Watching.opened(at(0)).spoke(at(1))
 
 Instant at(Int second) {
   Time.fromUnix(second)

@@ -2,7 +2,6 @@
 /// its command line.
 
 import Island.Commands.HomeCommands
-import Island.Commands.HomeInstall
 import Island.Commands.Operator
 import Island.Home.Config (Config)
 import Island.EdgeCall (EdgeAccess)
@@ -12,19 +11,15 @@ import Island.Home.Dialling
 import Island.Home.PublicAddress
 import Island.Home.LogDrain
 import Island.Home.Server
-import Island.Home.Signing
-import Island.Home.Store
 import Island.Journal
 import Island.Trouble (Trouble)
 import Island.Ssh.Authority
-import Island.Ssh.Keygen
 import Lib.Command (Commands)
 import Lib.Flags (Argument)
 import Lib.Http (ClientOptions)
 import Lib.InterfaceName (InterfaceName)
 import Lib.Ip
 import Lib.Key
-import Lib.MlKem
 import Lib.Network (Interface)
 import Lib.Rpc.Client (Security)
 import Lib.WireGuard (Device, WireGuard)
@@ -36,32 +31,31 @@ import Std.Task
 import Std.Time (Clock)
 
 main[Go, Async]() {
-  request = Flags.run(HomeCommands.commandLine)
+  request = HomeCommands.commandLine.run()
   Trouble.runProgram(() -> match request {
     HomeCommands.Run(Argument(configuration)) -> _run(configuration),
     HomeCommands.Drain(Argument(configuration)) -> _drain(configuration),
-    HomeCommands.Install(installing) ->
-      Operator.run(() -> Command.run(() -> HomeInstall.run(installing)))
+    HomeCommands.Install(installing) -> Operator.run(() -> Command.run(() -> installing.run()))
   })
 }
 
 _run[Go, Async, Fail<Trouble>](String path) {
   config = Config.load(path)
-  Foldable.forEach(config.tunnel, (tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
+  config.tunnel.forEach((tunnel) -> Trouble.saying(OwnInterface.errorMessage, () ->
     Network.run(() -> WireGuard.run(() -> OwnInterface.bringUp(config.interface, tunnel)))
   ))
-  Journal.run(() -> Command.run(() -> _prepareAuthority(Store.sshFolder(config.places))))
+  Journal.run(() -> Command.run(() -> _prepareAuthority(config.places.sshFolder())))
   with _really(config)
   (privateKey, device) = _untilKeyed(config.interface, False)
   settings = config.settings(privateKey)
-  edge = Foldable.find(device.peers, (peer) -> peer.publicKey == settings.edge.publicKey)
-  inUse = Monad.flatMap(edge, (peer) -> peer.presharedKey)
-  home = Store.load(config.places, settings, config.edgeBase, inUse, Clock.now())
+  edge = device.peers.find((peer) -> peer.publicKey == settings.edge.publicKey)
+  inUse = edge.flatMap((peer) -> peer.presharedKey)
+  home = config.places.load(settings, config.edgeBase, inUse, Clock.now())
   Server.run(config, home, (give) -> _watchNetwork(config.interface, give))
 }
 
 _drain[Go, Async, Fail<Trouble>](String path) {
-  Journal.run(() -> Time.runClock(() -> Http.run(_answerLimit, () -> LogDrain.run(path))))
+  Journal.run(() -> Time.runClock(() -> _answerLimit.run(() -> LogDrain.run(path))))
 }
 
 // The real world behind the server's effects.
@@ -72,21 +66,18 @@ a _really[Go, Async, r](Config config, a fn[Secrets, Outside, WireGuard, Clock, 
     security = Plaintext,
     base = config.edgeBase
   )
-  others = Others(
-    edge,
-    addressServices = config.addressSources,
-    sshFolder = Store.sshFolder(config.places)
-  )
+  others =
+    Others(edge, addressServices = config.addressSources, sshFolder = config.places.sshFolder())
   with Journal.run()
   with Time.runClock()
   with WireGuard.run()
   with Command.run()
-  with Http.run(_answerLimit)
-  with Asking.really(others)
+  with _answerLimit.run()
+  with others.really()
   match action() {
     Secrets.unguessable() -> Key.random(),
-    Secrets.secretFor(key) -> MlKem.encapsulate(key),
-    Secrets.sign(message) -> Signing.sign(config.signing, message)
+    Secrets.secretFor(key) -> key.encapsulate(),
+    Secrets.sign(message) -> config.signing.sign(message)
   }
 }
 
@@ -95,7 +86,7 @@ _prepareAuthority[Go, Commands, Log](String folder) {
   match try(() -> Authority.prepare(folder)) {
     Ok(_) -> (),
     Err(error) ->
-      Log.error("the SSH certificate authority is not ready: ${Keygen.errorMessage(error)}", [])
+      Log.error("the SSH certificate authority is not ready: ${error.errorMessage()}", [])
   }
 }
 
@@ -106,7 +97,7 @@ _prepareAuthority[Go, Commands, Log](String folder) {
     Ok(Device(privateKey = Some(key), ...) as device) -> (key, device),
     else -> {
       reason = match read {
-        Err(error) -> WireGuard.errorMessage(error),
+        Err(error) -> error.errorMessage(),
         Ok(_) -> "it has no key"
       }
       if !isTold { Log.warning("waiting for ${interface}: ${reason}", []) }
@@ -130,9 +121,9 @@ _watchNetwork[Go, Async, Fail<Trouble>](InterfaceName interface, fn[Async](Turn)
 }
 
 Array<Ip.Ip> _addressesOf(InterfaceName island, Array<Interface> interfaces) {
-  others = Array.filter(interfaces, (one) -> one.name != island)
-  usable = Array.filter(Monad.flatMap(others, (one) -> one.addresses), (one) -> one.isUsable)
-  Functor.map(usable, (one) -> Ip.address(one.address))
+  others = interfaces.filter((one) -> one.name != island)
+  usable = others.flatMap((one) -> one.addresses).filter((one) -> one.isUsable)
+  usable.map((one) -> one.address.address())
 }
 
 // More than any of the services has to say, and from no other address than the one asked.

@@ -42,7 +42,7 @@ Option<Bytes> run[Go, Async, WireGuard, Outside, Secrets, Clock, Log, Fail<RpcEr
   Array<Source<r>> outside
 ) {
   Start(settings, edge, interface, device) = start
-  node = Node.start(settings, edge, device, Clock.now())
+  node = settings.start(edge, device, Clock.now())
   running = _Running(interface, orders = Chan.make(64), moved = Chan.make(1))
   work = (fn[Async](Turn) give) -> _work(running.orders, give)
   using(
@@ -52,14 +52,14 @@ Option<Bytes> run[Go, Async, WireGuard, Outside, Secrets, Clock, Log, Fail<RpcEr
       () -> {
         Serving.serve(
           servers,
-          [work] ++ Functor.map(outside, (source) -> (fn[Async](Turn) give) -> source(give)),
+          [work] ++ outside.map((source) -> (fn[Async](Turn) give) -> source(give)),
           node,
-          (before, event) -> _follow(running, before, event),
-          (before) -> _look(running, before)
+          (before, event) -> running._follow(before, event),
+          (before) -> running._look(before)
         )
         None
       },
-      () -> Chan.receive(running.moved)
+      () -> running.moved.receive()
     )
   )
 }
@@ -67,16 +67,16 @@ Option<Bytes> run[Go, Async, WireGuard, Outside, Secrets, Clock, Log, Fail<RpcEr
 // Each piece of work is a task of its own, and ends when it is told to.
 _work[Go, Async, Outside](Chan<_Order> orders, fn[Async](Turn) give) {
   Map<Int, Chan<()>> none = Empty.empty()
-  _ = runState(none, () -> Task.scope(() -> Chan.forEach(orders, (order) -> match order {
+  _ = runState(none, () -> Task.scope(() -> orders.forEach((order) -> match order {
     _Begin(number, work = Work(work)) -> {
       end = Chan.make(1)
-      State.update((ends) -> Map.insert(ends, number, end))
+      State.update((ends) -> ends.insert(number, end))
       Task.start(() -> {
-        Task.race(() -> work(give), () -> { _ = Chan.receive(end) })
-        State.update((ends) -> Map.remove(ends, number))
+        Task.race(() -> work(give), () -> { _ = end.receive() })
+        State.update((ends) -> ends.remove(number))
       })
     },
-    _End(number) -> Foldable.forEach(Map.get(State.get(), number), Chan.close)
+    _End(number) -> State.get().get(number).forEach(Chan.close)
   })))
 }
 
@@ -93,10 +93,8 @@ _work[Go, Async, Outside](Chan<_Order> orders, fn[Async](Turn) give) {
     Jobs.cancel(number) -> State.update((all) -> all ++ [_End(number)])
   })
   isInLine = Interface.change(running.interface, _changes(running.interface, before, after))
-  Foldable.forEach(given, (order) -> Chan.send(running.orders, order))
-  if before.moved == None {
-    Foldable.forEach(after.moved, (network) -> Chan.send(running.moved, network))
-  }
+  given.forEach((order) -> running.orders.send(order))
+  if before.moved == None { after.moved.forEach((network) -> running.moved.send(network)) }
   (Interface.honest(told, isInLine), after)
 }
 
@@ -104,7 +102,7 @@ _work[Go, Async, Outside](Chan<_Order> orders, fn[Async](Turn) give) {
 // lose the endpoint that it was given since. So the peers are read again when any has to change.
 Array<PeerChange> _changes[WireGuard, Log](InterfaceName interface, Node before, Node after) {
   changes = Peers.between(before, after, after.peers)
-  if Array.isEmpty(changes) {
+  if changes.isEmpty() {
     []
   } else {
     match Interface.read(interface) {
@@ -117,7 +115,7 @@ Array<PeerChange> _changes[WireGuard, Log](InterfaceName interface, Node before,
 (Array<Told>, Node) _look[Async, WireGuard, Secrets, Clock, Log](_Running running, Node before) {
   match Interface.read(running.interface) {
     Some(device) -> {
-      (told, after) = _follow(running, before, Happened(Step.looked(device.peers)))
+      (told, after) = running._follow(before, Happened(Step.looked(device.peers)))
       _ = Interface.change(running.interface, Peers.strangers(after))
       (told, after)
     },

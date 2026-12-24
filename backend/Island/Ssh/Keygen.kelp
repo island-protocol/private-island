@@ -22,8 +22,8 @@ type Signed(String text, Certificate certificate)
 
 String errorMessage(KeygenError error) {
   match error {
-    NotRun(reason) -> Command.errorMessage(reason),
-    NotRead(reason) -> File.errorMessage(reason),
+    NotRun(reason) -> reason.errorMessage(),
+    NotRead(reason) -> reason.errorMessage(),
     NoKey(path) -> "${path} holds no Ed25519 key",
     WrongCertificate -> "ssh-keygen wrote a certificate for something else"
   }
@@ -38,13 +38,13 @@ make[Commands, Go, Fail<KeygenError>](String path, String comment) {
 
 /// The key in a `.pub` file.
 PublicKey readPublic[Go, Fail<KeygenError>](String path) {
-  orFail(Ssh.parse(_file(() -> File.read(path))), NoKey(path))
+  Ssh.parse(_file(() -> File.read(path))).orFail(NoKey(path))
 }
 
 /// Signs a certificate with the authority's private key.
 Signed sign[Commands, Go, Fail<KeygenError>](String authority, Order order) {
   with folder = _inFolder()
-  _file(() -> File.write("${folder}/key.pub", "${Ssh.format(order.key)}\n"))
+  _file(() -> File.write("${folder}/key.pub", "${order.key.format()}\n"))
   kind = if order.kind == Host { ["-h"] } else { [] }
   _run(
     ["-s", authority, "-I", order.id, "-n", String.join(order.principals, ",")] ++
@@ -52,9 +52,9 @@ Signed sign[Commands, Go, Fail<KeygenError>](String authority, Order order) {
       kind ++
       ["${folder}/key.pub"]
   )
-  text = String.trim(_file(() -> File.read("${folder}/key-cert.pub")))
+  text = _file(() -> File.read("${folder}/key-cert.pub")).trim()
   signer = readPublic("${authority}.pub")
-  certificate = orFail(Ssh.parseCertificate(text), WrongCertificate)
+  certificate = Ssh.parseCertificate(text).orFail(WrongCertificate)
   if !_isOrdered(certificate, order, signer) { fail(WrongCertificate) }
   Signed(text, certificate)
 }
@@ -62,7 +62,7 @@ Signed sign[Commands, Go, Fail<KeygenError>](String authority, Order order) {
 /// The list that revokes these serials of the authority, for sshd's `RevokedKeys`.
 Bytes revocationList[Commands, Go, Fail<KeygenError>](String authority, Array<UInt64> serials) {
   with folder = _inFolder()
-  lines = Functor.map(serials, (serial) -> "serial: ${serial}\n")
+  lines = serials.map((serial) -> "serial: ${serial}\n")
   _file(() -> File.write("${folder}/serials", String.join(lines, "")))
   _run(["-k", "-f", "${folder}/list", "-s", "${authority}.pub", "${folder}/serials"])
   _file(() -> File.readBytes("${folder}/list"))
@@ -78,11 +78,11 @@ Bool isRevoked[Commands, Fail<KeygenError>](String list, String certificate) {
 
 // Seconds since 1970 in hexadecimal: every other form is read in the machine's own time zone.
 String _time(Instant instant) {
-  "0x${_hexadecimal(Time.toUnix(instant))}"
+  "0x${_hexadecimal(instant.toUnix())}"
 }
 
 String _hexadecimal(Int number) {
-  digit = String.slice("0123456789abcdef", number % 16, number % 16 + 1)
+  digit = "0123456789abcdef".slice(number % 16, number % 16 + 1)
   if number < 16 { digit } else { _hexadecimal(number / 16) ++ digit }
 }
 
@@ -95,7 +95,7 @@ Bool _isOrdered(Certificate certificate, Order order, PublicKey signer) {
 }
 
 _run[Commands, Fail<KeygenError>](Array<String> arguments) {
-  _ = mapError(NotRun, () -> Command.outputOf(Command.of("ssh-keygen", ["-q"] ++ arguments)))
+  _ = mapError(NotRun, () -> Command.of("ssh-keygen", ["-q"] ++ arguments).outputOf())
 }
 
 a _file[Fail<KeygenError>, r](a fn[Fail<FileError>, r]() action) {

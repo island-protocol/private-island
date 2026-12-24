@@ -6,7 +6,6 @@ import Island.LockKey (LockKey, Role)
 import Island.Roster (Member, Roster)
 import Island.RosterMessage
 import Island.TestKeys
-import Lib.Ed25519
 import Lib.Protobuf (ProtobufError)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -17,7 +16,7 @@ aRosterReadsBack[Test]() {
 
 aSignedRosterReadsBack[Test, Go]() {
   bytes = RosterMessage.encode(roster)
-  sign = () -> LockKey.sign(TestKeys.signer(1, "laptop", Device).signing, bytes)
+  sign = () -> TestKeys.signer(1, "laptop", Device).signing.sign(bytes)
   signed =
     SignedRoster(bytes, roster, signature = sign(), countersignatures = [sign()], carried = None)
   Test.assertEqual(Ok(signed), try(() -> RosterMessage.fromWire(RosterMessage.toWire(signed))))
@@ -32,7 +31,7 @@ aMembersFieldsHaveOneSpelling[Test]() {
   )
   Test.assertEqual(
     Ok([TestKeys.publicKey(20)]),
-    Functor.map(read(withMember(good)), (read) -> Functor.map(read.members, (one) -> one.publicKey))
+    read(good.withMember()).map((read) -> read.members.map((one) -> one.publicKey))
   )
   Foldable.forEach(
     [
@@ -44,13 +43,13 @@ aMembersFieldsHaveOneSpelling[Test]() {
     ],
     ((field, member)) -> Test.assertEqual(
       Err(ProtobufField(field = "Admitted.${field}", message = "is not valid")),
-      read(withMember(member))
+      read(member.withMember())
     )
   )
 }
 
 aLockKeyHasBothHalves[Test]() {
-  half = Halves(ed25519 = Ed25519.toBytes(key.ed25519), mlDsa = Bytes.fromString("short"))
+  half = Halves(ed25519 = key.ed25519.toBytes(), mlDsa = Bytes.fromString("short"))
   Test.assertEqual(
     Err(ProtobufField(field = "LockKey.ml_dsa", message = "is not valid")),
     read(Protobuf.encode(OfHalves(version = 1, lockKeys = [half])))

@@ -63,9 +63,9 @@ Approved approve[Fail<Refusal>](Trust trust, Option<Approved> held, SignedRoster
     None -> trust.genesis
   }
   signers = _signersOf(trusted, signed)
-  isRecovery = Foldable.any(signers, (key) -> key.role == Recovery)
-  next = _following(trust, held, signed, isRecovery)
-  isEnough = isRecovery || Array.length(signers) >= 2 || !_takesTwo(trusted, held, signed.roster)
+  isRecovery = signers.any((key) -> key.role == Recovery)
+  next = trust._following(held, signed, isRecovery)
+  isEnough = isRecovery || signers.length() >= 2 || !_takesTwo(trusted, held, signed.roster)
   if !isEnough { fail(NeedsSecondSignature) }
   next
 }
@@ -83,16 +83,16 @@ Bytes signedBytes(Bytes roster) {
 // a bad countersignature counts for nothing.
 Array<LockKey> _signersOf[Fail<Refusal>](Array<LockKey> trusted, SignedRoster signed) {
   SignedRoster(bytes, signature, countersignatures, ...) = signed
-  if Array.length(countersignatures) >= Array.length(trusted) { fail(TooManySignatures) }
+  if countersignatures.length() >= trusted.length() { fail(TooManySignatures) }
   message = signedBytes(bytes)
   signer = signature.signer
-  match Foldable.find(trusted, (key) -> LockKey.fingerprintOf(key) == signer) {
-    Some(key) if LockKey.isSigned(key, message, signature) -> (),
+  match trusted.find((key) -> key.fingerprintOf() == signer) {
+    Some(key) if key.isSigned(message, signature) -> (),
     Some(_) -> fail(BadSignature(signer)),
     None -> fail(UnknownSigner(signer))
   }
-  Array.filter(trusted, (key) ->
-    Foldable.any([signature] ++ countersignatures, (one) -> LockKey.isSigned(key, message, one))
+  trusted.filter((key) ->
+    Foldable.any([signature] ++ countersignatures, (one) -> key.isSigned(message, one))
   )
 }
 
@@ -104,9 +104,9 @@ Approved _following[Fail<Refusal>](
   SignedRoster signed,
   Bool isRecovery
 ) {
-  _checkChain(trust, held, signed, isRecovery)
-  current = Functor.map(held, (approved) -> approved.signed.roster)
-  mapError(BreaksRule, () -> Roster.check(trust.policy, current, signed.roster))
+  trust._checkChain(held, signed, isRecovery)
+  current = held.map((approved) -> approved.signed.roster)
+  mapError(BreaksRule, () -> trust.policy.check(current, signed.roster))
   network = _networkAfter(held, signed, isRecovery)
   carried = if _isNetworkChange(held, signed.roster) { network } else { None }
   Approved(signed = SignedRoster(...signed, carried), network)
@@ -126,10 +126,10 @@ _checkChain[Fail<Refusal>](
 ) {
   match (held, trust.pinned) {
     (Some(approved), _) -> {
-      follows = signed.roster.previous == Some(digestOf(approved.signed))
+      follows = signed.roster.previous == Some(approved.signed.digestOf())
       if !follows && !isRecovery { fail(NotChained) }
     },
-    (None, Some(pinned)) -> if digestOf(signed) != pinned { fail(NotPinned) },
+    (None, Some(pinned)) -> if signed.digestOf() != pinned { fail(NotPinned) },
     (None, None) -> ()
   }
 }
@@ -146,7 +146,7 @@ Option<CarriedNetwork> _networkAfter[Fail<Refusal>](
 ) {
   before = _networkNamedBy(held)
   match (signed.roster.network, signed.carried) {
-    (after, _) if after == before -> Monad.flatMap(held, (approved) -> approved.network),
+    (after, _) if after == before -> held.flatMap((approved) -> approved.network),
     (None, _) -> fail(NetworkNotChained),
     (Some(digest), Some(carried)) if carried.digest == digest -> {
       follows = before == None || carried.previous == before || isRecovery
@@ -162,10 +162,10 @@ Bool _isNetworkChange(Option<Approved> held, Roster roster) {
 }
 
 Option<NetworkDigest> _networkNamedBy(Option<Approved> held) {
-  Monad.flatMap(held, (approved) -> approved.signed.roster.network)
+  held.flatMap((approved) -> approved.signed.roster.network)
 }
 
 // What the keys may do, whatever they are called and in whichever order they are listed.
 Set.Set<(Fingerprint, Role)> _powers(Array<LockKey> keys) {
-  Set.fromArray(Functor.map(keys, (key) -> (LockKey.fingerprintOf(key), key.role)))
+  Set.fromArray(keys.map((key) -> (key.fingerprintOf(), key.role)))
 }

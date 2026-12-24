@@ -44,7 +44,7 @@ Command<Request> _join = Flags.commandWith(
   "Enrol this machine and print its membership as JSON.",
   (Joining joining) -> {
     // Whether the options go together is the join's to know.
-    _ = mapError((reason) -> Misuse(reason), () -> Join.wayOf(joining))
+    _ = mapError((reason) -> Misuse(reason), () -> joining.wayOf())
     Join(joining)
   },
   (joining) -> (
@@ -54,8 +54,7 @@ Command<Request> _join = Flags.commandWith(
       host = Flags.of("HOST", "The edge's host, to join without a network file"),
       port = Flags.about("The port where that edge enrols"),
       edgeKem = Flags.of("KEY", "That edge's ML-KEM key, in base64")
-    ))
-      |> Flags.ifGiven,
+    )).ifGiven(),
     invitation = Flags.of(
       "INVITATION",
       "The invitation as text, as an app or `island-coordinator invite` shows it"
@@ -106,12 +105,11 @@ instance FromFlag<_Follow> {
         edgeKey = Flags.of("KEY", "The edge's WireGuard key"),
         hubSigning = Flags.of("FOLDER", "The public half of the hub's signing key"),
         trust = Flags.of("FILE", "The trust file")
-      ))
-        |> Flags.ifGiven,
+      )).ifGiven(),
       network = Flags.of("FILE", "The network file that `island join` wrote"),
       interface = Flags.about("The WireGuard interface"),
       edgeBase = Flags.of("KEY", "The key that joining gave the link to the edge"),
-      rotateEvery = Flags.of("SECONDS", "How long a key is used") |> Flags.or(120)
+      rotateEvery = Flags.of("SECONDS", "How long a key is used").or(120)
     ))
   }
 }
@@ -126,7 +124,7 @@ Command<Request> _follow = Flags.command(
       else -> fail(Misuse(reason = "either --network is needed, or --host and the pins with it"))
     },
     interface,
-    edgeBase = orFail(Key.parse(edgeBase), Misuse(reason = "--edge-base takes a key in base64")),
+    edgeBase = Key.parse(edgeBase).orFail(Misuse(reason = "--edge-base takes a key in base64")),
     rotateEvery = Time.seconds(rotateEvery)
   ))
 )
@@ -241,11 +239,11 @@ instance FromFlag<_KeepSsh> {
     Flags.described((keep) -> (
       ...keep,
       hub = Flags.of("ADDRESS", "The hub's island address"),
-      port = Flags.about("The hub's port") |> Flags.or(740),
-      state = Flags.of("FOLDER", "Where all is kept") |> Flags.or("/var/lib/island-ssh"),
+      port = Flags.about("The hub's port").or(740),
+      state = Flags.of("FOLDER", "Where all is kept").or("/var/lib/island-ssh"),
       hostKey = Flags.of("FILE", "The host's private key; the .pub beside it is certified"),
       users = Flags.of("USER", "A local user who gets a key, certified as this machine"),
-      every = Flags.of("SECONDS", "The time between rounds") |> Flags.or(10)
+      every = Flags.of("SECONDS", "The time between rounds").or(10)
     ))
   }
 }

@@ -9,7 +9,6 @@ import Island.Coordinator.TestEdge
 import Island.TestKeys
 import Island.Wire
 import Lib.Ip (Endpoint)
-import Lib.MlKem
 import Lib.Rpc (Address, RpcError, Status)
 import Lib.Rpc.Client (Connection, Destination, Options, Security, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
@@ -25,22 +24,20 @@ import Std.Task
 import Std.Time (Clock)
 
 theEdgesOwnCommandLineInvites[Test, Go, Async]() {
-  invitation = asked((connection) -> Client.call(
-    connection,
+  invitation = asked((connection) -> connection.call(
     Wire.islandInvite,
     Wire.InviteRequest(pin = True, address = "", slot = ""),
     options
   ))
   match invitation {
     Ok(Wire.InviteResponse(code, pin, ...)) ->
-      Test.assertEqual((48, 4), (String.length(code), String.length(pin))),
-    Err(error) -> Test.assertEqual("", Rpc.errorMessage(error))
+      Test.assertEqual((48, 4), (code.length(), pin.length())),
+    Err(error) -> Test.assertEqual("", error.errorMessage())
   }
 }
 
 aRefusalReachesTheCaller[Test, Go, Async]() {
-  revoked = asked((connection) -> Client.call(
-    connection,
+  revoked = asked((connection) -> connection.call(
     Wire.islandRevoke,
     Wire.RevokeRequest(publicKey = TestKeys.publicKey(99)),
     options
@@ -63,13 +60,13 @@ Result<RpcError, a> asked[Go, Async](a fn[Go, Async, Fail<RpcError>](Connection)
       },
       () -> {
         waitFor(socket)
-        try(() -> Client.connect(target, question))
+        try(() -> target.connect(question))
       }
     )
   }))
   match answered {
     Ok(answer) -> answer,
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -95,15 +92,15 @@ serve[Go, Async](String folder, String socket) {
   )
   stopped = try(() -> Sqlite.open(config.database, Store.schema, () -> try(() -> {
     edge = mapError(
-      (StoreError error) -> NotStored(SqliteFailed(message = Store.errorMessage(error))),
+      (StoreError error) -> NotStored(SqliteFailed(message = error.errorMessage())),
       () -> Store.load(config.settings)
     )
     pretending(() -> Server.run(config, edge))
   })))
   match stopped {
     Ok(Ok(())) -> (),
-    Ok(Err(error)) -> unreachable(Server.errorMessage(error)),
-    Err(error) -> unreachable(Sqlite.errorMessage(error))
+    Ok(Err(error)) -> unreachable(error.errorMessage()),
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -116,7 +113,7 @@ a pretending[Go, Async, r](a fn[WireGuard, Deployment, Secrets, Clock, Random, L
     Deployment.configured() -> None,
     Secrets.code() -> Code.random(),
     Secrets.nonce() -> Sealing.random(),
-    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.secretFor(key) -> key.encapsulate(),
     Log.write(_, _, _) -> ()
   }
 }

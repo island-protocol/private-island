@@ -41,7 +41,7 @@ Array<Member> members(Node node) {
 
 /// Whether the roster in force has this device.
 Bool isMember(Node node) {
-  Foldable.any(members(node), (member) -> member.publicKey == node.settings.publicKey)
+  members(node).any((member) -> member.publicKey == node.settings.publicKey)
 }
 
 // Reads on until there are no more, the oldest first.
@@ -54,10 +54,10 @@ _read[State<Node>, Jobs]() {
     () -> _history(after, isMember),
     (answer, now) -> match answer {
       Ok(rosters) -> {
-        taken = Functor.map(rosters, (one) -> _take(one, now))
-        if !Array.isEmpty(taken) && Foldable.all(taken, (isTaken) -> isTaken) { _read() }
+        taken = rosters.map((one) -> _take(one, now))
+        if !taken.isEmpty() && taken.all((isTaken) -> isTaken) { _read() }
       },
-      Err(error) -> Log.warning("the roster was not read: ${Rpc.errorMessage(error)}", [])
+      Err(error) -> Log.warning("the roster was not read: ${error.errorMessage()}", [])
     }
   )
 }

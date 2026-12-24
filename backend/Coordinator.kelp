@@ -2,7 +2,6 @@
 /// command line.
 
 import Island.Commands.EdgeCommands
-import Island.Commands.EdgeInstall
 import Island.Commands.Operator
 import Island.Coordinator.Config (Config)
 import Island.Coordinator.Descriptors
@@ -15,7 +14,6 @@ import Island.Journal
 import Island.Trouble (Trouble)
 import Lib.Command
 import Lib.Flags (Argument)
-import Lib.MlKem
 import Lib.Network
 import Lib.Sealing
 import Lib.Sqlite (Sqlite)
@@ -26,18 +24,18 @@ import Std.Random (Random)
 import Std.Time (Clock)
 
 main[Go, Async]() {
-  request = Flags.run(EdgeCommands.commandLine)
+  request = EdgeCommands.commandLine.run()
   with Trouble.runProgram()
   with Operator.run()
   match request {
     EdgeCommands.Run(Argument(configuration)) -> _run(configuration),
-    EdgeCommands.Install(installing) -> Command.run(() -> EdgeInstall.run(installing)),
-    EdgeCommands.Invite(inviting) -> EdgeCommands.invite(inviting),
-    EdgeCommands.Revoke(revoking) -> EdgeCommands.revoke(revoking),
-    EdgeCommands.ShowLocks(listing) -> EdgeCommands.showLocks(listing),
-    EdgeCommands.OfferRecovery(offering) -> EdgeCommands.offerRecovery(offering),
-    EdgeCommands.KemKeygen(folder) -> EdgeCommands.kemKeygen(folder),
-    EdgeCommands.DescribeNetwork(described) -> EdgeCommands.describeNetwork(described)
+    EdgeCommands.Install(installing) -> Command.run(() -> installing.run()),
+    EdgeCommands.Invite(inviting) -> inviting.invite(),
+    EdgeCommands.Revoke(revoking) -> revoking.revoke(),
+    EdgeCommands.ShowLocks(listing) -> listing.showLocks(),
+    EdgeCommands.OfferRecovery(offering) -> offering.offerRecovery(),
+    EdgeCommands.KemKeygen(folder) -> folder.kemKeygen(),
+    EdgeCommands.DescribeNetwork(described) -> described.describeNetwork()
   }
 }
 
@@ -66,7 +64,7 @@ _run[Go, Async, Fail<Trouble>](String path) {
 // A descriptor that is there and cannot be served stops the program: devices would join with keys
 // that nobody has. It may also be put in place later.
 _checkDescriptor[Go, Fail<Trouble>](Config config) {
-  there = Monad.flatMap(config.network, (path) ->
+  there = config.network.flatMap((path) ->
     if Trouble.withFiles(() -> File.info(path)) == None { None } else { Some(path) }
   )
   match there {
@@ -89,9 +87,9 @@ a _handled[Go, Async, r](
   with Random.run()
   with WireGuard.run()
   match action() {
-    Deployment.configured() -> Monad.flatMap(network, Descriptors.configuredIn),
+    Deployment.configured() -> network.flatMap(Descriptors.configuredIn),
     Secrets.code() -> Code.random(),
     Secrets.nonce() -> Sealing.random(),
-    Secrets.secretFor(key) -> MlKem.encapsulate(key)
+    Secrets.secretFor(key) -> key.encapsulate()
   }
 }

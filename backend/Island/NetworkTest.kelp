@@ -15,25 +15,25 @@ import Std.Test
 aDescriptorReadsBack[Test]() {
   Test.assertEqual(Ok(network), read(encoded))
   later = Network(...network, previous = Some(Network.digestOf(encoded)))
-  Test.assertEqual(Ok(later), read(Network.encode(later)))
+  Test.assertEqual(Ok(later), read(later.encode()))
 }
 
 anotherEncodingOfTheSameIsRefused[Test]() {
   // A field with an unknown number, and the version written a second time.
-  Foldable.forEach([[0xF8, 0x01, 0x01], [0x08, 0x01]], (extra) ->
+  [[0xF8, 0x01, 0x01], [0x08, 0x01]].forEach((extra) ->
     Test.assertEqual(Err(NotCanonical), read(encoded ++ Bytes.fromArray(extra)))
   )
 }
 
 anotherVersionIsRefused[Test]() {
-  other = Bytes.fromArray([0x08, 2]) ++ Bytes.slice(encoded, 2, Bytes.length(encoded))
+  other = Bytes.fromArray([0x08, 2]) ++ encoded.slice(2, encoded.length())
   Test.assertEqual(Err(UnknownVersion(version = 2)), read(other))
 }
 
 brokenBytesNeverRead[Test]() {
   Test.forAll((Int place) -> {
-    cut = Num.abs(place % Bytes.length(encoded))
-    Test.assertNotEqual(Ok(network), read(Bytes.slice(encoded, 0, cut)))
+    cut = Num.abs(place % encoded.length())
+    Test.assertNotEqual(Ok(network), read(encoded.slice(0, cut)))
   })
 }
 
@@ -42,14 +42,16 @@ everyFieldMovesTheDigest[Test]() {
     Network(...network, floor = 4),
     Network(...network, firstRoster = None),
     Network(...network, machines = []),
-    Network(...network, lockKeys = Array.reverse(network.lockKeys)),
+    Network(...network, lockKeys = network.lockKeys.reverse()),
     Network(...network, pool = Pool(...network.pool, last = TestKeys.ip(201))),
-    Network(...network, previous = Some(NetworkDigest(Bytes.slice(encoded, 0, 32))))
+    Network(...network, previous = Some(NetworkDigest(encoded.slice(0, 32))))
   ]
-  digests = Functor.map([network] ++ changed, (one) -> Network.digestOf(Network.encode(one)))
-  Foldable.forEach(Array.indexed(digests), ((index, digest)) ->
-    Test.assertEqual(Some(index), Array.findIndex(digests, (other) -> other == digest))
-  )
+  digests = Functor.map([network] ++ changed, (one) -> Network.digestOf(one.encode()))
+  digests
+    .indexed()
+    .forEach(((index, digest)) ->
+      Test.assertEqual(Some(index), digests.findIndex((other) -> other == digest))
+    )
 }
 
 aChangeIsToldInPlainWords[Test]() {
@@ -107,7 +109,7 @@ Network network = Network(
 
 LockKey phone = TestKeys.signer(11, "phone", Device).key
 
-Bytes encoded = Network.encode(network)
+Bytes encoded = network.encode()
 
 Result<NetworkError, Network> read(Bytes bytes) {
   try(() -> Network.decode(bytes))

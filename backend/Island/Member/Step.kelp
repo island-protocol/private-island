@@ -21,7 +21,6 @@ import Lib.WireGuard (Peer)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.Log (Log)
-import Std.Set
 import Std.Time (Duration, Instant)
 
 type NodeMethod = Method<Option<Member>, Standing, Deciding>
@@ -76,7 +75,7 @@ Turn awoke = Turn((now) -> {
   node = State.get()
   if node.addresses != None {
     Log.info("the device is awake", [])
-    if now < Time.add(node.began, sameWake) {
+    if now < node.began.add(sameWake) {
       ToHome.restart(now)
       ToEdge.restart(now)
     } else {
@@ -90,11 +89,11 @@ Turn awoke = Turn((now) -> {
 Turn looked(Array<Peer> peers) {
   Turn((now) -> {
     before = State.get()
-    (transitions, links) = Links.read(before.links, now, Functor.map(peers, Links.readingOf))
+    (transitions, links) = before.links.read(now, peers.map(Links.readingOf))
     State.update((node) -> Node(...node, peers, looked = now, links))
     Neighbours.look(now)
-    isLate = now > Time.add(before.looked, nap) || now < before.looked
-    hasSlept = isLate && (now < before.began || now >= Time.add(before.began, sameWake))
+    isLate = now > before.looked.add(nap) || now < before.looked
+    hasSlept = isLate && (now < before.began || now >= before.began.add(sameWake))
     if before.addresses != None {
       if hasSlept {
         Log.info("the device woke: starting its links over", [])
@@ -120,12 +119,12 @@ _startOver[Deciding](Instant now) {
 _lookAtLinks[Deciding](Array<Transition> transitions, Instant now) {
   node = State.get()
   home = node.settings.hub.publicKey
-  about = (Bool fn(Transition) holds) -> Foldable.any(transitions, holds)
-  homeHasNews = about((one) -> one.peer == home && Links.isSignOfLife(one.change))
-  edgeHasNews = about((one) -> Node.isEdge(node, one.peer) && Links.isSignOfLife(one.change))
+  about = (Bool fn(Transition) holds) -> transitions.any(holds)
+  homeHasNews = about((one) -> one.peer == home && one.change.isSignOfLife())
+  edgeHasNews = about((one) -> node.isEdge(one.peer) && one.change.isSignOfLife())
   homeWentSilent = about((one) -> one.peer == home && one.change == WentSilent)
-  edgeWentSilent = about((one) -> Node.isEdge(node, one.peer) && one.change == WentSilent)
-  if about((one) -> Links.isEncouraging(one.change)) { Neighbours.tryAgain() }
+  edgeWentSilent = about((one) -> node.isEdge(one.peer) && one.change == WentSilent)
+  if about((one) -> one.change.isEncouraging()) { Neighbours.tryAgain() }
   ToHome.look(homeHasNews || edgeHasNews, homeWentSilent, now)
   ToEdge.look(edgeHasNews, edgeWentSilent, now)
   Watches.look(homeHasNews || edgeHasNews, now)
@@ -142,14 +141,13 @@ _answer[Deciding, Callers](
   Instant now
 ) {
   caller = match origin {
-    Network(from, ...) ->
-      Foldable.find(Rosters.members(State.get()), (member) -> member.address == from.ip),
+    Network(from, ...) -> Rosters.members(State.get()).find((member) -> member.address == from.ip),
     OwnSocket -> None
   }
   standing = if caller == None { AsStranger } else { AsMember }
-  match Methods.serve(method, Call(ticket, caller, now), standing, request) {
+  match method.serve(Call(ticket, caller, now), standing, request) {
     Some(refusal) ->
-      Log.warning("a pair offer from ${Calls.nameOf(origin)} was refused: ${refusal.message}", []),
+      Log.warning("a pair offer from ${origin.nameOf()} was refused: ${refusal.message}", []),
     None -> ()
   }
 }
@@ -161,7 +159,7 @@ Wire.MachinePairResponse _pair[Deciding, Fail<RpcError>](
 ) {
   settings = State.get().settings
   isLimited = match call.caller {
-    Some(member) -> Set.contains(settings.limited, member.address),
+    Some(member) -> settings.limited.contains(member.address),
     None -> False
   }
   if isLimited { Calls.refuse(PermissionDenied, "a limited member pairs only with the hub") }

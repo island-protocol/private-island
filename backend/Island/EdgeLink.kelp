@@ -33,15 +33,14 @@ Headers headers = Http.headers()
 
 /// What the device writes there.
 String callHeader(Key base, String method, Instant now) {
-  "${Time.toUnix(now)}.${Hex.encode(Key.authenticate(_callKey(base), _callBytes(method, now)))}"
+  "${now.toUnix()}.${Hex.encode(_callKey(base).authenticate(_callBytes(method, now)))}"
 }
 
 /// Whether the header is the device's, for this method and made within two minutes of now.
 Bool provesCall(Key base, String method, Instant now, String header) {
-  stamp = Monad.flatMap(String.splitOnce(header, "."), _stamped)
-  Foldable.any(stamp, ((made, tag)) ->
-    _isWithin(callWindow, made, now) &&
-    Key.isAuthentic(_callKey(base), _callBytes(method, made), tag)
+  stamp = header.splitOnce(".").flatMap(_stamped)
+  stamp.any(((made, tag)) ->
+    _isWithin(callWindow, made, now) && _callKey(base).isAuthentic(_callBytes(method, made), tag)
   )
 }
 
@@ -49,20 +48,20 @@ Bool provesCall(Key base, String method, Instant now, String header) {
 /// same second is issued a second later.
 Rejoin rejoin(Key base, PublicKey publicKey, Instant now, Option<Instant> lastIssued) {
   issued = match lastIssued {
-    Some(last) -> Ord.max(now, Time.add(last, Time.seconds(1))),
+    Some(last) -> now.max(last.add(Time.seconds(1))),
     None -> now
   }
-  Rejoin(publicKey, issued, proof = Key.authenticate(base, _rejoinBytes(publicKey, issued)))
+  Rejoin(publicKey, issued, proof = base.authenticate(_rejoinBytes(publicKey, issued)))
 }
 
 /// Whether the edge takes a rejoin: it proves the base key, was issued within a minute of now, and
 /// later than the last one taken from this device.
 Bool isAcceptable(Rejoin rejoin, Key base, Instant now, Option<Instant> lastTaken) {
   Rejoin(publicKey, issued, proof) = rejoin
-  isLater = Foldable.all(lastTaken, (last) -> issued > last)
+  isLater = lastTaken.all((last) -> issued > last)
   isLater &&
     _isWithin(rejoinWindow, issued, now) &&
-    Key.isAuthentic(base, _rejoinBytes(publicKey, issued), proof)
+    base.isAuthentic(_rejoinBytes(publicKey, issued), proof)
 }
 
 Duration callWindow = Time.minutes(2)
@@ -90,5 +89,5 @@ Option<(Instant, Bytes)> _stamped((String, String) header) {
 }
 
 Bool _isWithin(Duration window, Instant made, Instant now) {
-  Time.add(now, window) >= made && Time.add(made, window) >= now
+  now.add(window) >= made && made.add(window) >= now
 }

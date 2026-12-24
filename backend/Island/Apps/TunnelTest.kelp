@@ -35,7 +35,7 @@ theFilterFollowsTheSetting[Test, Go, Async]() {
 anotherSpellingOfAnAddressIsRefused[Test, Go, Async]() {
   with Tunnel.library()
   Test.assert(Tunnel.setEdge("10.20.0.3:7400"))
-  Foldable.forEach(["[10.20.0.3]:7400", "::ffff:10.20.0.3", "[::ffff:10.20.0.3]:7400"], (edge) ->
+  ["[10.20.0.3]:7400", "::ffff:10.20.0.3", "[::ffff:10.20.0.3]:7400"].forEach((edge) ->
     Test.assertEqual((edge, False), (edge, Tunnel.setEdge(edge)))
   )
   Test.assert(Tunnel.setDns("10.20.0.1", "192.0.2.53, fe80::1%wlan0"))
@@ -86,12 +86,12 @@ aQuestionIsAnsweredByAnother[Test, Go, Async]() {
   written = Chan.make(1)
   device = Tunnel.guarded(line([question], written))
   Test.assertEqual(Err("the end"), read(device))
-  match Task.timeout(Time.seconds(20), () -> Chan.receive(written)) {
+  match Task.timeout(Time.seconds(20), () -> written.receive()) {
     Some(Some(packet)) -> {
-      Test.assertEqual(text ++ Bytes.fromString("!"), Bytes.slice(packet, 28, Bytes.length(packet)))
-      Test.assertEqual(Bytes.slice(question, 12, 16), Bytes.slice(packet, 16, 20))
-      Test.assertEqual(Bytes.slice(question, 16, 20), Bytes.slice(packet, 12, 16))
-      Test.assertEqual(0, Resolver.checksum(Bytes.slice(packet, 0, 20)))
+      Test.assertEqual(text ++ Bytes.fromString("!"), packet.slice(28, packet.length()))
+      Test.assertEqual(question.slice(12, 16), packet.slice(16, 20))
+      Test.assertEqual(question.slice(16, 20), packet.slice(12, 16))
+      Test.assertEqual(0, Resolver.checksum(packet.slice(0, 20)))
     },
     else -> unreachable("no answer came")
   }
@@ -99,11 +99,11 @@ aQuestionIsAnsweredByAnother[Test, Go, Async]() {
 
 // A device that has these packets for its reader, and gives away what is written to it.
 Device line[Go, Async](Array<Bytes> packets, Chan<Bytes> written) {
-  coming = Chan.make(Array.length(packets))
-  Foldable.forEach(packets, (packet) -> Chan.send(coming, packet))
-  Chan.close(coming)
+  coming = Chan.make(packets.length())
+  packets.forEach((packet) -> coming.send(packet))
+  coming.close()
   (
-    Read = (buffer, offset) -> match Chan.receive(coming) {
+    Read = (buffer, offset) -> match coming.receive() {
       Some(packet) -> {
         before = Bytes.fromArray(Array.repeat(0, offset))
         GoBytes.NewReader(Go.fromBytes(before ++ packet)).Read(buffer) - offset
@@ -111,9 +111,9 @@ Device line[Go, Async](Array<Bytes> packets, Chan<Bytes> written) {
       None -> fail(Errors.New("the end"))
     },
     Write = (buffer, offset) -> {
-      bytes = Go.toBytes(buffer)
-      Chan.send(written, Bytes.slice(bytes, offset, Bytes.length(bytes)))
-      Bytes.length(bytes) - offset
+      bytes = buffer.toBytes()
+      written.send(bytes.slice(offset, bytes.length()))
+      bytes.length() - offset
     }
   )
 }
@@ -122,8 +122,8 @@ Device line[Go, Async](Array<Bytes> packets, Chan<Bytes> written) {
 Result<String, Bytes> read[Go](Device device) {
   buffer = Go.fromBytes(Bytes.fromArray(Array.repeat(0, 1500)))
   match device.Read(buffer, 16) {
-    Fail.raise(error) -> abort Err(Go.errorMessage(error)),
-    else size -> Ok(Bytes.slice(Go.toBytes(buffer), 16, 16 + size))
+    Fail.raise(error) -> abort Err(error.errorMessage()),
+    else size -> Ok(buffer.toBytes().slice(16, 16 + size))
   }
 }
 
@@ -131,14 +131,14 @@ Result<String, Bytes> read[Go](Device device) {
 Option<Bytes> afterWriting[Go, Async](Device device, Bytes packet, Chan<Bytes> written) {
   buffer = Go.fromBytes(Bytes.fromArray(Array.repeat(0, 16)) ++ packet)
   match device.Write(buffer, 16) {
-    Fail.raise(error) -> abort unreachable(Go.errorMessage(error)),
-    else size -> if size != Bytes.length(packet) { unreachable("a packet was cut") }
+    Fail.raise(error) -> abort unreachable(error.errorMessage()),
+    else size -> if size != packet.length() { unreachable("a packet was cut") }
   }
   // Whatever came out is before this.
-  Chan.send(written, Empty.empty())
-  match Chan.receive(written) {
-    Some(first) if Bytes.length(first) > 0 -> {
-      _ = Chan.receive(written)
+  written.send(Empty.empty())
+  match written.receive() {
+    Some(first) if first.length() > 0 -> {
+      _ = written.receive()
       Some(first)
     },
     else -> None
@@ -155,7 +155,7 @@ answered[Go, Async, r](Bytes answer, fn[r](Udp.Address) action) {
         (_, client) = server.ReadFrom(Go.fromBytes(Bytes.fromArray(Array.repeat(0, 512))))
         _ = server.WriteTo(Go.fromBytes(answer), client)
       })
-      address = Monad.flatMap(Destination.parse(server.LocalAddr().String()), (at) ->
+      address = Destination.parse(server.LocalAddr().String()).flatMap((at) ->
         Udp.address(at.host, at.port)
       )
       match address {
@@ -166,6 +166,6 @@ answered[Go, Async, r](Bytes answer, fn[r](Udp.Address) action) {
   ))
   match served {
     Ok(_) -> (),
-    Err(error) -> unreachable(Go.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }

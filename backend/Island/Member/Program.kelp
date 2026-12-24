@@ -28,7 +28,6 @@ import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.File
-import Std.Json
 import Std.Log (Log)
 import Std.Map
 import Std.Random (Random)
@@ -94,7 +93,7 @@ follow[Working](Following options, Sources sources) {
     (Described(path), Some(network)) -> {
       Trouble.withFiles(() -> File.writePrivate(path, network))
       Log.info("the roster names another network descriptor: following it", [])
-      follow(options, sources)
+      options.follow(sources)
     },
     else -> ()
   }
@@ -103,18 +102,18 @@ follow[Working](Following options, Sources sources) {
 /// Takes part as a machine until the program is told to stop. The file of the descriptor stays as
 /// the host wrote it.
 machine[Working](Serving options, Sources sources) {
-  _machine(options, Deployment.load(options.network), sources)
+  options._machine(Deployment.load(options.network), sources)
 }
 
 _machine[Working](Serving options, Network network, Sources sources) {
   own = Interface.whenKeyed(options.interface)
   settings =
     _settings(own, network.hub, network.edge.publicKey, network.subnet, Chain.trustOf(network))
-  address = match Foldable.find(network.machines, (one) -> one.publicKey == settings.publicKey) {
+  address = match network.machines.find((one) -> one.publicKey == settings.publicKey) {
     Some(found) -> found.address,
     None -> Trouble.trouble("this machine's WireGuard key is not among the network's machines")
   }
-  others = Functor.map(network.machines, (one) -> one.publicKey)
+  others = network.machines.map((one) -> one.publicKey)
   start = Server.Start(
     settings = Settings(
       ...settings,
@@ -130,9 +129,9 @@ _machine[Working](Serving options, Network network, Sources sources) {
   access = Access(home = network.hub.address, port, edge = None, enrolment = None)
   Log.info("taking part in direct links as ${address}, always reachable through the hub", [])
   next = _run(start, access, [(Plain(Endpoint(ip = address, port)), Step.machine)], sources)
-  Foldable.forEach(next, (bytes) -> {
+  next.forEach((bytes) -> {
     Log.info("the roster names another network descriptor: taking part with it", [])
-    _machine(options, Trouble.saying(Network.errorMessage, () -> Network.decode(bytes)), sources)
+    options._machine(Trouble.saying(Network.errorMessage, () -> Network.decode(bytes)), sources)
   })
 }
 
@@ -142,9 +141,9 @@ Option<Bytes> _run[Working](
   Array<(Listen, Array<NodeMethod>)> servers,
   Sources sources
 ) {
-  with Trouble.saying((error) -> "it cannot serve: ${Rpc.errorMessage(error)}")
-  with Asking.really(access)
-  Server.run(start, servers, sources)
+  with Trouble.saying((error) -> "it cannot serve: ${error.errorMessage()}")
+  with access.really()
+  start.run(servers, sources)
 }
 
 // ---------------------------------------------------------------------------
@@ -156,11 +155,11 @@ Option<Bytes> _run[Working](
   Key base
 ) {
   Network(hub, edge, machines, subnet, ...) = network
-  security = Trouble.saying(Network.errorMessage, () -> Network.enrolmentOf(edge))
+  security = Trouble.saying(Network.errorMessage, () -> edge.enrolmentOf())
   settings = Settings(
     ..._settings(own, hub, edge.publicKey, subnet, Chain.trustOf(network)),
     network = Some(network),
-    machines = Map.fromArray(Functor.map(machines, (one) -> (one.publicKey, one.address)))
+    machines = Map.fromArray(machines.map((one) -> (one.publicKey, one.address)))
   )
   access = Access(
     home = hub.address,
@@ -177,7 +176,7 @@ Option<Bytes> _run[Working](
   GivenPins(host, port, hubKey, edgeKey, hubSigning, trust) = pins
   written = Trouble.withFiles(() -> File.read(trust))
   Chain.Pinned(trust = start, hubAddress, hubPort) = Trouble.saying(
-    (error) -> "the trust file does not read: ${Json.errorMessage(error)}",
+    (error) -> "the trust file does not read: ${error.errorMessage()}",
     () -> Chain.parse(written)
   )
   hub = Hub(
@@ -186,22 +185,21 @@ Option<Bytes> _run[Working](
     port = hubPort,
     directoryKey = _directoryKey(hubSigning)
   )
-  subnet = orFail(Ip.prefix(hubAddress, 24), Trouble(words = "${hubAddress} has no /24"))
+  subnet = hubAddress.prefix(24).orFail(Trouble(words = "${hubAddress} has no /24"))
   edge = EdgeAccess(address = host, port, security = Plaintext, base)
   (
-    _settings(own, hub, edgeKey, Ip.network(subnet), start),
+    _settings(own, hub, edgeKey, subnet.network(), start),
     EdgePins(publicKey = edgeKey, base, canRejoin = False),
     Access(home = hubAddress, port = hubPort, edge = Some(edge), enrolment = None)
   )
 }
 
 Settings _settings[Go](KeyedDevice own, Hub hub, PublicKey edgeKey, Prefix subnet, Trust trust) {
-  drawn = Random.run(() ->
-    Functor.map(Array.range(0, 16), (_) -> getOr(UInt8.fromInt(Random.between(0, 256)), 0))
-  )
+  drawn =
+    Random.run(() -> Array.range(0, 16).map((_) -> UInt8.fromInt(Random.between(0, 256)).getOr(0)))
   Settings(
     privateKey = own.privateKey,
-    publicKey = X25519.publicOf(own.privateKey),
+    publicKey = own.privateKey.publicOf(),
     start = Start(Bytes.fromArray(drawn)),
     listenPort = own.device.listenPort,
     hub,

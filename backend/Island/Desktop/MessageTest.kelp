@@ -158,17 +158,21 @@ repliesHaveTheNamesTheAppReads[Test]() {
         "{\"reply\":\"error\",\"code\":\"nolock\",\"message\":\"none\"}"
       )
     ],
-    ((reply, text)) -> Test.assertEqual(Some(text), String.fromBytes(Reply.encode(reply)))
+    ((reply, text)) -> Test.assertEqual(Some(text), String.fromBytes(reply.encode()))
   )
 }
 
 problemsHaveTheAppsCodes[Test]() {
-  codes = Functor.map(
-    [Problem.Tunnel, Problem.Kem, Problem.Lock, Problem.Nolock, Problem.Cancelled, Problem.Request],
-    (code) -> String.fromBytes(Reply.encode(Reply.Error(code, message = "")))
-  )
+  codes = [
+    Problem.Tunnel,
+    Problem.Kem,
+    Problem.Lock,
+    Problem.Nolock,
+    Problem.Cancelled,
+    Problem.Request
+  ].map((code) -> String.fromBytes(Reply.Error(code, message = "").encode()))
   Test.assertEqual(
-    Functor.map(["tunnel", "kem", "lock", "nolock", "cancelled", "request"], (code) ->
+    ["tunnel", "kem", "lock", "nolock", "cancelled", "request"].map((code) ->
       Some("{\"reply\":\"error\",\"code\":\"${code}\",\"message\":\"\"}")
     ),
     codes
@@ -187,7 +191,7 @@ newsIsWhatTheAppWaitsFor[Test]() {
       (News.Wake, "{\"event\":\"wake\"}"),
       (News.Log(line = "a line"), "{\"event\":\"log\",\"line\":\"a line\"}")
     ],
-    ((news, text)) -> Test.assertEqual(Some(text), String.fromBytes(News.encode(news)))
+    ((news, text)) -> Test.assertEqual(Some(text), String.fromBytes(news.encode()))
   )
 }
 
@@ -197,7 +201,7 @@ secretsAreReadAndNeverShown[Test]() {
     try(() -> match Request.parse(
       Bytes.fromString("{\"call\":\"secretWrite\",\"key\":\"a\",\"value\":\"b\"}")
     ) {
-      SecretWrite(value, ...) -> Some(expose(value)),
+      SecretWrite(value, ...) -> Some(value.expose()),
       else -> None
     })
   )
@@ -210,7 +214,7 @@ secretsAreReadAndNeverShown[Test]() {
 aFrameStatesItsLength[Test]() {
   Test.assertEqual(
     Bytes.fromArray([0, 0, 1, 2]),
-    Bytes.slice(Message.framed(Bytes.fromString(String.repeat("a", 258))), 0, 4)
+    Message.framed(Bytes.fromString("a".repeat(258))).slice(0, 4)
   )
   Test.assertEqual(Some(258), Message.lengthIn(Bytes.fromArray([0, 0, 1, 2])))
   Test.assertEqual(Some(Message.limit), Message.lengthIn(Bytes.fromArray([0, 0x80, 0, 0])))

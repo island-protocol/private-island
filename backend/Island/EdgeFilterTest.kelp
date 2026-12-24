@@ -11,7 +11,7 @@ import Std.Int
 import Std.Test
 
 theDevicesOwnConnectionsPass[Test]() {
-  Foldable.forEach([7400, 22], (port) -> {
+  [7400, 22].forEach((port) -> {
     Test.assert(passes(outbound, tcp(device, 51000, edge, port, syn)))
     Test.assert(passes(inbound, tcp(edge, port, device, 51000, syn + ack)))
     Test.assert(passes(inbound, tcp(edge, port, device, 51000, ack)))
@@ -21,7 +21,7 @@ theDevicesOwnConnectionsPass[Test]() {
 }
 
 theEdgeOpensNoConnection[Test]() {
-  Foldable.forEach([7400, 22, 40000], (port) ->
+  [7400, 22, 40000].forEach((port) ->
     Test.assert(!passes(inbound, tcp(edge, port, device, 22, syn)))
   )
 }
@@ -32,7 +32,7 @@ theEdgesOtherPortsAreClosed[Test]() {
 }
 
 onlyTcpPasses[Test]() {
-  Foldable.forEach([udp, icmp], (protocol) -> {
+  [udp, icmp].forEach((protocol) -> {
     segment = [28, 232, 0, 53, 0, 8, 0, 0]
     Test.assert(!passes(inbound, packet(edge, device, protocol, segment)))
     Test.assert(!passes(outbound, packet(device, edge, protocol, segment)))
@@ -47,9 +47,9 @@ aFragmentWithoutPortsIsDropped[Test]() {
 }
 
 theLengthOfTheHeaderIsHeeded[Test]() {
-  answer = Bytes.toArray(tcp(edge, 7400, device, 51000, ack))
-  beginning = (Byte first) -> Bytes.fromArray([first] ++ Array.slice(answer, 1, 40))
-  options = [0x46] ++ Array.slice(answer, 1, 20) ++ [1, 1, 1, 0] ++ Array.slice(answer, 20, 40)
+  answer = tcp(edge, 7400, device, 51000, ack).toArray()
+  beginning = (Byte first) -> Bytes.fromArray([first] ++ answer.slice(1, 40))
+  options = [0x46] ++ answer.slice(1, 20) ++ [1, 1, 1, 0] ++ answer.slice(20, 40)
   Test.assert(passes(inbound, Bytes.fromArray(options)))
   Test.assert(!passes(inbound, beginning(0x44)))
   Test.assert(!passes(inbound, beginning(0x4F)))
@@ -57,22 +57,20 @@ theLengthOfTheHeaderIsHeeded[Test]() {
 
 aPacketCutShortIsDropped[Test]() {
   answer = tcp(edge, 7400, device, 51000, ack)
-  Foldable.forEach(Array.range(1, 34), (length) ->
-    Test.assert(!passes(inbound, Bytes.slice(answer, 0, length)))
-  )
+  Array.range(1, 34).forEach((length) -> Test.assert(!passes(inbound, answer.slice(0, length))))
 }
 
 everybodyElsePasses[Test]() {
   Test.forAll(((Byte, Bytes) carried) -> {
     (protocol, segment) = carried
-    content = Bytes.toArray(segment)
+    content = segment.toArray()
     Test.assert(passes(inbound, packet(neighbour, device, protocol, content)))
     Test.assert(passes(outbound, packet(device, neighbour, protocol, content)))
   })
 }
 
 theCoordinatorMayHaveAnotherPort[Test]() {
-  moved = EdgeFilter.inbound(EdgeService(address = edge, port = 7500))
+  moved = EdgeService(address = edge, port = 7500).inbound()
   Test.assert(passes(moved, tcp(edge, 7500, device, 51000, ack)))
   Test.assert(!passes(moved, tcp(edge, 7400, device, 51000, ack)))
 }
@@ -106,12 +104,12 @@ Ip neighbour = TestKeys.ip(9)
 
 EdgeService service = EdgeService(address = edge, port = 7400)
 
-Rule inbound = EdgeFilter.inbound(service)
+Rule inbound = service.inbound()
 
-Rule outbound = EdgeFilter.outbound(service)
+Rule outbound = service.outbound()
 
 Bool passes(Rule rule, Bytes bytes) {
-  !PacketRules.drops(PacketRules.filter([rule]), (index) -> Bytes.get(bytes, index))
+  !PacketRules.filter([rule]).drops((index) -> bytes.get(index))
 }
 
 // Flags of TCP and protocols of IP.
@@ -143,15 +141,15 @@ Bytes tcp(Ip from, Int fromPort, Ip to, Int toPort, Byte flags) {
 
 // A packet with the shortest header.
 Bytes packet(Ip from, Ip to, Byte protocol, Array<Byte> content) {
-  start = [0x45, 0] ++ twoBytes(20 + Array.length(content)) ++ [0, 0, 0, 0, 64, protocol, 0, 0]
-  Bytes.fromArray(start) ++ Ip.toBytes(from) ++ Ip.toBytes(to) ++ Bytes.fromArray(content)
+  start = [0x45, 0] ++ twoBytes(20 + content.length()) ++ [0, 0, 0, 0, 64, protocol, 0, 0]
+  Bytes.fromArray(start) ++ from.toBytes() ++ to.toBytes() ++ Bytes.fromArray(content)
 }
 
 // The packet with this in the field for fragments.
 Bytes fragment(Bytes whole, Int field) {
-  Bytes.slice(whole, 0, 6) ++ Bytes.fromArray(twoBytes(field)) ++ Bytes.slice(whole, 8, 40)
+  whole.slice(0, 6) ++ Bytes.fromArray(twoBytes(field)) ++ whole.slice(8, 40)
 }
 
 Array<Byte> twoBytes(Int number) {
-  [Num.fromInt(number / 256), Num.fromInt(Bits.and(number, 0xFF))]
+  [Num.fromInt(number / 256), Num.fromInt(number.and(0xFF))]
 }

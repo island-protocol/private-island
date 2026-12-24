@@ -30,10 +30,10 @@ type OwnPeer(
 /// What adds the peer, once its key is read and its endpoint has an address.
 PeerChange added(OwnPeer peer, Option<Key> presharedKey, Option<Endpoint> endpoint) {
   settings = [
-    Functor.map(presharedKey, PresharedKey),
-    Functor.map(endpoint, ReachedAt),
+    presharedKey.map(PresharedKey),
+    endpoint.map(ReachedAt),
     Some(Allowed(peer.allowedIps)),
-    Functor.map(peer.persistentKeepalive, (seconds) -> Keepalive(Time.seconds(seconds)))
+    peer.persistentKeepalive.map((seconds) -> Keepalive(Time.seconds(seconds)))
   ]
-  SetPeer(publicKey = peer.publicKey, settings = Array.filterMap(settings, (one) -> one))
+  SetPeer(publicKey = peer.publicKey, settings = settings.filterMap((one) -> one))
 }

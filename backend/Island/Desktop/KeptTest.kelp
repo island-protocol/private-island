@@ -40,7 +40,7 @@ anEarlierHelperReadsWhatThisOneLeaves[Test, Go]() {
     _ = Kept.write(user, "pair/1", secret("a secret"))
     _ = Unguessable.run(() -> Keys.makeLockKey(user))
     kept = (off, File.read("${folder}/wanted-1000"), File.read("${folder}/${pairFile}"))
-    (kept, Bytes.length(File.readBytes("${folder}/lock-1000")))
+    (kept, File.readBytes("${folder}/lock-1000").length())
   })
   Test.assertEqual(("off", "on", "a secret"), files)
   Test.assertEqual(64, lock)
@@ -53,8 +53,8 @@ String pairFile = "secrets-1000/706169722f31"
 Bytes seeds = Bytes.fromArray(Array.repeat(1, 32) ++ Array.repeat(2, 32))
 
 Halves halves = Halves(
-  ed25519 = Binary(Ed25519.toBytes(Ed25519.publicOf(Ed25519.fromSeed(seed(1))))),
-  mlDsa = Binary(MlDsa.toBytes(mlDsaOf(seed(2))))
+  ed25519 = Binary(Ed25519.fromSeed(seed(1)).publicOf().toBytes()),
+  mlDsa = Binary(mlDsaOf(seed(2)).toBytes())
 )
 
 MlDsa.PublicKey mlDsaOf(Key from) {
@@ -69,6 +69,6 @@ Key seed(Byte each) {
 a inFolder[Go](a fn[Go, Files, Fail<FileError>](String) action) {
   match try(() -> File.temporary((folder) -> Folder.run(folder, () -> action(folder)))) {
     Ok(result) -> result,
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
