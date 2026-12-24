@@ -24,7 +24,7 @@ Key sharedKey(Int number) {
 }
 
 PrivateKey privateKey(Int number) {
-  found(X25519.parsePrivate(Key.format(sharedKey(number))))
+  found(X25519.parsePrivate(sharedKey(number).format()))
 }
 
 /// It belongs to no private key that a test knows.

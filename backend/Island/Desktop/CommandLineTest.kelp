@@ -31,5 +31,5 @@ installStaysUnlessItIsForThisBoot[Test, Go]() {
 }
 
 Result<Stopped, Request> read[Go](Array<String> arguments) {
-  try(() -> Flags.parse(CommandLine.tunneld((request) -> request), arguments))
+  try(() -> CommandLine.tunneld((request) -> request).parse(arguments))
 }

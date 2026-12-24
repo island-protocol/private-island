@@ -6,9 +6,7 @@ import Island.LockKey (LockKey, Role, SigningKey)
 import Island.Recovery
 import Island.Trouble (Trouble)
 import Lib.Bip39
-import Lib.Ed25519
 import Lib.Key
-import Lib.MlDsa
 import Std.Bytes (Bytes)
 import Std.File (FileError)
 import Std.String
@@ -20,7 +18,7 @@ type Making(String folder as "out", String name, Bool isRecovery as "recovery")
 LockKey make[Go, Fail<Trouble>](Making making) {
   Making(folder, name, isRecovery) = making
   isThere = (String file) -> Trouble.withFiles(() -> File.info("${folder}/${file}") != None)
-  if Foldable.any(["ed25519.pub", "phrase"], isThere) {
+  if ["ed25519.pub", "phrase"].any(isThere) {
     Trouble.trouble("${folder} already holds a lock key")
   }
   // A folder that was there keeps its permissions: it may be anybody's.
@@ -28,11 +26,11 @@ LockKey make[Go, Fail<Trouble>](Making making) {
   if isRecovery {
     words = Key.random()
     (_, key) = Recovery.keyOf(words, name)
-    _write(folder, [("phrase", Bytes.fromString("${expose(Bip39.format(words))}\n"))], key)
+    _write(folder, [("phrase", Bytes.fromString("${Bip39.format(words).expose()}\n"))], key)
   } else {
     (signing, key) = LockKey.random(name)
-    (ed25519, mlDsa) = LockKey.privateHalves(signing)
-    _write(folder, [("ed25519.key", expose(ed25519)), ("ml-dsa.key", expose(mlDsa))], key)
+    (ed25519, mlDsa) = signing.privateHalves()
+    _write(folder, [("ed25519.key", ed25519.expose()), ("ml-dsa.key", mlDsa.expose())], key)
   }
 }
 
@@ -40,9 +38,8 @@ LockKey make[Go, Fail<Trouble>](Making making) {
 LockKey read[Go, Fail<Trouble>](String folder, Role role) {
   ed25519 = _bytes(folder, "ed25519.pub")
   mlDsa = _bytes(folder, "ml-dsa.pub")
-  name = String.trim(Trouble.withFiles(() -> File.read("${folder}/name")))
-  orFail(
-    LockKey.fromHalves(ed25519, mlDsa, name, role),
+  name = Trouble.withFiles(() -> File.read("${folder}/name")).trim()
+  LockKey.fromHalves(ed25519, mlDsa, name, role).orFail(
     Trouble(words = "${folder} does not hold a lock key")
   )
 }
@@ -51,10 +48,9 @@ LockKey read[Go, Fail<Trouble>](String folder, Role role) {
 SigningKey readSigning[Go, Fail<Trouble>](String folder) {
   ed25519 = secret(_bytes(folder, "ed25519.key"))
   mlDsa = secret(_bytes(folder, "ml-dsa.key"))
-  orFail(
-    LockKey.parseSigning(read(folder, Device), ed25519, mlDsa),
-    Trouble(words = "${folder} does not hold the private half of its lock key")
-  )
+  read(folder, Device)
+    .parseSigning(ed25519, mlDsa)
+    .orFail(Trouble(words = "${folder} does not hold the private half of its lock key"))
 }
 
 // The public files come last, since they say that the folder has a key.
@@ -63,11 +59,11 @@ LockKey _write[Go, Fail<Trouble>](String folder, Array<(String, Bytes)> secrets,
     secrets ++
     [
       ("name", Bytes.fromString(key.name)),
-      ("ml-dsa.pub", MlDsa.toBytes(key.mlDsa)),
-      ("ed25519.pub", Ed25519.toBytes(key.ed25519))
+      ("ml-dsa.pub", key.mlDsa.toBytes()),
+      ("ed25519.pub", key.ed25519.toBytes())
     ]
   Trouble.withFiles(() ->
-    Foldable.forEach(files, ((file, bytes)) -> File.writePrivate("${folder}/${file}", bytes))
+    files.forEach(((file, bytes)) -> File.writePrivate("${folder}/${file}", bytes))
   )
   key
 }

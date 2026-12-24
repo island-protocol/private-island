@@ -15,7 +15,7 @@ import Std.String
 /// counts as off: only the owner's word starts a tunnel.
 Bool isOn[Files](User user) {
   match Files.read(_choiceFile(user)) {
-    Ok(Some(choice)) -> expose(choice) != Bytes.fromString("off"),
+    Ok(Some(choice)) -> choice.expose() != Bytes.fromString("off"),
     Ok(None) -> True,
     Err(_) -> False
   }
@@ -27,31 +27,30 @@ Result<FileError, ()> turn[Files](User user, Bool on) {
 
 Reply read[Files](User user, String key) {
   _ofFile(user, key, (file) -> match Files.read(file) {
-    Ok(found) ->
-      Reply.Kept(value = Monad.flatMap(found, (value) -> String.fromBytes(expose(value)))),
-    Err(error) -> _refusal("the secret cannot be read: ${File.errorMessage(error)}")
+    Ok(found) -> Reply.Kept(value = found.flatMap((value) -> String.fromBytes(value.expose()))),
+    Err(error) -> _refusal("the secret cannot be read: ${error.errorMessage()}")
   })
 }
 
 Reply write[Files](User user, String key, Secret<String> value) {
-  _ofFile(user, key, (file) -> match Files.write(file, secret(Bytes.fromString(expose(value)))) {
+  _ofFile(user, key, (file) -> match Files.write(file, secret(Bytes.fromString(value.expose()))) {
     Ok(()) -> Reply.Done,
-    Err(error) -> _refusal("the secret cannot be kept: ${File.errorMessage(error)}")
+    Err(error) -> _refusal("the secret cannot be kept: ${error.errorMessage()}")
   })
 }
 
 Reply delete[Files](User user, String key) {
   _ofFile(user, key, (file) -> match Files.remove(file) {
     Ok(()) -> Reply.Done,
-    Err(error) -> _refusal("the secret cannot be removed: ${File.errorMessage(error)}")
+    Err(error) -> _refusal("the secret cannot be removed: ${error.errorMessage()}")
   })
 }
 
 // The app chooses the key, so its file is named in digits: no key leads out of the user's folder.
 Reply _ofFile[r](User user, String key, Reply fn[r](String) action) {
   bytes = Bytes.fromString(key)
-  if Bytes.isEmpty(bytes) || Bytes.length(bytes) > 128 {
-    _refusal("not a key the helper keeps: ${String.slice(key, 0, 40)}")
+  if bytes.isEmpty() || bytes.length() > 128 {
+    _refusal("not a key the helper keeps: ${key.slice(0, 40)}")
   } else {
     action("secrets-${user}/${Hex.encode(bytes)}")
   }

@@ -38,35 +38,34 @@ a really[Go, Async, r](Access access, a fn[Outside, r]() action) {
   match action() {
     Outside.watchDirectory(candidates, start, hear) ->
       try(() -> _watchDirectory(home, candidates, start, hear)),
-    Outside.watchMembers(hear) -> try(() ->
-      EdgeCall.watch(_edge(access), Wire.islandWatchMembers, Wire.WatchMembersRequest, hear)
-    ),
+    Outside.watchMembers(hear) ->
+      try(() -> access._edge().watch(Wire.islandWatchMembers, Wire.WatchMembersRequest, hear)),
     Outside.rejoin(request) -> try(() ->
-      _ask(orFail(access.enrolment, _unreachable), rejoinPatience, Wire.enrolmentRejoin, request)
+      _ask(access.enrolment.orFail(_unreachable), rejoinPatience, Wire.enrolmentRejoin, request)
     ),
-    Outside.rotate(request) -> try(() -> EdgeCall.ask(_edge(access), Wire.islandRotate, request)),
-    Outside.confirm(request) -> try(() -> EdgeCall.ask(_edge(access), Wire.islandConfirm, request)),
-    Outside.answer(request) -> try(() -> EdgeCall.ask(_edge(access), Wire.islandAnswer, request)),
+    Outside.rotate(request) -> try(() -> access._edge().ask(Wire.islandRotate, request)),
+    Outside.confirm(request) -> try(() -> access._edge().ask(Wire.islandConfirm, request)),
+    Outside.answer(request) -> try(() -> access._edge().ask(Wire.islandAnswer, request)),
     Outside.pair(offer, route) -> {
       request = PairMessage.toRequest(offer)
       try(() -> match route {
         ToHome -> {
           straight = Wire.HubPairRequest(offer = Some(request))
-          orFail(_ask(home, straightPatience, Wire.hubPair, straight).answer, _nothing)
+          _ask(home, straightPatience, Wire.hubPair, straight).answer.orFail(_nothing)
         },
         ToMachine(address) -> {
           machine = _island(address, access.port)
           straight = Wire.MachinePairRequest(offer = Some(request))
-          orFail(_ask(machine, patience, Wire.machinePair, straight).answer, _nothing)
+          _ask(machine, patience, Wire.machinePair, straight).answer.orFail(_nothing)
         },
-        ThroughEdge -> EdgeCall.ask(_edge(access), Wire.islandPair, request)
+        ThroughEdge -> access._edge().ask(Wire.islandPair, request)
       })
     },
     Outside.homeHistory(after) ->
       try(() -> _ask(home, patience, Wire.hubHistory, Wire.HistoryRequest(after)).rosters),
     Outside.edgeHistory(after) -> try(() -> {
       request = Wire.IslandHistoryRequest(after)
-      EdgeCall.ask(_edge(access), Wire.islandHistory, request).rosters
+      access._edge().ask(Wire.islandHistory, request).rosters
     })
   }
 }
@@ -79,13 +78,13 @@ _watchDirectory[Go, Async, Fail<RpcError>](
 ) {
   Start(bytes) = start
   request = Wire.WatchDirectoryRequest(
-    candidates = Functor.map(candidates, DirectoryMessage.toCandidate),
+    candidates = candidates.map(DirectoryMessage.toCandidate),
     start = bytes
   )
   options = Options(...Client.usual, deadline = None, silence = Some(silence))
-  Client.connect(home, (connection) ->
-    Client.receive(connection, Wire.hubWatchDirectory, request, options, (message) ->
-      Foldable.forEach(message.directory, hear)
+  home.connect((connection) ->
+    connection.receive(Wire.hubWatchDirectory, request, options, (message) ->
+      message.directory.forEach(hear)
     )
   )
 }
@@ -96,18 +95,18 @@ a _ask[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   Unary<q, a> method,
   q request
 ) {
-  Client.connect(target, (connection) ->
-    Client.call(connection, method, request, Options(...Client.usual, deadline = Some(deadline)))
+  target.connect((connection) ->
+    connection.call(method, request, Options(...Client.usual, deadline = Some(deadline)))
   )
 }
 
 // WireGuard has made sure who answers at an island address.
 Target _island(Ip address, UInt16 port) {
-  Target(to = At(Host(host = Ip.format(address), port)), security = Plaintext)
+  Target(to = At(Host(host = address.format(), port)), security = Plaintext)
 }
 
 EdgeAccess _edge[Fail<RpcError>](Access access) {
-  orFail(access.edge, _unreachable)
+  access.edge.orFail(_unreachable)
 }
 
 RpcError _unreachable =

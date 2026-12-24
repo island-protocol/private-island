@@ -1,18 +1,17 @@
 /// What counts as a pin.
 
 import Island.Pin
-import Std.Array
 import Std.Random
 import Std.Test
 
 aPinIsFourDigits[Test]() {
-  pins = Array.filterMap(["0007", "123", "12345", "12a4", "", "１２３４"], Pin.parse)
-  Test.assertEqual(["0007"], Functor.map(pins, Pin.format))
+  pins = ["0007", "123", "12345", "12a4", "", "１２３４"].filterMap(Pin.parse)
+  Test.assertEqual(["0007"], pins.map(Pin.format))
 }
 
 aRandomPinIsAPin[Test]() {
   Test.forAll((Int seed) -> {
     drawn = Random.runSeeded(seed, () -> Pin.random())
-    Test.assertEqual(Some(drawn), Pin.parse(Pin.format(drawn)))
+    Test.assertEqual(Some(drawn), Pin.parse(drawn.format()))
   })
 }

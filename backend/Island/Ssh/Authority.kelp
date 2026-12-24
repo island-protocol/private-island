@@ -29,7 +29,7 @@ Wire.CertifyResponse sign[Commands, Go, Fail<KeygenError>](
   Signed(text, ...) = Keygen.sign(_keyIn(folder), order)
   Wire.CertifyResponse(
     certificate = text,
-    authority = Ssh.format(authority),
+    authority = authority.format(),
     hosts,
     validAfter = _seconds(order.validFrom),
     validBefore = _seconds(order.validUntil)
@@ -44,7 +44,7 @@ Wire.RevokedResponse list[Commands, Go, Fail<KeygenError>](
 ) {
   authority = prepare(folder)
   krl = Keygen.revocationList(_keyIn(folder), serials)
-  Wire.RevokedResponse(krl, authority = Ssh.format(authority), hosts)
+  Wire.RevokedResponse(krl, authority = authority.format(), hosts)
 }
 
 String _keyIn(String folder) {
@@ -52,5 +52,5 @@ String _keyIn(String folder) {
 }
 
 UInt64 _seconds(Instant instant) {
-  getOr(UInt64.fromInt(Time.toUnix(instant)), 0)
+  UInt64.fromInt(instant.toUnix()).getOr(0)
 }

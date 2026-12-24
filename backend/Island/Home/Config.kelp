@@ -80,40 +80,39 @@ type WrittenDrain(String url, String keys, String members)
 Config load[Go, Fail<Trouble>](String path) {
   text = Trouble.withFiles(() -> File.read(path))
   Written written = Trouble.saying(Json.errorMessage, () -> Json.decode(text))
-  isPinned = !String.isEmpty(getOr(written.directoryKey, ""))
-  bits = getOr(written.prefix, 24)
-  island = orFail(
-    Ip.prefix(written.hubAddress, bits),
-    Trouble(words = "the configuration's prefix cannot be ${bits}")
-  )
+  isPinned = !written.directoryKey.getOr("").isEmpty()
+  bits = written.prefix.getOr(24)
+  island = written.hubAddress
+    .prefix(bits)
+    .orFail(Trouble(words = "the configuration's prefix cannot be ${bits}"))
   Config(
     interface = written.interface,
     tunnel = written.tunnel,
     serving = Endpoint(ip = written.hubAddress, port = written.deliver),
     edge = Endpoint(ip = written.coordinator, port = written.port),
-    edgeBase = _sharedKey(orFail(written.edgeKeyFile, _noEdgeKey)),
+    edgeBase = _sharedKey(written.edgeKeyFile.orFail(_noEdgeKey)),
     signing = Signing.load("${written.state}/signing", isPinned),
     places = Places(
       state = written.state,
       names = written.names,
-      drainMembers = Functor.map(written.drain, (drain) -> drain.members)
+      drainMembers = written.drain.map((drain) -> drain.members)
     ),
-    drain = Functor.map(written.drain, (drain) -> Drain(url = drain.url, keys = drain.keys)),
+    drain = written.drain.map((drain) -> Drain(url = drain.url, keys = drain.keys)),
     addressSources = written.publicAddressSources,
-    settings = (privateKey) -> _settings(written, Ip.network(island), privateKey)
+    settings = (privateKey) -> written._settings(island.network(), privateKey)
   )
 }
 
 Settings _settings(Written written, Prefix island, PrivateKey privateKey) {
-  publicKey = X25519.publicOf(privateKey)
+  publicKey = privateKey.publicOf()
   fixed = [written.edge] ++ written.machines
-  keys = [publicKey] ++ Functor.map(fixed, (machine) -> machine.publicKey)
-  addresses = [written.hubAddress] ++ Functor.map(fixed, (machine) -> machine.address)
+  keys = [publicKey] ++ fixed.map((machine) -> machine.publicKey)
+  addresses = [written.hubAddress] ++ fixed.map((machine) -> machine.address)
   policy = Policy(
     pool = written.pool,
     reservedKeys = Set.fromArray(keys),
     reservedAddresses = Set.fromArray(addresses),
-    floor = getOr(written.minRosterVersion, 0)
+    floor = written.minRosterVersion.getOr(0)
   )
   Settings(
     privateKey,
@@ -125,8 +124,8 @@ Settings _settings(Written written, Prefix island, PrivateKey privateKey) {
     trust = Trust(policy, genesis = written.lockKeys, pinned = written.rosterDigest),
     edge = written.edge,
     machines = written.machines,
-    limited = getOr(written.limited, Empty.empty()),
-    services = getOr(written.services, []),
+    limited = written.limited.getOr(Empty.empty()),
+    services = written.services.getOr([]),
     publicPort = written.hubPort,
     rotation = Time.seconds(written.rotateEvery)
   )
@@ -138,8 +137,5 @@ Trouble _noEdgeKey =
 
 Key _sharedKey[Go, Fail<Trouble>](String path) {
   text = Trouble.withFiles(() -> File.read(path))
-  orFail(
-    Key.parse(secret(String.trim(text))),
-    Trouble(words = "${path} does not hold the key it should")
-  )
+  Key.parse(secret(text.trim())).orFail(Trouble(words = "${path} does not hold the key it should"))
 }

@@ -1,6 +1,5 @@
 /// A device's tunnel in plain words, for its log. Keys appear as their first eight characters.
 
-import Island.Destination
 import Island.TunnelConfig (TunnelConfig, TunnelPeer)
 import Island.Words
 import Lib.Ip (Ip)
@@ -12,15 +11,15 @@ import Std.String
 /// Which part of the island a peer is.
 type Role =
   /// The peer that carries the resolver, by the narrowest of its networks.
-  | Home
+  | Home as "home"
   /// The peer that carries the edge's address and nothing more.
-  | Edge
-  | Neighbour
+  | Edge as "edge"
+  | Neighbour as "neighbour"
 
 Role roleOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
-  if Functor.map(home(config), (found) -> found.publicKey) == Some(peer.publicKey) {
+  if home(config).map((found) -> found.publicKey) == Some(peer.publicKey) {
     Home
-  } else if Array.contains(peer.allowed, Ip.alone(edge)) {
+  } else if peer.allowed.contains(edge.alone()) {
     Edge
   } else {
     Neighbour
@@ -31,8 +30,8 @@ Role roleOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
 Option<TunnelPeer> home(TunnelConfig config) {
   match config.resolvers {
     [resolver, ...] -> {
-      reaching = Array.filter(config.peers, (peer) -> _reach(peer, resolver) > 0)
-      Array.maximum(reaching, (peer) -> _reach(peer, resolver))
+      reaching = config.peers.filter((peer) -> _reach(peer, resolver) > 0)
+      reaching.maximum((peer) -> _reach(peer, resolver))
     },
     [] -> None
   }
@@ -40,46 +39,42 @@ Option<TunnelPeer> home(TunnelConfig config) {
 
 /// What starts: `2 peers (home wRs65914, edge mOiXeeJ2)`.
 String started(TunnelConfig config, Ip edge) {
-  names = Functor.map(config.peers, (peer) -> nameOf(config, edge, peer))
-  "${Array.length(names)} peers (${String.join(names, ", ")})"
+  names = config.peers.map((peer) -> nameOf(config, edge, peer))
+  "${names.length()} peers (${String.join(names, ", ")})"
 }
 
 String nameOf(TunnelConfig config, Ip edge, TunnelPeer peer) {
-  role = match roleOf(config, edge, peer) {
-    Home -> "home",
-    Edge -> "edge",
-    Neighbour -> "neighbour"
-  }
-  "${role} ${_short(peer.publicKey)}"
+  role = roleOf(config, edge, peer)
+  "${role.toText()} ${_short(peer.publicKey)}"
 }
 
 /// What a new configuration changes.
 String changes(TunnelConfig before, TunnelConfig after, Ip edge) {
   isAmong = (TunnelPeer peer, Array<TunnelPeer> peers) ->
-    Foldable.any(peers, (other) -> other.publicKey == peer.publicKey)
-  added = Array.filter(after.peers, (peer) -> !isAmong(peer, before.peers))
-  removed = Array.filter(before.peers, (peer) -> !isAmong(peer, after.peers))
-  kept = Array.filterMap(after.peers, (peer) -> {
-    old = Foldable.find(before.peers, (other) -> other.publicKey == peer.publicKey)
-    Functor.map(old, (found) -> (found, peer))
+    peers.any((other) -> other.publicKey == peer.publicKey)
+  added = after.peers.filter((peer) -> !isAmong(peer, before.peers))
+  removed = before.peers.filter((peer) -> !isAmong(peer, after.peers))
+  kept = after.peers.filterMap((peer) -> {
+    old = before.peers.find((other) -> other.publicKey == peer.publicKey)
+    old.map((found) -> (found, peer))
   })
-  hasOtherKey = X25519.publicOf(before.privateKey) != X25519.publicOf(after.privateKey)
+  hasOtherKey = before.privateKey.publicOf() != after.privateKey.publicOf()
   said =
     Words.when(hasOtherKey, "own key changed") ++
     Words.when(before.addresses != after.addresses, "address now ${_listed(after.addresses)}") ++
     Words.when(before.resolvers != after.resolvers, "resolver now ${_listed(after.resolvers)}") ++
-    _counted("added", Functor.map(added, (peer) -> nameOf(after, edge, peer))) ++
-    _counted("removed", Functor.map(removed, (peer) -> _short(peer.publicKey))) ++
-    Monad.flatMap(kept, ((old, new)) -> _peerChanges(old, new, nameOf(after, edge, new)))
-  if Array.isEmpty(said) { "nothing changed" } else { String.join(said, "; ") }
+    _counted("added", added.map((peer) -> nameOf(after, edge, peer))) ++
+    _counted("removed", removed.map((peer) -> _short(peer.publicKey))) ++
+    kept.flatMap(((old, new)) -> _peerChanges(old, new, nameOf(after, edge, new)))
+  if said.isEmpty() { "nothing changed" } else { String.join(said, "; ") }
 }
 
 Array<String> _peerChanges(TunnelPeer before, TunnelPeer after, String name) {
   endpoint = match after.endpoint {
-    Some(destination) -> Destination.format(destination),
+    Some(destination) -> destination.format(),
     None -> "none"
   }
-  routes = if Array.isEmpty(after.allowed) { "none" } else { _listed(after.allowed) }
+  routes = if after.allowed.isEmpty() { "none" } else { _listed(after.allowed) }
   hasOtherRoutes = Set.fromArray(before.allowed) != Set.fromArray(after.allowed)
   Words.when(before.presharedKey != after.presharedKey, "key rotated for ${name}") ++
     Words.when(before.endpoint != after.endpoint, "endpoint of ${name} now ${endpoint}") ++
@@ -88,21 +83,21 @@ Array<String> _peerChanges(TunnelPeer before, TunnelPeer after, String name) {
 
 // The bits of the narrowest of the peer's networks that hold the address, 0 when none does.
 Int _reach(TunnelPeer peer, Ip ip) {
-  holding = Array.filter(peer.allowed, (network) -> Ip.contains(network, ip))
-  match Array.maximum(holding, Ip.bits) {
-    Some(network) -> Ip.bits(network),
+  holding = peer.allowed.filter((network) -> network.contains(ip))
+  match holding.maximum(Ip.bits) {
+    Some(network) -> network.bits(),
     None -> 0
   }
 }
 
 String _short(PublicKey key) {
-  String.slice("${key}", 0, 8)
+  "${key}".slice(0, 8)
 }
 
 Array<String> _counted(String what, Array<String> names) {
-  Words.when(!Array.isEmpty(names), "${Array.length(names)} ${what} (${String.join(names, ", ")})")
+  Words.when(!names.isEmpty(), "${names.length()} ${what} (${String.join(names, ", ")})")
 }
 
 String _listed[Show<a>](Array<a> items) {
-  String.join(Functor.map(items, Show.show), ", ")
+  String.join(items.map(Show.show), ", ")
 }

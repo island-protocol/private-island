@@ -38,7 +38,7 @@ PairKey look(PairKey pair, Option<Instant> handshake, Instant now) {
   }
   match pair.fallback {
     Some(_) if isProven -> PairKey(...pair, fallback = None),
-    Some(old) if Time.add(pair.since, Links.silence) <= now -> first(old, now),
+    Some(old) if pair.since.add(Links.silence) <= now -> first(old, now),
     else -> pair
   }
 }

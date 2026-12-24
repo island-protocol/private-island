@@ -25,7 +25,7 @@ Identity identify(Edge edge, Origin origin, String path, Instant now) {
     Network(from, proof) -> {
       address = from.ip
       isProven = (Key base) -> EdgeLink.provesCall(base, path, now, proof)
-      device = Foldable.find(edge.enrolled, (one) -> one.address == address)
+      device = edge.enrolled.find((one) -> one.address == address)
       match (device, edge.settings.hubBase) {
         (_, Some(base)) if address == edge.settings.hubAddress && isProven(base) -> Home,
         (Some(enrolled), _) if isProven(enrolled.base) -> Joined(enrolled),
@@ -39,7 +39,7 @@ Standing standingOf(Edge edge, Identity identity) {
   match identity {
     TheEdge -> AsEdge,
     Home -> AsHome,
-    Joined(enrolled) if Edge.isMember(edge, enrolled.publicKey) -> AsMember,
+    Joined(enrolled) if edge.isMember(enrolled.publicKey) -> AsMember,
     Joined(_) -> AsWaiting,
     Stranger(_) -> AsStranger
   }

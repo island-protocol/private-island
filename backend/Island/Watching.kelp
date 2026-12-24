@@ -29,7 +29,7 @@ Watching spoke(Watching watching, Instant now) {
 /// The stream ended. One that is opened again at once comes back open.
 Watching ended(Watching watching, Instant now) {
   match watching {
-    Open(since, heard = Some(_)) if Time.add(since, patience) <= now -> opened(now),
+    Open(since, heard = Some(_)) if since.add(patience) <= now -> opened(now),
     Open(...) -> Lost(since = now),
     Lost(...) -> watching
   }
@@ -38,7 +38,7 @@ Watching ended(Watching watching, Instant now) {
 /// Whether a lost stream has waited long enough.
 Bool isOverdue(Watching watching, Instant now) {
   match watching {
-    Lost(since) -> Time.add(since, patience) <= now,
+    Lost(since) -> since.add(patience) <= now,
     Open(...) -> False
   }
 }

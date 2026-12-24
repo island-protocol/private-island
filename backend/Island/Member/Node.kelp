@@ -138,8 +138,8 @@ type Duty =
 Node start(Settings settings, Option<EdgePins> edge, Device device, Instant now) {
   // The key that the host gave a peer. Without one, no handshake succeeds until the two pair.
   keyOf = (PublicKey publicKey, Key other) -> {
-    peer = Foldable.find(device.peers, (one) -> one.publicKey == publicKey)
-    getOr(Monad.flatMap(peer, (one) -> one.presharedKey), other)
+    peer = device.peers.find((one) -> one.publicKey == publicKey)
+    peer.flatMap((one) -> one.presharedKey).getOr(other)
   }
   Node(
     settings,
@@ -149,14 +149,14 @@ Node start(Settings settings, Option<EdgePins> edge, Device device, Instant now)
     looked = now,
     links = Empty.empty(),
     began = now,
-    home = Functor.map(edge, (pins) -> HomeLink(
+    home = edge.map((pins) -> HomeLink(
       keys = PairKey.first(keyOf(settings.hub.publicKey, pins.base), now),
       restarts = Restarts.none,
       aim = None,
       failures = 0,
       due = now
     )),
-    edge = Functor.map(edge, (pins) -> EdgeSide(
+    edge = edge.map((pins) -> EdgeSide(
       pins,
       keys = EdgeKeys.start(pins.base, keyOf(pins.publicKey, pins.base), [], now),
       restarts = Restarts.none,
@@ -176,26 +176,25 @@ Node start(Settings settings, Option<EdgePins> edge, Device device, Instant now)
 
 /// The last handshake with a peer, as WireGuard last said.
 Option<Instant> handshakeWith(Node node, PublicKey publicKey) {
-  peer = Foldable.find(node.peers, (one) -> one.publicKey == publicKey)
-  Monad.flatMap(peer, (one) -> one.handshake)
+  peer = node.peers.find((one) -> one.publicKey == publicKey)
+  peer.flatMap((one) -> one.handshake)
 }
 
 /// Whether the peer is the edge.
 Bool isEdge(Node node, PublicKey publicKey) {
-  Foldable.any(node.edge, (edge) -> edge.pins.publicKey == publicKey)
+  node.edge.any((edge) -> edge.pins.publicKey == publicKey)
 }
 
 changeHome[State<Node>](HomeLink fn(HomeLink) change) {
-  State.update((node) -> Node(...node, home = Functor.map(node.home, change)))
+  State.update((node) -> Node(...node, home = node.home.map(change)))
 }
 
 changeEdge[State<Node>](EdgeSide fn(EdgeSide) change) {
-  State.update((node) -> Node(...node, edge = Functor.map(node.edge, change)))
+  State.update((node) -> Node(...node, edge = node.edge.map(change)))
 }
 
 changeNeighbour[State<Node>](PublicKey publicKey, Neighbour fn(Neighbour) change) {
-  State.update((node) -> Node(
-    ...node,
-    neighbours = Map.update(node.neighbours, publicKey, (one) -> Functor.map(one, change))
-  ))
+  State.update((node) ->
+    Node(...node, neighbours = node.neighbours.update(publicKey, (one) -> one.map(change)))
+  )
 }

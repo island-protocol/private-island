@@ -5,5 +5,5 @@ import Linux.Desktop
 import Linux.Member
 
 main[Go, Async]() {
-  Program.run(Services(follow = Member.follow, machine = Member.machine, tunneld = Desktop.answer))
+  Services(follow = Member.follow, machine = Member.machine, tunneld = Desktop.answer).run()
 }

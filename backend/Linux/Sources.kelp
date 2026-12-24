@@ -1,6 +1,5 @@
 /// What a Linux machine tells its long-running programs by itself.
 
-import Lib.DBus
 import Linux.Logind
 import Std.Log (Log)
 import Std.Task
@@ -9,12 +8,11 @@ import Std.Time
 /// Runs the action each time the machine is awake again after a sleep. Never returns.
 whenAwake[Go, Async, Log, r](fn[r]() action) {
   forever("logind's sleep signals", () -> {
-    ended = try(() ->
-      DBus.watch(Logind.manager.prepareForSleep, (sleep) -> if !sleep.isStart { action() })
-    )
+    ended =
+      try(() -> Logind.manager.prepareForSleep.watch((sleep) -> if !sleep.isStart { action() }))
     match ended {
       Ok(()) -> "they ended",
-      Err(error) -> DBus.errorMessage(error)
+      Err(error) -> error.errorMessage()
     }
   })
 }

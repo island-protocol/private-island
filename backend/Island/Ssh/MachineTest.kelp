@@ -29,9 +29,7 @@ aRoundCertifiesTheHostAndTellsSshWhomToBelieve[Test, Go, Async]() {
     Test.assertEqual(["server", "server.island", "10.20.0.2"], certificate.principals)
     Test.assertEqual(
       ["${folder}/state/revoked.krl", "${folder}/state/authority.pub"],
-      Functor.map(Array.slice(lines, 0, 2), (line) ->
-        getOr(String.stripSuffix(line, " changed"), "")
-      )
+      lines.slice(0, 2).map((line) -> line.stripSuffix(" changed").getOr(""))
     )
     Test.assertEqual(
       "@cert-authority server,server.island,10.20.0.2 ${certificate.authority}\n",
@@ -39,15 +37,15 @@ aRoundCertifiesTheHostAndTellsSshWhomToBelieve[Test, Go, Async]() {
     )
     Test.assertEqual(Unix.readable, Unix.mode("${folder}/state/host-cert.pub"))
     // Nothing is due in the next round, and so nothing is said.
-    Test.assertEqual([], look(Time.add(start, Time.seconds(10)), [server]))
+    Test.assertEqual([], look(start.add(Time.seconds(10)), [server]))
   })
 }
 
 aCertificateIsRenewedInTime[Test, Go, Async]() {
   machine((folder, look) -> {
     _ = look(start, [server])
-    Test.assertEqual([], look(Time.add(start, Time.hours(3 * 24)), [server]))
-    _ = look(Time.add(start, Time.hours(4 * 24)), [server])
+    Test.assertEqual([], look(start.add(Time.hours(3 * 24)), [server]))
+    _ = look(start.add(Time.hours(4 * 24)), [server])
     Test.assertEqual(2, hostCertificate(folder).serial)
   })
 }
@@ -56,8 +54,8 @@ aRevokedCertificateIsReplacedAtOnce[Test, Go, Async]() {
   machine((folder, look) -> {
     _ = look(start, [server])
     renamed = NamedMachine(...server, name = TestKeys.found(Name.parseLabel("builder")))
-    _ = look(Time.add(start, Time.seconds(10)), [renamed])
-    Test.assertEqual(Some("builder"), Array.get(hostCertificate(folder).principals, 0))
+    _ = look(start.add(Time.seconds(10)), [renamed])
+    Test.assertEqual(Some("builder"), hostCertificate(folder).principals.get(0))
   })
 }
 
@@ -65,12 +63,12 @@ aRefusalLeavesWhatIsThere[Test, Go, Async]() {
   machine((folder, look) -> {
     _ = look(start, [server])
     before = hostCertificate(folder)
-    lines = look(Time.add(start, Time.seconds(10)), [])
+    lines = look(start.add(Time.seconds(10)), [])
     Test.assertEqual(
       Some(
         "the host certificate was not renewed: permission denied: the hub does not certify this"
       ),
-      Array.last(lines)
+      lines.last()
     )
     Test.assertEqual(before.serial, hostCertificate(folder).serial)
   })
@@ -95,10 +93,10 @@ onlyTheIslandsHostsAreConfigured[Test]() {
 }
 
 aUsersNameIsAPlainWord[Test]() {
-  read = (String text) -> Functor.map(ClientFiles.parseUser(text), Textual.format)
-  Test.assertEqual([Some("alice"), Some("_x-1")], Functor.map(["alice", "_x-1"], read))
-  refused = ["", "Alice", "1a", "-a", "a b", "a/b", "..", "é", String.repeat("a", 33)]
-  Test.assertEqual([], Array.filterMap(refused, read))
+  read = (String text) -> ClientFiles.parseUser(text).map(Textual.toText)
+  Test.assertEqual([Some("alice"), Some("_x-1")], ["alice", "_x-1"].map(read))
+  refused = ["", "Alice", "1a", "-a", "a b", "a/b", "..", "é", "a".repeat(33)]
+  Test.assertEqual([], refused.filterMap(read))
 }
 
 // ---------------------------------------------------------------------------
@@ -146,7 +144,7 @@ machine[Test, Go, Async](
   }))))
   match outcome {
     Ok(Ok(())) -> (),
-    Ok(Err(error)) -> unreachable(File.errorMessage(error)),
+    Ok(Err(error)) -> unreachable(error.errorMessage()),
     Err(error) -> unreachable(Keygen.errorMessage(error))
   }
 }
@@ -161,11 +159,11 @@ Array<String> round[Go, Commands, State<Home>, Fail<KeygenError>](
   hosts = SshIdentity.hosts(holders, "island")
   from = Endpoint(ip = TestKeys.ip(2), port = 1000)
   refusal = RpcError(status = PermissionDenied, message = "the hub does not certify this")
-  (outcome, lines) = logged(() -> try(() -> match Machine.refresh(keeping) {
+  (outcome, lines) = logged(() -> try(() -> match keeping.refresh() {
     Clock.now() -> now,
     Clock.sleep(_) -> (),
     Authority.revoked() -> {
-      serials = Ledger.revoked(State.get().ledger, holders, "island", now)
+      serials = State.get().ledger.revoked(holders, "island", now)
       list = match State.get().list {
         Some((last, made)) if last == serials -> made,
         else -> Ca.list(ca, serials, hosts)
@@ -186,7 +184,7 @@ Array<String> round[Go, Commands, State<Home>, Fail<KeygenError>](
   }))
   match outcome {
     Ok(()) -> lines,
-    Err(error) -> [Rpc.errorMessage(error)]
+    Err(error) -> [error.errorMessage()]
   }
 }
 

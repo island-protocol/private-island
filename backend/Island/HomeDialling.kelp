@@ -37,15 +37,15 @@ Duration givingUpAfter = Time.hours(24)
   Instant now
 ) {
   addresses = _dialable(own, report.candidates)
-  isForgotten = Time.add(Ord.max(link.since, report.at), givingUpAfter) <= now
+  isForgotten = link.since.max(report.at).add(givingUpAfter) <= now
   if link.life == Alive {
-    (Functor.map(Monad.flatMap(round, target), Answered), None)
-  } else if isForgotten || Array.isEmpty(addresses) {
+    (round.flatMap(target).map(Answered), None)
+  } else if isForgotten || addresses.isEmpty() {
     (None, None)
   } else {
     match (round, link.life) {
-      (Some(current), _) if current.all == addresses -> _goOn(current, now),
-      (_, Silent) -> _dial(Round(all = addresses, left = addresses, since = now)),
+      (Some(current), _) if current.all == addresses -> current._goOn(now),
+      (_, Silent) -> Round(all = addresses, left = addresses, since = now)._dial(),
       else -> (None, None)
     }
   }
@@ -53,28 +53,28 @@ Duration givingUpAfter = Time.hours(24)
 
 /// When the round moves on by itself.
 Instant deadline(Round round) {
-  Time.add(round.since, if Array.isEmpty(round.left) { betweenRounds } else { perAddress })
+  round.since.add(if round.left.isEmpty() { betweenRounds } else { perAddress })
 }
 
 /// The address being tried, `None` between rounds.
 Option<Endpoint> target(Round round) {
-  Array.get(round.left, 0)
+  round.left.get(0)
 }
 
 (Option<Outcome>, Option<Round>) _goOn(Round round, Instant now) {
-  if now < deadline(round) {
+  if now < round.deadline() {
     (None, Some(round))
   } else {
     left = match round.left {
       [_, ...others] -> others,
       [] -> round.all
     }
-    _dial(Round(...round, left, since = now))
+    Round(...round, left, since = now)._dial()
   }
 }
 
 (Option<Outcome>, Option<Round>) _dial(Round round) {
-  outcome = match target(round) {
+  outcome = match round.target() {
     Some(address) -> Dialling(address),
     None -> NobodyAnswered
   }
@@ -83,8 +83,7 @@ Option<Endpoint> target(Round round) {
 
 // The addresses on a network that home is on too, without home's own.
 Array<Endpoint> _dialable(Array<Ip> own, Array<Endpoint> candidates) {
-  Array.filter(candidates, (candidate) ->
-    !Array.contains(own, candidate.ip) &&
-    Foldable.any(own, (ip) -> Candidates.isNear(ip, candidate.ip))
+  candidates.filter((candidate) ->
+    !own.contains(candidate.ip) && own.any((ip) -> Candidates.isNear(ip, candidate.ip))
   )
 }

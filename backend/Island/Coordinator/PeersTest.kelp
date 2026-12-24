@@ -43,14 +43,14 @@ anInterfaceOutOfStepIsPutRight[Test, Go]() {
   home = Enrolled(...bob, publicKey = TestKeys.publicKey(1))
   edge = TestEdge.joinedBy([ada])
   repairs = (Array<Enrolled> peers) ->
-    keysIn(Peers.repairs(edge, Functor.map(peers, (one) -> TestEdge.peer(one, None))))
+    keysIn(Peers.repairs(edge, peers.map((one) -> TestEdge.peer(one, None))))
   Test.assertEqual([], repairs([ada, home]))
   Test.assertEqual([bob.publicKey, ada.publicKey], repairs([home, bob]))
   Test.assertEqual([ada.publicKey], repairs([Enrolled(...ada, key = TestKeys.sharedKey(99))]))
 }
 
 Array<PublicKey> keysIn(Array<PeerChange> changes) {
-  Functor.map(changes, (change) -> match change {
+  changes.map((change) -> match change {
     SetPeer(publicKey, ...) | RemovePeer(publicKey) -> publicKey
   })
 }

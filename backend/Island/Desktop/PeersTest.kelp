@@ -78,8 +78,8 @@ aNameIsReplacedByItsAddress[Test]() {
   wanted = Tunnel(...tunnel([named]), places = Map.fromArray([("home.example", TestKeys.ip(99))]))
   Test.assertEqual(
     [ReachedAt(at("10.20.0.99"))],
-    Monad.flatMap(Peers.between([], None, wanted), (change) -> match change {
-      SetPeer(settings, ...) -> Array.filter(settings, (one) -> match one {
+    Peers.between([], None, wanted).flatMap((change) -> match change {
+      SetPeer(settings, ...) -> settings.filter((one) -> match one {
         ReachedAt(_) -> True,
         else -> False
       }),
@@ -99,7 +99,7 @@ TunnelPeer home = TunnelPeer(
 )
 
 TunnelPeer neighbour =
-  TunnelPeer(...home, publicKey = TestKeys.publicKey(11), allowed = [Ip.alone(TestKeys.ip(11))])
+  TunnelPeer(...home, publicKey = TestKeys.publicKey(11), allowed = [TestKeys.ip(11).alone()])
 
 TunnelConfig config(Array<TunnelPeer> peers) {
   TunnelConfig(
@@ -123,7 +123,7 @@ Tunnel tunnel(Array<TunnelPeer> peers) {
 }
 
 PeerChange added(TunnelPeer peer) {
-  SetPeer(publicKey = peer.publicKey, settings = WireGuard.settingsOf(present(peer)))
+  SetPeer(publicKey = peer.publicKey, settings = present(peer).settingsOf())
 }
 
 // The peer as the interface has it.
@@ -131,7 +131,7 @@ Peer present(TunnelPeer peer) {
   Peer(
     publicKey = peer.publicKey,
     presharedKey = peer.presharedKey,
-    endpoint = Functor.map(peer.endpoint, (place) -> at(place.host)),
+    endpoint = peer.endpoint.map((place) -> at(place.host)),
     handshake = None,
     received = 0,
     sent = 0,

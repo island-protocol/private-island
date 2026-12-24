@@ -4,20 +4,16 @@
 import Island.Approval (Trust)
 import Island.Commands.CommandLine (Request)
 import Island.Commands.Join
-import Island.Commands.LockFolder
 import Island.Commands.NetworkCommand
 import Island.Commands.Operator (Operator)
 import Island.Commands.RosterCommand
 import Island.Commands.Signing (Rosters)
 import Island.Desktop.CommandLine as Desktop
 import Island.Journal
-import Island.LockKey
 import Island.Member.Program (Following, Serving)
-import Island.Ssh.Machine
 import Island.SshAccess (Access)
 import Island.Trouble (Trouble)
 import Lib.Command
-import Lib.Flags
 import Std.File
 import Std.Json
 import Std.Process
@@ -32,25 +28,22 @@ type Services(
 )
 
 run[Go, Async](Services services) {
-  request = Flags.run(CommandLine.island)
-  Trouble.runProgram(() -> _answer(services, request))
+  request = CommandLine.island.run()
+  Trouble.runProgram(() -> services._answer(request))
 }
 
 _answer[Go, Async, Fail<Trouble>](Services services, Request request) {
   Services(follow, machine, tunneld) = services
   match request {
-    CommandLine.Join(joining) ->
-      Process.print(expose(Join.format(Join.run(() -> Join.join(joining))))),
+    CommandLine.Join(joining) -> Process.print(Join.run(() -> joining.join()).format().expose()),
     Follow(following) -> follow(following),
     TakePart(serving) -> machine(serving),
     SignRoster(signers, change) ->
       _atHome(signers.trust, (trust) -> RosterCommand.run(trust, signers, change)),
     ChangeNetwork(options, step) ->
       _atHome(options.signers.trust, (trust) -> NetworkCommand.run(trust, options, step)),
-    LockKeygen(making) ->
-      Process.print(Textual.format(LockKey.fingerprintOf(LockFolder.make(making)))),
-    KeepSsh(keeping) ->
-      Journal.run(() -> Time.runClock(() -> Command.run(() -> Machine.keep(keeping)))),
+    LockKeygen(making) -> Process.print(making.make().fingerprintOf().toText()),
+    KeepSsh(keeping) -> Journal.run(() -> Time.runClock(() -> Command.run(() -> keeping.keep()))),
     SshPrincipals(path) -> _printPrincipals(path),
     Tunneld(asked) -> tunneld(asked)
   }
@@ -68,10 +61,10 @@ _atHome[Go, Async, Fail<Trouble>](
 _printPrincipals[Go, Fail<Trouble>](String path) {
   text = Trouble.withFiles(() -> File.read(path))
   Array<Access> accesses = Trouble.saying(
-    (error) -> "${path} does not read: ${Json.errorMessage(error)}",
+    (error) -> "${path} does not read: ${error.errorMessage()}",
     () -> Json.decode(text)
   )
   lines = Trouble.saying(SshAccess.errorMessage, () -> SshAccess.format(accesses))
   // Printing ends the last line by itself.
-  if !String.isEmpty(lines) { Process.print(String.trim(lines)) }
+  if !lines.isEmpty() { Process.print(lines.trim()) }
 }

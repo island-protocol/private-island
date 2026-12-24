@@ -25,13 +25,13 @@ a really[Go, Async, Http, Commands, r](Others others, a fn[Outside, r]() action)
   Others(edge, addressServices, sshFolder) = others
   match action() {
     Outside.watchPeers(hear) ->
-      try(() -> EdgeCall.watch(edge, Wire.islandWatchPeers, Wire.WatchPeersRequest, hear)),
-    Outside.rotate(request) -> try(() -> EdgeCall.ask(edge, Wire.islandRotate, request)),
-    Outside.confirm(request) -> try(() -> EdgeCall.ask(edge, Wire.islandConfirm, request)),
-    Outside.answer(request) -> try(() -> EdgeCall.ask(edge, Wire.islandAnswer, request)),
-    Outside.publish(request) -> try(() -> EdgeCall.ask(edge, Wire.islandPublish, request)),
-    Outside.sign(request) -> try(() -> EdgeCall.ask(edge, Wire.islandSign, request)),
-    Outside.keep(request) -> try(() -> EdgeCall.ask(edge, Wire.islandKeep, request)),
+      try(() -> edge.watch(Wire.islandWatchPeers, Wire.WatchPeersRequest, hear)),
+    Outside.rotate(request) -> try(() -> edge.ask(Wire.islandRotate, request)),
+    Outside.confirm(request) -> try(() -> edge.ask(Wire.islandConfirm, request)),
+    Outside.answer(request) -> try(() -> edge.ask(Wire.islandAnswer, request)),
+    Outside.publish(request) -> try(() -> edge.ask(Wire.islandPublish, request)),
+    Outside.sign(request) -> try(() -> edge.ask(Wire.islandSign, request)),
+    Outside.keep(request) -> try(() -> edge.ask(Wire.islandKeep, request)),
     Outside.publicAddresses() -> Task.all(addressServices, 4, _addressFrom),
     Outside.certificate(order, hosts) -> try(() -> Authority.sign(sshFolder, order, hosts)),
     Outside.revocationList(wanted) ->
@@ -41,23 +41,20 @@ a really[Go, Async, Http, Commands, r](Others others, a fn[Outside, r]() action)
 
 // `None` when the service does not answer with an IPv4 address. A `file://` one is for tests.
 Option<Ip> _addressFrom[Go, Async, Http](String service) {
-  text = match String.stripPrefix(service, "file://") {
-    Some(path) -> toOption(try(() -> File.read(path))),
-    None -> Monad.flatMap(Url.parse(service), _fetched)
+  text = match service.stripPrefix("file://") {
+    Some(path) -> try(() -> File.read(path)).toOption(),
+    None -> Url.parse(service).flatMap(_fetched)
   }
-  match Monad.flatMap(text, (said) -> Ip.parse(String.trim(said))) {
-    Some(ip) if Ip.isV4(ip) -> Some(ip),
+  match text.flatMap((said) -> Ip.parse(said.trim())) {
+    Some(ip) if ip.isV4() -> Some(ip),
     else -> None
   }
 }
 
 // An answer that anybody on the way could give is none.
 Option<String> _fetched[Http](Url url) {
-  answer = if Url.isSecure(url) {
-    toOption(try(() -> Http.fetch(Http.get(url), Within(patience))))
-  } else {
-    None
-  }
+  answer =
+    if url.isSecure() { try(() -> Http.get(url).fetch(Within(patience))).toOption() } else { None }
   match answer {
     Some(Response(status = Okay, content, ...)) -> Http.toText(content),
     else -> None

@@ -1,6 +1,5 @@
 /// What a member is called, and the label its name becomes in the island's domain.
 
-import Std.Array
 import Std.Char
 import Std.String
 
@@ -12,9 +11,9 @@ opaque type Label(String text)
 
 /// `None` when the text breaks the rule for names.
 Option<Name> parse(String text) {
-  characters = String.toArray(text)
-  isPrintable = Foldable.all(characters, (character) -> character >= ' ' && character <= '~')
-  if isPrintable && Array.length(characters) <= 64 && Foldable.any(characters, _isKept) {
+  characters = text.toArray()
+  isPrintable = characters.all((character) -> character >= ' ' && character <= '~')
+  if isPrintable && characters.length() <= 64 && characters.any(_isKept) {
     Some(Name(text))
   } else {
     None
@@ -28,20 +27,20 @@ String format(Name name) {
 /// Letters in lower case and digits stay, every run of anything else is one `-`, none of them at
 /// either end, and at most 63 characters are left.
 Label labelOf(Name name) {
-  spaced = Functor.map(String.toArray(name.text), (character) ->
-    if _isKept(character) { Char.toLower(character) } else { ' ' }
-  )
-  slug = String.join(String.words(String.fromArray(spaced)), "-")
-  Label(text = _withoutEndingDash(String.slice(slug, 0, 63)))
+  spaced = name.text
+    .toArray()
+    .map((character) -> if _isKept(character) { character.toLower() } else { ' ' })
+  slug = String.join(String.fromArray(spaced).words(), "-")
+  Label(text = _withoutEndingDash(slug.slice(0, 63)))
 }
 
 /// The label itself, as a configuration writes a machine's: `None` unless it is only lower-case
 /// letters, digits and `-`.
 Option<Label> parseLabel(String text) {
-  isLabel = Foldable.all(String.toArray(text), (character) ->
-    character == '-' || _isKept(character) && !Char.isUpper(character)
-  )
-  if isLabel && !String.isEmpty(text) { Some(Label(text)) } else { None }
+  isLabel = text
+    .toArray()
+    .all((character) -> character == '-' || _isKept(character) && !character.isUpper())
+  if isLabel && !text.isEmpty() { Some(Label(text)) } else { None }
 }
 
 String formatLabel(Label label) {
@@ -49,19 +48,19 @@ String formatLabel(Label label) {
 }
 
 Bool _isKept(Char character) {
-  Char.isDigit(character) || character <= '~' && Char.isLetter(character)
+  character.isDigit() || character <= '~' && character.isLetter()
 }
 
 // Cutting a long label can leave a dash at its end.
 String _withoutEndingDash(String text) {
-  getOr(String.stripSuffix(text, "-"), text)
+  text.stripSuffix("-").getOr(text)
 }
 
 instance Eq<Name>
 
 instance Textual<Name> {
   parse(text) { parse(text) },
-  format(name) { name.text }
+  toText(name) { name.text }
 }
 
 instance Show<Name> {

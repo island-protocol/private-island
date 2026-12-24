@@ -9,8 +9,6 @@ import Island.Links
 import Island.Member.Agreeing
 import Island.Member.Beside (Deciding, Jobs, Outside, Route)
 import Island.Member.Node (Duty, HomeLink, Node, Settings)
-import Island.Member.PairKey
-import Island.Member.Restarts
 import Island.WantedPeer (Aim)
 import Lib.Ip (Endpoint)
 import Lib.Key (Key)
@@ -22,7 +20,7 @@ Duration settling = Time.seconds(5)
 
 /// Something happened that could make a failed pairing succeed.
 tryAgain[State<Node>, Jobs](Instant now) {
-  if Foldable.any(State.get().home, (home) -> home.failures > 0) { _pair(now) }
+  if State.get().home.any((home) -> home.failures > 0) { _pair(now) }
 }
 
 /// Starts the link afresh, for a device that woke or came onto another network. A key that nobody
@@ -34,9 +32,9 @@ restart[State<Node>](Instant now) {
   handshake = _handshake(State.get())
   Node.changeHome((home) -> HomeLink(
     ...home,
-    keys = PairKey.look(home.keys, handshake, now),
-    restarts = Restarts.restarted(home.restarts, now),
-    due = Time.add(now, settling)
+    keys = home.keys.look(handshake, now),
+    restarts = home.restarts.restarted(now),
+    due = now.add(settling)
   ))
 }
 
@@ -55,26 +53,21 @@ Duration retryAfter(Int failures) {
 /// now, `wentSilent` that the link just did.
 look[Deciding](Bool isHopeful, Bool wentSilent, Instant now) {
   node = State.get()
-  Foldable.forEach(node.home, (before) -> {
+  node.home.forEach((before) -> {
     handshake = _handshake(node)
-    keys = PairKey.look(before.keys, handshake, now)
-    restarts = Restarts.look(before.restarts, handshake, now)
+    keys = before.keys.look(handshake, now)
+    restarts = before.restarts.look(handshake, now)
     isBack = keys.key != before.keys.key
     if isBack {
       Log.warning("no handshake followed the new key with the hub; back to the previous one", [])
     }
-    Node.changeHome((home) -> HomeLink(
-      ...home,
-      keys,
-      restarts = if isBack { Restarts.restarted(restarts, now) } else { restarts }
-    ))
+    Node.changeHome((home) ->
+      HomeLink(...home, keys, restarts = if isBack { restarts.restarted(now) } else { restarts })
+    )
     // No handshake came at the first start: a packet was lost, or the two are on different keys. The
     // edge can settle that, whatever the link does. A key that was only just agreed is the same on
     // both ends, and yet another one would end the handshakes on it.
-    isUnanswered =
-      PairKey.isProven(keys) &&
-      Restarts.isSecond(restarts) &&
-      restarts.count != before.restarts.count
+    isUnanswered = keys.isProven() && restarts.isSecond() && restarts.count != before.restarts.count
     isDue = before.due <= now || wentSilent || isHopeful && before.failures > 0
     if isUnanswered {
       _agree(() -> _agreed(node.settings, ThroughEdge, now))
@@ -111,7 +104,7 @@ Result<String, Key> _agreed[Go, Outside](Settings settings, Route route, Instant
 _agree[State<Node>, Jobs](Result<String, Key> fn[Go, Outside]() work) {
   Beside.begin(HomeKey, work, (outcome, now) -> {
     Node(settings, home, ...) = State.get()
-    after = Functor.map(home, (link) -> match outcome {
+    after = home.map((link) -> match outcome {
       Ok(key) -> _adopted(link, key, settings.every, now),
       Err(reason) -> _failed(link, reason, now)
     })
@@ -125,10 +118,10 @@ HomeLink _adopted[Log](HomeLink home, Key key, Duration every, Instant now) {
   Log.info("paired with the hub", [])
   HomeLink(
     ...home,
-    keys = PairKey.replaced(home.keys, key, now),
-    restarts = Restarts.restarted(home.restarts, now),
+    keys = home.keys.replaced(key, now),
+    restarts = home.restarts.restarted(now),
     failures = 0,
-    due = Time.add(now, every)
+    due = now.add(every)
   )
 }
 
@@ -136,9 +129,9 @@ HomeLink _failed[Log](HomeLink home, String reason, Instant now) {
   failures = home.failures + 1
   wait = retryAfter(failures)
   Log.warning("pairing with home failed (attempt ${failures}): ${reason}; again in ${wait}", [])
-  HomeLink(...home, failures, due = Time.add(now, wait))
+  HomeLink(...home, failures, due = now.add(wait))
 }
 
 Option<Instant> _handshake(Node node) {
-  Node.handshakeWith(node, node.settings.hub.publicKey)
+  node.handshakeWith(node.settings.hub.publicKey)
 }

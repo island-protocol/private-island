@@ -32,10 +32,7 @@ SigningKey load[Go, Fail<Trouble>](String folder, Bool isPinned) {
 }
 
 HomeSignature sign[Go](SigningKey key, Bytes message) {
-  HomeSignature(
-    ed25519 = Ed25519.sign(key.ed25519, message),
-    mlDsa = MlDsa.sign(key.mlDsa, message)
-  )
+  HomeSignature(ed25519 = key.ed25519.sign(message), mlDsa = key.mlDsa.sign(message))
 }
 
 // `ml-dsa.key` comes last: when it is there, all of them are.
@@ -43,8 +40,8 @@ _make[Go, Fail<FileError>](String folder) {
   ed25519 = Ed25519.fromSeed(Key.random())
   (mlDsa, mlDsaPublic) = MlDsa.random()
   File.createPrivateFolder(folder)
-  File.writePrivate("${folder}/ed25519.key", expose(Ed25519.privateToBytes(ed25519)))
-  File.writeBytes("${folder}/ed25519.pub", Ed25519.toBytes(Ed25519.publicOf(ed25519)))
-  File.writeBytes("${folder}/ml-dsa.pub", MlDsa.toBytes(mlDsaPublic))
-  File.writePrivate("${folder}/ml-dsa.key", expose(MlDsa.privateToBytes(mlDsa)))
+  File.writePrivate("${folder}/ed25519.key", ed25519.privateToBytes().expose())
+  File.writeBytes("${folder}/ed25519.pub", ed25519.publicOf().toBytes())
+  File.writeBytes("${folder}/ml-dsa.pub", mlDsaPublic.toBytes())
+  File.writePrivate("${folder}/ml-dsa.key", mlDsa.privateToBytes().expose())
 }

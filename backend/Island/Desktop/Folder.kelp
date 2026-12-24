@@ -15,7 +15,7 @@ a run[Go, r](String folder, a fn[Files, r]() action) {
     Files.read(name) -> try(() -> _read("${folder}/${name}")),
     Files.write(name, bytes) -> try(() -> {
       _makeFolderOf(folder, name)
-      File.writePrivate("${folder}/${name}", expose(bytes))
+      File.writePrivate("${folder}/${name}", bytes.expose())
     }),
     Files.remove(name) -> try(() -> _remove("${folder}/${name}")),
     Files.append(name, line) -> try(() -> _append("${folder}/${name}", line))
@@ -32,7 +32,7 @@ Option<Secret<Bytes>> _read[Go, Fail<FileError>](String path) {
 
 // A name may have one folder in it.
 _makeFolderOf[Go, Fail<FileError>](String folder, String name) {
-  match String.splitOnce(name, "/") {
+  match name.splitOnce("/") {
     Some((inner, _)) -> File.createPrivateFolder("${folder}/${inner}"),
     None -> ()
   }

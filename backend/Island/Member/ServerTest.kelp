@@ -12,7 +12,6 @@ import Island.TestKeys
 import Island.TestWireGuard
 import Island.Wire
 import Lib.Ip (Endpoint, Ip)
-import Lib.MlKem
 import Lib.Rpc (Address)
 import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.Rpc.Server as RpcServer (Listen, Route)
@@ -32,7 +31,7 @@ aMemberPairsWithHomeAndDialsANeighbour[Test, Go, Async]() {
 // The directory says where home is, and the link starts afresh before the next look at WireGuard.
 aPeerThatStartsAfreshKeepsTheEndpointItWasJustGiven[Test, Go, Async]() {
   home = TestIsland.keyOf(TestIsland.home)
-  peers = Functor.map(TestIsland.wireGuard(10).peers, (peer) ->
+  peers = TestIsland.wireGuard(10).peers.map((peer) ->
     if peer.publicKey == home {
       Peer(...peer, endpoint = Some(TestIsland.endpoint("203.0.113.2:51820")))
     } else {
@@ -42,7 +41,7 @@ aPeerThatStartsAfreshKeepsTheEndpointItWasJustGiven[Test, Go, Async]() {
   after = running(peers, () -> {
     _ = peerAt(home, (endpoint) -> endpoint == TestIsland.endpoint("203.0.113.1:51820"), 400)
     Task.sleep(Time.milliseconds(900))
-    TestKeys.found(Foldable.find(State.get(), (peer) -> peer.publicKey == home))
+    TestKeys.found(State.get().find((peer) -> peer.publicKey == home))
   })
   Test.assertEqual(Some(TestIsland.endpoint("203.0.113.1:51820")), after.endpoint)
 }
@@ -57,7 +56,7 @@ a running[Go, Async](Array<Peer> peers, a fn[Go, Async, State<Array<Peer>>]() ac
   ))
   match served {
     Ok(result) -> result,
-    Err(error) -> unreachable(Rpc.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -93,8 +92,7 @@ a beside[Go, Async](
   }
   (result, _) = runState(peers, () -> Task.race(
     () -> {
-      outcome =
-        try(() -> pretending(() -> Asking.really(access, () -> Server.run(start, [], [networks]))))
+      outcome = try(() -> pretending(() -> access.really(() -> start.run([], [networks]))))
       unreachable("the member stopped: ${outcome == Ok(None)}")
     },
     action
@@ -103,8 +101,8 @@ a beside[Go, Async](
 }
 
 Peer peerAt[Async, State<Array<Peer>>](PublicKey publicKey, Bool fn(Endpoint) holds, Int tries) {
-  match Foldable.find(State.get(), (peer) -> peer.publicKey == publicKey) {
-    Some(peer) if Foldable.any(peer.endpoint, holds) -> peer,
+  match State.get().find((peer) -> peer.publicKey == publicKey) {
+    Some(peer) if peer.endpoint.any(holds) -> peer,
     else -> {
       if tries == 0 { unreachable("the peer got no endpoint") }
       Task.sleep(Time.milliseconds(50))
@@ -117,13 +115,13 @@ a pretending[Go, Async, State<Array<Peer>>, r](a fn[WireGuard, Secrets, Clock, L
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(Device(...TestIsland.wireGuard(10), peers = State.get())),
     WireGuard.change(_, changes) -> {
-      Foldable.forEach(changes, (change) -> match change {
+      changes.forEach((change) -> match change {
         Peers(ofPeers) -> State.update((peers) -> TestWireGuard.changed(peers, ofPeers)),
         else -> ()
       })
       Ok(())
     },
-    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.secretFor(key) -> key.encapsulate(),
     Log.write(_, _, _) -> ()
   })
 }

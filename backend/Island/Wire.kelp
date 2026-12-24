@@ -308,10 +308,10 @@ _WireNetwork _toWireNetwork(Network message) {
     host = message.host,
     port = Protobuf.ofUInt16(message.port),
     certificate = message.certificate,
-    hubKey = Textual.format(message.hubKey),
-    hubAddress = Textual.format(message.hubAddress),
-    edgeKey = Textual.format(message.edgeKey),
-    edgeAddress = Textual.format(message.edgeAddress),
+    hubKey = message.hubKey.toText(),
+    hubAddress = message.hubAddress.toText(),
+    edgeKey = message.edgeKey.toText(),
+    edgeAddress = message.edgeAddress.toText(),
     edgeName = message.edgeName,
     edgePort = Protobuf.ofUInt16(message.edgePort),
     prefix = message.prefix,
@@ -319,15 +319,14 @@ _WireNetwork _toWireNetwork(Network message) {
     edgeKem = message.edgeKem,
     hubEd25519 = Binary.toBytes(message.hubEd25519),
     hubMlDsa = Binary.toBytes(message.hubMlDsa),
-    poolFirst = Textual.format(message.poolFirst),
-    poolLast = Textual.format(message.poolLast),
+    poolFirst = message.poolFirst.toText(),
+    poolLast = message.poolLast.toText(),
     machines = message.machines,
     lockKeys = message.lockKeys,
     minRosterVersion = message.minRosterVersion,
     deliverPort = Protobuf.ofUInt16(message.deliverPort),
-    rosterDigest =
-      Protobuf.orMissing(Functor.map(message.rosterDigest, (value) -> Binary.toBytes(value))),
-    previous = Protobuf.orMissing(Functor.map(message.previous, (value) -> Binary.toBytes(value)))
+    rosterDigest = Protobuf.orMissing(message.rosterDigest.map((value) -> Binary.toBytes(value))),
+    previous = Protobuf.orMissing(message.previous.map((value) -> Binary.toBytes(value)))
   )
 }
 
@@ -378,25 +377,24 @@ Network _ofWireNetwork[Fail<ProtobufError>](_WireNetwork wire) {
       "Network.deliver_port",
       Protobuf.required("Network.deliver_port", wire.deliverPort)
     ),
-    rosterDigest = Functor.map(Protobuf.present(wire.rosterDigest), (value) ->
+    rosterDigest = Protobuf.present(wire.rosterDigest).map((value) ->
       Protobuf.binaryOf("Network.roster_digest", value)
     ),
-    previous = Functor.map(Protobuf.present(wire.previous), (value) ->
-      Protobuf.binaryOf("Network.previous", value)
-    )
+    previous =
+      Protobuf.present(wire.previous).map((value) -> Protobuf.binaryOf("Network.previous", value))
   )
 }
 
 instance Protobuf.Message<Network> {
-  toBytes(message) { Protobuf.encode(_toWireNetwork(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireNetwork()) },
   fromBytes(bytes) { _ofWireNetwork(Protobuf.decode(bytes)) }
 }
 
 instance Value<Network> {
-  toWire(message, encoding) { Value.toWire(_toWireNetwork(message), encoding) },
+  toWire(message, encoding) { message._toWireNetwork().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireNetwork(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireNetwork(message), format) },
+  toFields(message, format) { message._toWireNetwork().toFields(format) },
   fromFields(fields, format, depth) { _ofWireNetwork(Value.fromFields(fields, format, depth)) }
 }
 
@@ -413,8 +411,8 @@ type _WireNetworkMachine(String name as "1", String address as "2", String publi
 _WireNetworkMachine _toWireNetworkMachine(NetworkMachine message) {
   _WireNetworkMachine(
     name = message.name,
-    address = Textual.format(message.address),
-    publicKey = Textual.format(message.publicKey)
+    address = message.address.toText(),
+    publicKey = message.publicKey.toText()
   )
 }
 
@@ -433,15 +431,15 @@ NetworkMachine _ofWireNetworkMachine[Fail<ProtobufError>](_WireNetworkMachine wi
 }
 
 instance Protobuf.Message<NetworkMachine> {
-  toBytes(message) { Protobuf.encode(_toWireNetworkMachine(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireNetworkMachine()) },
   fromBytes(bytes) { _ofWireNetworkMachine(Protobuf.decode(bytes)) }
 }
 
 instance Value<NetworkMachine> {
-  toWire(message, encoding) { Value.toWire(_toWireNetworkMachine(message), encoding) },
+  toWire(message, encoding) { message._toWireNetworkMachine().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireNetworkMachine(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireNetworkMachine(message), format) },
+  toFields(message, format) { message._toWireNetworkMachine().toFields(format) },
   fromFields(fields, format, depth) {
     _ofWireNetworkMachine(Value.fromFields(fields, format, depth))
   }
@@ -491,15 +489,15 @@ LockKey _ofWireLockKey[Fail<ProtobufError>](_WireLockKey wire) {
 }
 
 instance Protobuf.Message<LockKey> {
-  toBytes(message) { Protobuf.encode(_toWireLockKey(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireLockKey()) },
   fromBytes(bytes) { _ofWireLockKey(Protobuf.decode(bytes)) }
 }
 
 instance Value<LockKey> {
-  toWire(message, encoding) { Value.toWire(_toWireLockKey(message), encoding) },
+  toWire(message, encoding) { message._toWireLockKey().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireLockKey(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireLockKey(message), format) },
+  toFields(message, format) { message._toWireLockKey().toFields(format) },
   fromFields(fields, format, depth) { _ofWireLockKey(Value.fromFields(fields, format, depth)) }
 }
 
@@ -527,9 +525,9 @@ type _WireAdmitted(
 
 _WireAdmitted _toWireAdmitted(Admitted message) {
   _WireAdmitted(
-    name = Textual.format(message.name),
-    publicKey = Textual.format(message.publicKey),
-    address = Textual.format(message.address),
+    name = message.name.toText(),
+    publicKey = message.publicKey.toText(),
+    address = message.address.toText(),
     approvedBy = message.approvedBy
   )
 }
@@ -548,15 +546,15 @@ Admitted _ofWireAdmitted[Fail<ProtobufError>](_WireAdmitted wire) {
 }
 
 instance Protobuf.Message<Admitted> {
-  toBytes(message) { Protobuf.encode(_toWireAdmitted(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireAdmitted()) },
   fromBytes(bytes) { _ofWireAdmitted(Protobuf.decode(bytes)) }
 }
 
 instance Value<Admitted> {
-  toWire(message, encoding) { Value.toWire(_toWireAdmitted(message), encoding) },
+  toWire(message, encoding) { message._toWireAdmitted().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireAdmitted(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireAdmitted(message), format) },
+  toFields(message, format) { message._toWireAdmitted().toFields(format) },
   fromFields(fields, format, depth) { _ofWireAdmitted(Value.fromFields(fields, format, depth)) }
 }
 
@@ -594,8 +592,8 @@ _WireRoster _toWireRoster(Roster message) {
     version = message.version,
     members = message.members,
     lockKeys = message.lockKeys,
-    previous = Protobuf.orMissing(Functor.map(message.previous, (value) -> Binary.toBytes(value))),
-    network = Protobuf.orMissing(Functor.map(message.network, (value) -> Binary.toBytes(value)))
+    previous = Protobuf.orMissing(message.previous.map((value) -> Binary.toBytes(value))),
+    network = Protobuf.orMissing(message.network.map((value) -> Binary.toBytes(value)))
   )
 }
 
@@ -604,25 +602,23 @@ Roster _ofWireRoster[Fail<ProtobufError>](_WireRoster wire) {
     version = wire.version,
     members = wire.members,
     lockKeys = wire.lockKeys,
-    previous = Functor.map(Protobuf.present(wire.previous), (value) ->
-      Protobuf.binaryOf("Roster.previous", value)
-    ),
-    network = Functor.map(Protobuf.present(wire.network), (value) ->
-      Protobuf.binaryOf("Roster.network", value)
-    )
+    previous =
+      Protobuf.present(wire.previous).map((value) -> Protobuf.binaryOf("Roster.previous", value)),
+    network =
+      Protobuf.present(wire.network).map((value) -> Protobuf.binaryOf("Roster.network", value))
   )
 }
 
 instance Protobuf.Message<Roster> {
-  toBytes(message) { Protobuf.encode(_toWireRoster(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireRoster()) },
   fromBytes(bytes) { _ofWireRoster(Protobuf.decode(bytes)) }
 }
 
 instance Value<Roster> {
-  toWire(message, encoding) { Value.toWire(_toWireRoster(message), encoding) },
+  toWire(message, encoding) { message._toWireRoster().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireRoster(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireRoster(message), format) },
+  toFields(message, format) { message._toWireRoster().toFields(format) },
   fromFields(fields, format, depth) { _ofWireRoster(Value.fromFields(fields, format, depth)) }
 }
 
@@ -828,7 +824,7 @@ type LimitedSlot(String name, Ip.Ip address)
 type _WireLimitedSlot(String name as "1", String address as "2")
 
 _WireLimitedSlot _toWireLimitedSlot(LimitedSlot message) {
-  _WireLimitedSlot(name = message.name, address = Textual.format(message.address))
+  _WireLimitedSlot(name = message.name, address = message.address.toText())
 }
 
 LimitedSlot _ofWireLimitedSlot[Fail<ProtobufError>](_WireLimitedSlot wire) {
@@ -840,15 +836,15 @@ LimitedSlot _ofWireLimitedSlot[Fail<ProtobufError>](_WireLimitedSlot wire) {
 }
 
 instance Protobuf.Message<LimitedSlot> {
-  toBytes(message) { Protobuf.encode(_toWireLimitedSlot(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireLimitedSlot()) },
   fromBytes(bytes) { _ofWireLimitedSlot(Protobuf.decode(bytes)) }
 }
 
 instance Value<LimitedSlot> {
-  toWire(message, encoding) { Value.toWire(_toWireLimitedSlot(message), encoding) },
+  toWire(message, encoding) { message._toWireLimitedSlot().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireLimitedSlot(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireLimitedSlot(message), format) },
+  toFields(message, format) { message._toWireLimitedSlot().toFields(format) },
   fromFields(fields, format, depth) { _ofWireLimitedSlot(Value.fromFields(fields, format, depth)) }
 }
 
@@ -896,10 +892,10 @@ type _WireMember(
 
 _WireMember _toWireMember(Member message) {
   _WireMember(
-    name = Textual.format(message.name),
-    publicKey = Textual.format(message.publicKey),
-    address = Textual.format(message.address),
-    joinedUnix = Time.toUnix(message.joinedUnix),
+    name = message.name.toText(),
+    publicKey = message.publicKey.toText(),
+    address = message.address.toText(),
+    joinedUnix = message.joinedUnix.toUnix(),
     approved = message.approved
   )
 }
@@ -916,15 +912,15 @@ Member _ofWireMember[Fail<ProtobufError>](_WireMember wire) {
 }
 
 instance Protobuf.Message<Member> {
-  toBytes(message) { Protobuf.encode(_toWireMember(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireMember()) },
   fromBytes(bytes) { _ofWireMember(Protobuf.decode(bytes)) }
 }
 
 instance Value<Member> {
-  toWire(message, encoding) { Value.toWire(_toWireMember(message), encoding) },
+  toWire(message, encoding) { message._toWireMember().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireMember(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireMember(message), format) },
+  toFields(message, format) { message._toWireMember().toFields(format) },
   fromFields(fields, format, depth) { _ofWireMember(Value.fromFields(fields, format, depth)) }
 }
 
@@ -987,7 +983,7 @@ type RevokeRequest(X25519.PublicKey publicKey)
 type _WireRevokeRequest(String publicKey as "1")
 
 _WireRevokeRequest _toWireRevokeRequest(RevokeRequest message) {
-  _WireRevokeRequest(publicKey = Textual.format(message.publicKey))
+  _WireRevokeRequest(publicKey = message.publicKey.toText())
 }
 
 RevokeRequest _ofWireRevokeRequest[Fail<ProtobufError>](_WireRevokeRequest wire) {
@@ -998,15 +994,15 @@ RevokeRequest _ofWireRevokeRequest[Fail<ProtobufError>](_WireRevokeRequest wire)
 }
 
 instance Protobuf.Message<RevokeRequest> {
-  toBytes(message) { Protobuf.encode(_toWireRevokeRequest(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireRevokeRequest()) },
   fromBytes(bytes) { _ofWireRevokeRequest(Protobuf.decode(bytes)) }
 }
 
 instance Value<RevokeRequest> {
-  toWire(message, encoding) { Value.toWire(_toWireRevokeRequest(message), encoding) },
+  toWire(message, encoding) { message._toWireRevokeRequest().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireRevokeRequest(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireRevokeRequest(message), format) },
+  toFields(message, format) { message._toWireRevokeRequest().toFields(format) },
   fromFields(fields, format, depth) {
     _ofWireRevokeRequest(Value.fromFields(fields, format, depth))
   }
@@ -1043,15 +1039,15 @@ RotateRequest _ofWireRotateRequest[Fail<ProtobufError>](_WireRotateRequest wire)
 }
 
 instance Protobuf.Message<RotateRequest> {
-  toBytes(message) { Protobuf.encode(_toWireRotateRequest(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireRotateRequest()) },
   fromBytes(bytes) { _ofWireRotateRequest(Protobuf.decode(bytes)) }
 }
 
 instance Value<RotateRequest> {
-  toWire(message, encoding) { Value.toWire(_toWireRotateRequest(message), encoding) },
+  toWire(message, encoding) { message._toWireRotateRequest().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireRotateRequest(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireRotateRequest(message), format) },
+  toFields(message, format) { message._toWireRotateRequest().toFields(format) },
   fromFields(fields, format, depth) {
     _ofWireRotateRequest(Value.fromFields(fields, format, depth))
   }
@@ -1102,7 +1098,7 @@ type DismissRequest(X25519.PublicKey publicKey)
 type _WireDismissRequest(String publicKey as "1")
 
 _WireDismissRequest _toWireDismissRequest(DismissRequest message) {
-  _WireDismissRequest(publicKey = Textual.format(message.publicKey))
+  _WireDismissRequest(publicKey = message.publicKey.toText())
 }
 
 DismissRequest _ofWireDismissRequest[Fail<ProtobufError>](_WireDismissRequest wire) {
@@ -1113,15 +1109,15 @@ DismissRequest _ofWireDismissRequest[Fail<ProtobufError>](_WireDismissRequest wi
 }
 
 instance Protobuf.Message<DismissRequest> {
-  toBytes(message) { Protobuf.encode(_toWireDismissRequest(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireDismissRequest()) },
   fromBytes(bytes) { _ofWireDismissRequest(Protobuf.decode(bytes)) }
 }
 
 instance Value<DismissRequest> {
-  toWire(message, encoding) { Value.toWire(_toWireDismissRequest(message), encoding) },
+  toWire(message, encoding) { message._toWireDismissRequest().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireDismissRequest(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireDismissRequest(message), format) },
+  toFields(message, format) { message._toWireDismissRequest().toFields(format) },
   fromFields(fields, format, depth) {
     _ofWireDismissRequest(Value.fromFields(fields, format, depth))
   }
@@ -1174,10 +1170,10 @@ type _WirePairRequest(
 
 _WirePairRequest _toWirePairRequest(PairRequest message) {
   _WirePairRequest(
-    peerKey = Textual.format(message.peerKey),
+    peerKey = message.peerKey.toText(),
     kemPublicKey = Binary.toBytes(message.kemPublicKey),
     proof = message.proof,
-    issuedUnix = Time.toUnix(message.issuedUnix)
+    issuedUnix = message.issuedUnix.toUnix()
   )
 }
 
@@ -1197,15 +1193,15 @@ PairRequest _ofWirePairRequest[Fail<ProtobufError>](_WirePairRequest wire) {
 }
 
 instance Protobuf.Message<PairRequest> {
-  toBytes(message) { Protobuf.encode(_toWirePairRequest(message)) },
+  toBytes(message) { Protobuf.encode(message._toWirePairRequest()) },
   fromBytes(bytes) { _ofWirePairRequest(Protobuf.decode(bytes)) }
 }
 
 instance Value<PairRequest> {
-  toWire(message, encoding) { Value.toWire(_toWirePairRequest(message), encoding) },
+  toWire(message, encoding) { message._toWirePairRequest().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWirePairRequest(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWirePairRequest(message), format) },
+  toFields(message, format) { message._toWirePairRequest().toFields(format) },
   fromFields(fields, format, depth) { _ofWirePairRequest(Value.fromFields(fields, format, depth)) }
 }
 
@@ -1310,7 +1306,7 @@ _WireEnrolSecrets _toWireEnrolSecrets(EnrolSecrets message) {
   _WireEnrolSecrets(
     invitation = message.invitation,
     name = message.name,
-    publicKey = Textual.format(message.publicKey),
+    publicKey = message.publicKey.toText(),
     kemPublicKey = Binary.toBytes(message.kemPublicKey)
   )
 }
@@ -1331,15 +1327,15 @@ EnrolSecrets _ofWireEnrolSecrets[Fail<ProtobufError>](_WireEnrolSecrets wire) {
 }
 
 instance Protobuf.Message<EnrolSecrets> {
-  toBytes(message) { Protobuf.encode(_toWireEnrolSecrets(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireEnrolSecrets()) },
   fromBytes(bytes) { _ofWireEnrolSecrets(Protobuf.decode(bytes)) }
 }
 
 instance Value<EnrolSecrets> {
-  toWire(message, encoding) { Value.toWire(_toWireEnrolSecrets(message), encoding) },
+  toWire(message, encoding) { message._toWireEnrolSecrets().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireEnrolSecrets(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireEnrolSecrets(message), format) },
+  toFields(message, format) { message._toWireEnrolSecrets().toFields(format) },
   fromFields(fields, format, depth) { _ofWireEnrolSecrets(Value.fromFields(fields, format, depth)) }
 }
 
@@ -1383,7 +1379,7 @@ type _WireMembership(
 
 _WireMembership _toWireMembership(Membership message) {
   _WireMembership(
-    address = Textual.format(message.address),
+    address = message.address.toText(),
     prefix = message.prefix,
     dns = message.dns,
     hub = message.hub,
@@ -1407,15 +1403,15 @@ Membership _ofWireMembership[Fail<ProtobufError>](_WireMembership wire) {
 }
 
 instance Protobuf.Message<Membership> {
-  toBytes(message) { Protobuf.encode(_toWireMembership(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireMembership()) },
   fromBytes(bytes) { _ofWireMembership(Protobuf.decode(bytes)) }
 }
 
 instance Value<Membership> {
-  toWire(message, encoding) { Value.toWire(_toWireMembership(message), encoding) },
+  toWire(message, encoding) { message._toWireMembership().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireMembership(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireMembership(message), format) },
+  toFields(message, format) { message._toWireMembership().toFields(format) },
   fromFields(fields, format, depth) { _ofWireMembership(Value.fromFields(fields, format, depth)) }
 }
 
@@ -1446,11 +1442,11 @@ type _WireEndpoint(
 
 _WireEndpoint _toWireEndpoint(Endpoint message) {
   _WireEndpoint(
-    publicKey = Textual.format(message.publicKey),
+    publicKey = message.publicKey.toText(),
     presharedKey = message.presharedKey,
     host = message.host,
-    port = Protobuf.orMissing(Functor.map(message.port, (value) -> Protobuf.ofUInt16(value))),
-    allowedIps = Functor.map(message.allowedIps, (value) -> Textual.format(value))
+    port = Protobuf.orMissing(message.port.map((value) -> Protobuf.ofUInt16(value))),
+    allowedIps = message.allowedIps.map((value) -> value.toText())
   )
 }
 
@@ -1462,24 +1458,21 @@ Endpoint _ofWireEndpoint[Fail<ProtobufError>](_WireEndpoint wire) {
     ),
     presharedKey = wire.presharedKey,
     host = wire.host,
-    port = Functor.map(Protobuf.present(wire.port), (value) ->
-      Protobuf.uint16Of("Endpoint.port", value)
-    ),
-    allowedIps =
-      Functor.map(wire.allowedIps, (value) -> Protobuf.textOf("Endpoint.allowed_ips", value))
+    port = Protobuf.present(wire.port).map((value) -> Protobuf.uint16Of("Endpoint.port", value)),
+    allowedIps = wire.allowedIps.map((value) -> Protobuf.textOf("Endpoint.allowed_ips", value))
   )
 }
 
 instance Protobuf.Message<Endpoint> {
-  toBytes(message) { Protobuf.encode(_toWireEndpoint(message)) },
+  toBytes(message) { Protobuf.encode(message._toWireEndpoint()) },
   fromBytes(bytes) { _ofWireEndpoint(Protobuf.decode(bytes)) }
 }
 
 instance Value<Endpoint> {
-  toWire(message, encoding) { Value.toWire(_toWireEndpoint(message), encoding) },
+  toWire(message, encoding) { message._toWireEndpoint().toWire(encoding) },
   fromWire(wire, encoding, depth) { _ofWireEndpoint(Value.fromWire(wire, encoding, depth)) },
   kind(encoding) { Protobuf.messageKind() },
-  toFields(message, format) { Value.toFields(_toWireEndpoint(message), format) },
+  toFields(message, format) { message._toWireEndpoint().toFields(format) },
   fromFields(fields, format, depth) { _ofWireEndpoint(Value.fromFields(fields, format, depth)) }
 }
 

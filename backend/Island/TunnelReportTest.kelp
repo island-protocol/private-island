@@ -8,14 +8,14 @@ import Lib.Ip (Ip, Prefix)
 import Lib.X25519
 
 peersHaveRoles[Test]() {
-  roles = Functor.map(config.peers, (peer) -> TunnelReport.roleOf(config, edge, peer))
+  roles = config.peers.map((peer) -> TunnelReport.roleOf(config, edge, peer))
   Test.assertEqual([Home, Edge, Neighbour], roles)
 }
 
 homeIsWhoeverCarriesTheResolverMostNarrowly[Test]() {
   Test.assertEqual(Some(homePeer), TunnelReport.home(config))
   Test.assertEqual(None, TunnelReport.home(TunnelConfig(...config, resolvers = [])))
-  narrow = TunnelPeer(...neighbour, allowed = [Ip.alone(TestKeys.ip(1))])
+  narrow = TunnelPeer(...neighbour, allowed = [TestKeys.ip(1).alone()])
   both = TunnelConfig(...config, peers = [homePeer, narrow])
   Test.assertEqual(Some(narrow), TunnelReport.home(both))
 }
@@ -54,9 +54,9 @@ Ip edge = TestKeys.ip(3)
 
 TunnelPeer homePeer = peer(1, TestKeys.found(Ip.parsePrefix("10.20.0.0/24")))
 
-TunnelPeer edgePeer = peer(3, Ip.alone(edge))
+TunnelPeer edgePeer = peer(3, edge.alone())
 
-TunnelPeer neighbour = peer(11, Ip.alone(TestKeys.ip(11)))
+TunnelPeer neighbour = peer(11, TestKeys.ip(11).alone())
 
 TunnelConfig config = TunnelConfig(
   privateKey = TestKeys.found(X25519.parsePrivate(secret("${TestKeys.publicKey(7)}"))),

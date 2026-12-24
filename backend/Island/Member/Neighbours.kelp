@@ -24,7 +24,6 @@ import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Log (Log)
 import Std.Map (Map)
-import Std.Set
 import Std.Time (Duration, Instant)
 
 /// How long a pairing that failed waits when nothing happens that could make it succeed.
@@ -35,7 +34,7 @@ Int mostOffers = 16
 
 /// Whether the neighbour's address is reached straight, and not through home.
 Bool isDirect(Node node, Neighbour one) {
-  handshake = Node.handshakeWith(node, one.publicKey)
+  handshake = node.handshakeWith(one.publicKey)
   one.keys != None &&
     Links.isFresh(handshake, node.looked) &&
     (one.left == None || handshake > one.left)
@@ -45,38 +44,36 @@ Bool isDirect(Node node, Neighbour one) {
 /// that are not reached straight, and which need a key.
 settle[State<Node>, Jobs](Instant now) {
   node = State.get()
-  neighbours = Functor.map(_addresses(node), ((publicKey, address)) -> {
-    one = match Map.get(node.neighbours, publicKey) {
+  neighbours = _addresses(node).map(((publicKey, address)) -> {
+    one = match node.neighbours.get(publicKey) {
       Some(known) -> Neighbour(...known, address),
       None -> _new(publicKey, address)
     }
     isFound = one.keys == None || isDirect(node, one)
     trial = if isFound { None } else { _trial(node, one, now) }
-    target = Functor.map(trial, Ladder.target)
+    target = trial.map(Ladder.target)
     // At another address the link starts afresh, so that a handshake goes there at once.
-    isElsewhere = target != None && target != Functor.map(one.trial, Ladder.target)
+    isElsewhere = target != None && target != one.trial.map(Ladder.target)
     starts = if isElsewhere { one.starts + 1 } else { one.starts }
     (publicKey, Neighbour(...one, trial, starts))
   })
   State.update((current) -> Node(...current, neighbours = Map.fromArray(neighbours)))
-  Foldable.forEach(neighbours, ((_, one)) ->
-    if _needsKey(State.get(), one, now) { _pair(one, now) }
-  )
+  neighbours.forEach(((_, one)) -> if _needsKey(State.get(), one, now) { _pair(one, now) })
 }
 
 /// Tells the log which way each neighbour is reached now, and where the others are looked for.
 tell[Log](Node before, Node after) {
-  Foldable.forEach(after.neighbours, (one) -> {
-    old = Map.get(before.neighbours, one.publicKey)
-    wasDirect = Foldable.any(old, (known) -> isDirect(before, known))
+  after.neighbours.forEach((one) -> {
+    old = before.neighbours.get(one.publicKey)
+    wasDirect = old.any((known) -> isDirect(before, known))
     if isDirect(after, one) != wasDirect {
       way = if wasDirect { "through the hub" } else { "direct" }
       Log.info("${way} to ${one.address}", [])
     }
-    last = Functor.map(old, (known) -> (known.starts, Functor.map(known.trial, Ladder.target)))
-    Foldable.forEach(one.trial, (trial) ->
-      if last != Some((one.starts, Some(Ladder.target(trial)))) {
-        Log.info("trying ${one.publicKey} at ${Ladder.target(trial)}", [])
+    last = old.map((known) -> (known.starts, known.trial.map(Ladder.target)))
+    one.trial.forEach((trial) ->
+      if last != Some((one.starts, Some(trial.target()))) {
+        Log.info("trying ${one.publicKey} at ${trial.target()}", [])
       }
     )
   })
@@ -85,8 +82,8 @@ tell[Log](Node before, Node after) {
 /// What a look at WireGuard says of the neighbours' keys.
 look[Deciding](Instant now) {
   node = State.get()
-  Foldable.forEach(node.neighbours, (one) -> Foldable.forEach(one.keys, (before) -> {
-    keys = PairKey.look(before, Node.handshakeWith(node, one.publicKey), now)
+  node.neighbours.forEach((one) -> one.keys.forEach((before) -> {
+    keys = before.look(node.handshakeWith(one.publicKey), now)
     isBack = keys.key != before.key
     if isBack {
       Log.warning(
@@ -94,7 +91,7 @@ look[Deciding](Instant now) {
         []
       )
     }
-    isThere = Foldable.any(node.peers, (peer) -> peer.publicKey == one.publicKey)
+    isThere = node.peers.any((peer) -> peer.publicKey == one.publicKey)
     Node.changeNeighbour(one.publicKey, (same) -> Neighbour(
       ...same,
       keys = Some(keys),
@@ -113,18 +110,18 @@ tryAgain[State<Node>]() {
 hear[Deciding](Directory directory, Instant now) {
   node = State.get()
   own = node.settings.publicKey
-  Foldable.forEach(directory.seen, (seen) -> {
-    before = Map.get(node.listings, seen.publicKey)
+  directory.seen.forEach((seen) -> {
+    before = node.listings.get(seen.publicKey)
     match before {
       Some(old) -> _compare(seen.publicKey, old, seen.listing, seen.publicKey == own, now),
       None -> ()
     }
     listing = match before {
-      Some(old) -> Listing.remembered(old, seen.listing),
+      Some(old) -> old.remembered(seen.listing),
       None -> seen.listing
     }
     State.update((current) ->
-      Node(...current, listings = Map.insert(current.listings, seen.publicKey, listing))
+      Node(...current, listings = current.listings.insert(seen.publicKey, listing))
     )
   })
   if State.get().listings != node.listings { tryAgain() }
@@ -134,38 +131,40 @@ hear[Deciding](Directory directory, Instant now) {
 /// reached the edge.
 takeOffers[Deciding](Array<Wire.PairOffer> offers, Instant now) {
   own = State.get().settings.publicKey
-  Foldable.forEach(Array.slice(offers, 0, mostOffers), (message) -> {
-    taken = Monad.flatMap(PairMessage.relayedTo(own, message), (offer) ->
-      Functor.map(accept(offer, now), (answer) -> (offer.from, answer))
-    )
-    Foldable.forEach(taken, ((from, answer)) -> {
-      request = PairMessage.toAnswerRequest(message.offer, answer, None)
-      Beside.begin(
-        Answering(from),
-        () -> Outside.answer(request),
-        (sent, at) -> match sent {
-          Ok(_) -> (),
-          Err(error) -> _undo(from, error.message, at)
-        }
+  offers
+    .slice(0, mostOffers)
+    .forEach((message) -> {
+      taken = PairMessage.relayedTo(own, message).flatMap((offer) ->
+        accept(offer, now).map((answer) -> (offer.from, answer))
       )
+      taken.forEach(((from, answer)) -> {
+        request = PairMessage.toAnswerRequest(message.offer, answer, None)
+        Beside.begin(
+          Answering(from),
+          () -> Outside.answer(request),
+          (sent, at) -> match sent {
+            Ok(_) -> (),
+            Err(error) -> _undo(from, error.message, at)
+          }
+        )
+      })
     })
-  })
 }
 
 /// Takes a neighbour's offer and uses the key it leads to. `None` when it is no neighbour's, is
 /// old, or was answered before.
 Option<Answer> accept[Deciding](Offer offer, Instant now) {
   node = State.get()
-  kem = MlKem.toBytes(offer.kem)
-  isOpen = Map.contains(node.neighbours, offer.from) && !Map.contains(node.answered, kem)
+  kem = offer.kem.toBytes()
+  isOpen = node.neighbours.contains(offer.from) && !node.answered.contains(kem)
   match Pair.proofKey(node.settings.privateKey, offer.from) {
-    Some(proofKey) if isOpen && Pair.isAcceptable(offer, proofKey, now) -> {
+    Some(proofKey) if isOpen && offer.isAcceptable(proofKey, now) -> {
       Encapsulated(secret, ciphertext) = Secrets.secretFor(offer.kem)
-      expired = Time.add(offer.issued, Pair.offerWindow)
-      current = Map.filter(node.answered, (_, until) -> until >= now)
-      State.update((before) -> Node(...before, answered = Map.insert(current, kem, expired)))
+      expired = offer.issued.add(Pair.offerWindow)
+      current = node.answered.filter((_, until) -> until >= now)
+      State.update((before) -> Node(...before, answered = current.insert(kem, expired)))
       _adopt(offer.from, Pair.presharedKey(offer.from, offer.to, secret), now)
-      Some(Pair.answer(offer, proofKey, ciphertext))
+      Some(offer.answer(proofKey, ciphertext))
     },
     else -> None
   }
@@ -178,15 +177,15 @@ Option<Answer> accept[Deciding](Offer offer, Instant now) {
 Array<(PublicKey, Ip)> _addresses(Node node) {
   settings = node.settings
   members = if node.edge == None || Rosters.isMember(node) { Rosters.members(node) } else { [] }
-  others = Array.filterMap(members, (member) -> {
+  others = members.filterMap((member) -> {
     isOther =
       member.publicKey != settings.publicKey &&
-      !Set.contains(settings.fixed, member.publicKey) &&
-      !Set.contains(settings.limited, member.address)
+      !settings.fixed.contains(member.publicKey) &&
+      !settings.limited.contains(member.address)
     if isOther { Some((member.publicKey, member.address)) } else { None }
   })
-  machines = Map.filter(settings.machines, (publicKey, _) -> Set.contains(node.taking, publicKey))
-  others ++ Map.toArray(machines)
+  machines = settings.machines.filter((publicKey, _) -> node.taking.contains(publicKey))
+  others ++ machines.toArray()
 }
 
 Neighbour _new(PublicKey publicKey, Ip address) {
@@ -203,20 +202,20 @@ Neighbour _new(PublicKey publicKey, Ip address) {
 }
 
 Option<Trial> _trial(Node node, Neighbour one, Instant now) {
-  listing = Map.get(node.listings, one.publicKey)
-  seen = Functor.map(listing, (known) -> known.seen)
-  reported = getOr(Functor.map(listing, (known) -> known.candidates), [])
-  Functor.map(Ladder.to(getOr(node.addresses, []), seen, reported), (ladder) -> match one.trial {
-    Some(trial) -> Ladder.climb(trial, ladder, now),
-    None -> Ladder.start(ladder, now)
+  listing = node.listings.get(one.publicKey)
+  seen = listing.map((known) -> known.seen)
+  reported = listing.map((known) -> known.candidates).getOr([])
+  Ladder.to(node.addresses.getOr([]), seen, reported).map((ladder) -> match one.trial {
+    Some(trial) -> trial.climb(ladder, now),
+    None -> ladder.start(now)
   })
 }
 
 // One end of a pair makes the offers: the one whose key comes first as text, and always the member
 // towards a machine.
 Bool _makesOffers(Node node, PublicKey peer) {
-  isFirst = X25519.format(node.settings.publicKey) < X25519.format(peer)
-  node.edge != None && (Map.contains(node.settings.machines, peer) || isFirst)
+  isFirst = node.settings.publicKey.format() < peer.format()
+  node.edge != None && (node.settings.machines.contains(peer) || isFirst)
 }
 
 // A key is wanted where there is none, where the neighbour started again, and on a direct link every
@@ -224,9 +223,7 @@ Bool _makesOffers(Node node, PublicKey peer) {
 Bool _needsKey(Node node, Neighbour one, Instant now) {
   isDue = match one.keys {
     Some(keys) ->
-      isDirect(node, one) &&
-      PairKey.isProven(keys) &&
-      Time.add(keys.since, node.settings.every) <= now,
+      isDirect(node, one) && keys.isProven() && keys.since.add(node.settings.every) <= now,
     None -> True
   }
   isWaiting = match one.retry {
@@ -245,7 +242,7 @@ Bool _needsKey(Node node, Neighbour one, Instant now) {
 _pair[State<Node>, Jobs](Neighbour one, Instant now) {
   Neighbour(publicKey, ...) = one
   settings = State.get().settings
-  route = match Map.get(settings.machines, publicKey) {
+  route = match settings.machines.get(publicKey) {
     Some(address) -> ToMachine(address),
     None -> ThroughEdge
   }
@@ -259,7 +256,7 @@ _pair[State<Node>, Jobs](Neighbour one, Instant now) {
       )
       node = State.get()
       Node.changeNeighbour(publicKey, (same) -> {
-        waiting = Neighbour(...same, retry = Some(Time.add(at, retryAfter)))
+        waiting = Neighbour(...same, retry = Some(at.add(retryAfter)))
         if route != ThroughEdge && isDirect(node, same) { _left(waiting, at) } else { waiting }
       })
     }
@@ -269,21 +266,21 @@ _pair[State<Node>, Jobs](Neighbour one, Instant now) {
 // Goes back to the key of before an answer that was not sent.
 _undo[State<Node>, Log](PublicKey publicKey, String reason, Instant now) {
   Log.warning("a neighbour's pair offer was not answered: ${reason}", [])
-  handshake = Node.handshakeWith(State.get(), publicKey)
+  handshake = State.get().handshakeWith(publicKey)
   Node.changeNeighbour(publicKey, (one) -> match one.keys {
     Some(PairKey(since, fallback, ...)) if fallback != None || handshake < Some(since) ->
-      Neighbour(...one, keys = Functor.map(fallback, (key) -> PairKey.first(key, now))),
+      Neighbour(...one, keys = fallback.map((key) -> PairKey.first(key, now))),
     else -> one
   })
 }
 
 _adopt[State<Node>, Log](PublicKey publicKey, Key key, Instant now) {
   // The key is set on the live link, where a handshake of this moment may still be on the old one.
-  since = Time.add(now, Time.seconds(1))
+  since = now.add(Time.seconds(1))
   Node.changeNeighbour(publicKey, (one) -> Neighbour(
     ...one,
     keys = Some(match one.keys {
-      Some(old) -> PairKey.replaced(old, key, since),
+      Some(old) -> old.replaced(key, since),
       None -> PairKey.first(key, since)
     }),
     isStale = False,
@@ -299,8 +296,8 @@ _compare[State<Node>, Log](
   Bool isOwn,
   Instant now
 ) {
-  hasMoved = Listing.hasMoved(before, after)
-  hasRestarted = Listing.hasRestarted(before, after)
+  hasMoved = before.hasMoved(after)
+  hasRestarted = before.hasRestarted(after)
   // Home did not know its start before, so it may have been another.
   isIntroduced = before.start == None && after.start != None
   if isOwn && hasMoved {
@@ -312,7 +309,7 @@ _compare[State<Node>, Log](
   }
   if !isOwn {
     node = State.get()
-    isLinked = Foldable.any(Map.get(node.neighbours, publicKey), (one) -> isDirect(node, one))
+    isLinked = node.neighbours.get(publicKey).any((one) -> isDirect(node, one))
     if isLinked && hasMoved {
       Log.info(
         "the hub lists ${publicKey} on another network: through the hub until it answers there",
@@ -334,5 +331,5 @@ Neighbour _left(Neighbour one, Instant now) {
 }
 
 _changeAll[State<Node>](Neighbour fn(Neighbour) change) {
-  State.update((node) -> Node(...node, neighbours = Functor.map(node.neighbours, change)))
+  State.update((node) -> Node(...node, neighbours = node.neighbours.map(change)))
 }

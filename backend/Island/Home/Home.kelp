@@ -172,25 +172,25 @@ Home empty(Settings settings, EdgeKeys edgeKeys, Instant now) {
 
 /// Whether only a signed roster makes members.
 Bool isLockdown(Home home) {
-  !Array.isEmpty(home.settings.trust.genesis)
+  !home.settings.trust.genesis.isEmpty()
 }
 
 Array<Member> members(Home home) {
   match home.approved {
-    Some(approved) if isLockdown(home) -> approved.signed.roster.members,
-    else -> if isLockdown(home) { [] } else { home.named }
+    Some(approved) if home.isLockdown() -> approved.signed.roster.members,
+    else -> if home.isLockdown() { [] } else { home.named }
   }
 }
 
 /// The machines other than the edge, which may take part in direct links.
 Array<Machine> takingPart(Home home) {
-  Array.filter(home.settings.machines, (one) -> one.address != home.settings.edge.address)
+  home.settings.machines.filter((one) -> one.address != home.settings.edge.address)
 }
 
 /// How the directory looks to this device.
 Reader readerFor(Home home, PublicKey publicKey) {
-  addresses = Map.values(home.settings.limited)
-  limited = Array.filter(members(home), (member) -> Array.contains(addresses, member.address))
-  keys = Functor.map(limited, (member) -> member.publicKey)
+  addresses = home.settings.limited.values()
+  limited = home.members().filter((member) -> addresses.contains(member.address))
+  keys = limited.map((member) -> member.publicKey)
   Reader(publicKey, hub = home.settings.publicKey, limited = Set.fromArray(keys))
 }

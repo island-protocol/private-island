@@ -19,16 +19,16 @@ Option<Ip> firstFree(Pool pool, Set<Ip> taken) {
 
 /// The address itself, when a device may have it.
 Ip claim[Fail<PoolError>](Pool pool, Set<Ip> taken, Ip ip) {
-  if !contains(pool, ip) { fail(OutsidePool) }
-  if Set.contains(taken, ip) { fail(AddressTaken) }
+  if !pool.contains(ip) { fail(OutsidePool) }
+  if taken.contains(ip) { fail(AddressTaken) }
   ip
 }
 
 Option<Ip> _freeFrom(Ip ip, Pool pool, Set<Ip> taken) {
-  if !contains(pool, ip) {
+  if !pool.contains(ip) {
     None
-  } else if Set.contains(taken, ip) {
-    match Ip.next(ip) {
+  } else if taken.contains(ip) {
+    match ip.next() {
       Some(following) -> _freeFrom(following, pool, taken),
       None -> None
     }

@@ -7,8 +7,6 @@ import Island.RosterMessage
 import Island.TestKeys (Signer)
 import Island.Wire
 import Lib.Base64
-import Lib.Ed25519
-import Lib.MlDsa
 import Std.Set
 
 theChainGrowsByRostersThatFollow[Test, Go]() {
@@ -42,9 +40,9 @@ aTrustFileSaysWhereTheChainStarts[Test, Go]() {
 
 Signer phone = TestKeys.signer(1, "phone", Device)
 
-String ed25519 = Base64.encode(Ed25519.toBytes(phone.key.ed25519))
+String ed25519 = Base64.encode(phone.key.ed25519.toBytes())
 
-String mlDsa = Base64.encode(MlDsa.toBytes(phone.key.mlDsa))
+String mlDsa = Base64.encode(phone.key.mlDsa.toBytes())
 
 Trust trust = Trust(
   policy = Policy(
@@ -62,14 +60,14 @@ Roster roster(UInt64 version, Option<Approved> after) {
     version,
     members = [TestKeys.member(10, "ada")],
     lockKeys = [phone.key],
-    previous = Functor.map(after, (approved) -> Approval.digestOf(approved.signed)),
+    previous = after.map((approved) -> approved.signed.digestOf()),
     network = None
   )
 }
 
 Wire.SignedRoster signed[Go](Roster roster, Signer signer) {
   bytes = RosterMessage.encode(roster)
-  signature = LockKey.sign(signer.signing, Approval.signedBytes(bytes))
+  signature = signer.signing.sign(Approval.signedBytes(bytes))
   RosterMessage.toWire(
     SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
   )

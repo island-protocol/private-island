@@ -40,7 +40,7 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
   )
   moved = Enrolled(...ada, key = TestKeys.sharedKey(99), rejoined = Some(TestEdge.later(5)))
   fewer = Edge(...full, enrolled = TestEdge.joinedBy([moved]).enrolled)
-  loaded = try(() -> Sqlite.inMemory(Store.schema, () -> try(() -> {
+  loaded = try(() -> Store.schema.inMemory(() -> try(() -> {
     mapError(
       (SqliteError error) -> Unavailable(error),
       () -> {
@@ -53,12 +53,12 @@ theEdgeIsAsItWasLeft[Test, Go, Async]() {
   match loaded {
     Ok(Ok(edge)) -> {
       Test.assert(edge.enrolled == fewer.enrolled)
-      Test.assertEqual(Some(roster), Functor.map(edge.approved, (approved) -> approved.signed))
+      Test.assertEqual(Some(roster), edge.approved.map((approved) -> approved.signed))
       Test.assertEqual(fewer.lockKeyOffers, edge.lockKeyOffers)
       Test.assertEqual(fewer.descriptors, edge.descriptors)
     },
-    Ok(Err(error)) -> Test.assertEqual("", Store.errorMessage(error)),
-    Err(error) -> Test.assertEqual("", Sqlite.errorMessage(error))
+    Ok(Err(error)) -> Test.assertEqual("", error.errorMessage()),
+    Err(error) -> Test.assertEqual("", error.errorMessage())
   }
 }
 
@@ -76,34 +76,31 @@ type _Member(
 )
 
 Table<PublicKey, _Member> _members =
-  Sqlite.table("members", (member) -> member.publicKey) |> Sqlite.unique((member) -> member.address)
+  Sqlite.table("members", (member) -> member.publicKey).unique((member) -> member.address)
 
 aDatabaseThatAnEarlierVersionBroughtUpToDateIsRead[Test, Go, Async]() {
   ada = TestEdge.device(10, "ada")
-  text = (Key key) -> expose(Key.format(key))
+  text = (Key key) -> key.format().expose()
   Result<FileError, Result<SqliteError, Result<StoreError, Edge>>> loaded = try(() ->
     File.temporary((folder) -> try(() -> {
       path = "${folder}/members.db"
-      Sqlite.open(path, Sqlite.schema(_members), () -> Sqlite.insert(
-        _members,
-        _Member(
-          publicKey = ada.publicKey,
-          name = ada.name,
-          address = ada.address,
-          hubKey = "",
-          edgeKey = text(ada.key),
-          joined = ada.joined,
-          edgeBase = text(ada.base),
-          rejoined = 0
-        )
-      ))
+      Sqlite.open(path, _members.schema(), () -> _members.insert(_Member(
+        publicKey = ada.publicKey,
+        name = ada.name,
+        address = ada.address,
+        hubKey = "",
+        edgeKey = text(ada.key),
+        joined = ada.joined,
+        edgeBase = text(ada.base),
+        rejoined = 0
+      )))
       Sqlite.open(path, Store.schema, () -> try(() -> Store.load(TestEdge.joinedBy([]).settings)))
     }))
   )
   match loaded {
     Ok(Ok(Ok(edge))) -> Test.assert(edge.enrolled == TestEdge.joinedBy([ada]).enrolled),
-    Ok(Ok(Err(error))) -> Test.assertEqual("", Store.errorMessage(error)),
-    Ok(Err(error)) -> Test.assertEqual("", Sqlite.errorMessage(error)),
-    Err(error) -> Test.assertEqual("", File.errorMessage(error))
+    Ok(Ok(Err(error))) -> Test.assertEqual("", error.errorMessage()),
+    Ok(Err(error)) -> Test.assertEqual("", error.errorMessage()),
+    Err(error) -> Test.assertEqual("", error.errorMessage())
   }
 }

@@ -10,7 +10,6 @@ import Island.Desktop.Unguessable
 import Island.TestKeys
 import Island.TunnelConfig (TunnelConfig)
 import Lib.InterfaceName (InterfaceIndex)
-import Lib.Key
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Bytes (Bytes)
@@ -30,32 +29,32 @@ Settings settings = Settings(forgetAfter = Time.minutes(5), zone = Time.utc)
 Instant start = Time.fromUnix(1795700000)
 
 Instant later(Int seconds) {
-  Time.add(start, Time.seconds(seconds))
+  start.add(Time.seconds(seconds))
 }
 
 /// A configuration as the app writes it, with home at this host and these further peers.
 String configTo(String home, Array<Int> neighbours) {
   """
     [Interface]
-    PrivateKey = ${expose(X25519.formatPrivate(TestKeys.privateKey(10)))}
+    PrivateKey = ${TestKeys.privateKey(10).formatPrivate().expose()}
     Address = 10.20.0.10/24
     DNS = 10.20.0.1
 
     [Peer]
     PublicKey = ${TestKeys.publicKey(1)}
-    PresharedKey = ${expose(Key.format(TestKeys.sharedKey(1)))}
+    PresharedKey = ${TestKeys.sharedKey(1).format().expose()}
     AllowedIPs = 10.20.0.0/24
     Endpoint = ${home}:51820
     PersistentKeepalive = 25
 
     [Peer]
     PublicKey = ${TestKeys.publicKey(3)}
-    PresharedKey = ${expose(Key.format(TestKeys.sharedKey(3)))}
+    PresharedKey = ${TestKeys.sharedKey(3).format().expose()}
     AllowedIPs = 10.20.0.3/32
     Endpoint = 203.0.113.10:51820
     PersistentKeepalive = 25
     """ ++
-    String.join(Functor.map(neighbours, _neighbour), "")
+    String.join(neighbours.map(_neighbour), "")
 }
 
 String config = configTo("192.0.2.1", [])
@@ -71,8 +70,7 @@ String applyCallTo(String home) {
 Interface interfaceOf(Tunnel tunnel, Option<Instant> handshake) {
   Interface(
     index = InterfaceIndex(5),
-    handshakes =
-      Map.fromArray(Functor.map(tunnel.config.peers, (peer) -> (peer.publicKey, handshake)))
+    handshakes = Map.fromArray(tunnel.config.peers.map((peer) -> (peer.publicKey, handshake)))
   )
 }
 
@@ -94,7 +92,7 @@ type Told = (Ticket, Delivery)
 /// Runs the action on a machine where the helper has just started.
 a on[r](a fn[State<Scene>, r]() action) {
   scene = Scene(
-    helper = Helper.starting(settings, start),
+    helper = settings.starting(start),
     files = Empty.empty(),
     interface = None,
     refusal = None,
@@ -110,9 +108,9 @@ Array<Told> happens[State<Scene>, Go](Int second, Event event) {
   scene = State.get()
   ((told, helper), files) = runState(scene.files, () -> Unguessable.run(() ->
     match Step.step(scene.helper, later(second), scene.interface, event) {
-      Files.read(name) -> Ok(Functor.map(Map.get(State.get(), name), secret)),
+      Files.read(name) -> Ok(State.get().get(name).map(secret)),
       Files.write(name, bytes) -> {
-        State.update((all) -> Map.insert(all, name, expose(bytes)))
+        State.update((all) -> Map.insert(all, name, bytes.expose()))
         Ok(())
       },
       Files.remove(name) -> {
@@ -121,7 +119,7 @@ Array<Told> happens[State<Scene>, Go](Int second, Event event) {
       },
       Files.append(name, line) -> {
         State.update((all) ->
-          Map.update(all, name, (old) -> Some(getOr(old, Empty.empty()) ++ Bytes.fromString(line)))
+          Map.update(all, name, (old) -> Some(old.getOr(Empty.empty()) ++ Bytes.fromString(line)))
         )
         Ok(())
       },
@@ -139,7 +137,7 @@ Array<Told> happens[State<Scene>, Go](Int second, Event event) {
 Result<String, ()> _perform[State<Scene>](Work work) {
   (name, interface) = match work {
     Start(tunnel, ...) ->
-      ("start ${Array.length(tunnel.config.peers)}", Some(interfaceOf(tunnel, None))),
+      ("start ${tunnel.config.peers.length()}", Some(interfaceOf(tunnel, None))),
     Stop(_) -> ("stop", None),
     NamesToHome(_) -> ("names to home", State.get().interface),
     NamesToNetwork(...) -> ("names to the network", State.get().interface)
@@ -159,7 +157,7 @@ Reply asks[State<Scene>, Go](Int second, User user, Request request) {
   told = happens(second, Asked(ticket = Ticket(1), user, request))
   match answers(told, 1) {
     [answer] -> answer,
-    else other -> unreachable("there are ${Array.length(other)} answers")
+    else other -> unreachable("there are ${other.length()} answers")
   }
 }
 
@@ -178,10 +176,9 @@ Array<News> watches[State<Scene>, Go](Int second, User user, Int number) {
 handshook[State<Scene>](Int second) {
   State.update((scene) -> Scene(
     ...scene,
-    interface = Functor.map(scene.interface, (interface) -> Interface(
-      ...interface,
-      handshakes = Functor.map(interface.handshakes, (_) -> Some(later(second)))
-    ))
+    interface = scene.interface.map((interface) ->
+      Interface(...interface, handshakes = interface.handshakes.map((_) -> Some(later(second))))
+    )
   ))
 }
 
@@ -202,18 +199,18 @@ Array<String> works[State<Scene>]() {
 
 /// The helper is stopped and started again. Its files and the interface stay.
 restart[State<Scene>](Int second) {
-  State.update((scene) -> Scene(...scene, helper = Helper.starting(settings, later(second))))
+  State.update((scene) -> Scene(...scene, helper = settings.starting(later(second))))
 }
 
 Array<Reply> answers(Array<Told> told, Int number) {
-  Array.filterMap(told, (one) -> match one {
+  told.filterMap((one) -> match one {
     (Ticket(to), Answer(reply)) if to == number -> Some(reply),
     else -> None
   })
 }
 
 Array<News> news(Array<Told> told, Int number) {
-  Array.filterMap(told, (one) -> match one {
+  told.filterMap((one) -> match one {
     (Ticket(to), Tell(what)) if to == number -> Some(what),
     else -> None
   })

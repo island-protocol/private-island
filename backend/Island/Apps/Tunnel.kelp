@@ -40,7 +40,7 @@ a library[Go, Async, r](a fn[Tunnel, Go, Async, r]() serve) {
     Tunnel.guard(device) -> guarded(device),
     Tunnel.setEdge(address) -> keeps(Filter.parse(address), address == ""),
     Tunnel.setDns(resolver, servers) ->
-      keeps(Resolver.parse(resolver, servers), String.trim(servers) == "")
+      keeps(Resolver.parse(resolver, servers), servers.trim() == "")
   }
 }
 
@@ -67,11 +67,7 @@ Device guarded[Go, State<Option<Edge>>, State<Option<Diversion>>, Answers](Devic
     Read = (buffer, offset) -> readAllowed(device, buffer, offset),
     Write = (buffer, offset) -> {
       packet = Packet.from(buffer, offset)
-      if passes(packet, Filter.mayArrive) {
-        device.Write(buffer, offset)
-      } else {
-        Packet.length(packet)
-      }
+      if passes(packet, Filter.mayArrive) { device.Write(buffer, offset) } else { packet.length() }
     }
   )
 }
@@ -100,7 +96,7 @@ Bool passes[Go, State<Option<Edge>>](Packet packet, Bool fn[Go](Edge, Packet) ru
 
 // Whether the packet was a question that the app answers.
 Bool isTaken[Go, State<Option<Diversion>>, Answers](Packet packet, Device device) {
-  match Monad.flatMap(State.get(), (diversion) -> Resolver.question(packet, diversion)) {
+  match State.get().flatMap((diversion) -> Resolver.question(packet, diversion)) {
     Some(question) -> {
       Answers.bring(question, device)
       True
@@ -114,26 +110,26 @@ effect Answers {
   bring(Question question, Device device)
 }
 
-// Answers in tasks that belong to the library, so that no packet waits for them. A question more is
-// lost, as any packet may be, when 64 wait already.
+// Answers in tasks of its own, so that no packet waits for them, and ends after the last. A question
+// more is lost, as any packet may be, when 64 wait already.
 a answering[Go, Async, r](a fn[Answers, Go, Async, r]() action) {
-  holding(0, () -> match action() {
+  holding(0, () -> Task.scope(() -> match action() {
     Answers.bring(question, device) ->
       if State.modify((waiting) -> (waiting < 64, Ord.min(waiting + 1, 64))) {
         Task.start(() ->
           finally(() -> State.update((waiting) -> waiting - 1), () -> bring(question, device))
         )
       }
-  })
+  }))
 }
 
 bring[Go, Async](Question question, Device device) {
-  Foldable.forEach(Resolver.answer(question), (answer) -> {
-    // A tunnel that was closed meanwhile takes nothing any more.
-    _ = try(() ->
-      device.Write(Go.fromBytes(room ++ Resolver.reply(question, answer)), Bytes.length(room))
-    )
-  })
+  question
+    .answer()
+    .forEach((answer) -> {
+      // A tunnel that was closed meanwhile takes nothing any more.
+      _ = try(() -> device.Write(Go.fromBytes(room ++ question.reply(answer)), room.length()))
+    })
 }
 
 // What WireGuard's devices want free before a packet.

@@ -21,14 +21,13 @@ import Lib.Sealing
 import Lib.X25519 (PrivateKey, PublicKey)
 import Std.Bytes (Bytes)
 import Std.Json (Json)
-import Std.Map
 import Std.String
 import Std.Time
 
 // A vector that the protocol adds fails here until it has a place in `Island.Vectors`.
 noVectorIsOverlooked[Test, Go]() {
   known = try(() -> Json.decode(Json.encode(Vectors.load())))
-  Test.assertEqual(Ok(Vectors.tree()), Functor.map(known, withoutNulls))
+  Test.assertEqual(Ok(Vectors.tree()), known.map(withoutNulls))
 }
 
 keys[Test, Go]() {
@@ -37,7 +36,7 @@ keys[Test, Go]() {
   current = key(vector.rotation.current)
   Test.assertEqual(vector.enrolledEdge, text(EdgeLink.baseOf(agreed)))
   Test.assertEqual(vector.rotation.next, text(EdgeLink.rotated(current, agreed)))
-  match Functor.map(vector.pair.publicKeys, publicKey) {
+  match vector.pair.publicKeys.map(publicKey) {
     [one, other] -> {
       Test.assertEqual(vector.pair.presharedKey, text(Pair.presharedKey(one, other, agreed)))
       Test.assertEqual(vector.pair.presharedKey, text(Pair.presharedKey(other, one, agreed)))
@@ -50,20 +49,20 @@ identityProof[Test, Go]() {
   vector = Vectors.load().identityProof
   alice = privateKey(vector.alicePrivate)
   bob = privateKey(vector.bobPrivate)
-  (alicePublic, bobPublic) = (X25519.publicOf(alice), X25519.publicOf(bob))
-  Test.assertEqual(vector.alicePublic, X25519.format(alicePublic))
-  Test.assertEqual(vector.bobPublic, X25519.format(bobPublic))
-  Test.assertEqual(Some(vector.agreement), Functor.map(X25519.agree(alice, bobPublic), text))
-  Test.assertEqual(Some(vector.proofKey), Functor.map(Pair.proofKey(alice, bobPublic), text))
-  Test.assertEqual(Some(vector.proofKey), Functor.map(Pair.proofKey(bob, alicePublic), text))
+  (alicePublic, bobPublic) = (alice.publicOf(), bob.publicOf())
+  Test.assertEqual(vector.alicePublic, alicePublic.format())
+  Test.assertEqual(vector.bobPublic, bobPublic.format())
+  Test.assertEqual(Some(vector.agreement), alice.agree(bobPublic).map(text))
+  Test.assertEqual(Some(vector.proofKey), Pair.proofKey(alice, bobPublic).map(text))
+  Test.assertEqual(Some(vector.proofKey), Pair.proofKey(bob, alicePublic).map(text))
 }
 
 // The vector stands words in for the keys, so it is checked on the bytes that `Pair` proves.
 pairProofs[Test, Go]() {
   vector = Vectors.load().pairProofs
-  words = Functor.map([vector.from, vector.to, vector.kem], Bytes.fromString)
+  words = [vector.from, vector.to, vector.kem].map(Bytes.fromString)
   proven = (String purpose, Bytes last) ->
-    Hex.encode(Key.authenticate(key(vector.proofKey), Statement.about(purpose, words ++ [last])))
+    Hex.encode(key(vector.proofKey).authenticate(Statement.about(purpose, words ++ [last])))
   time = Statement.time(Time.fromUnix(vector.time))
   Test.assertEqual(vector.offer, proven("pair offer", time))
   Test.assertEqual(vector.answer, proven("pair answer", Bytes.fromString(vector.ciphertext)))
@@ -72,9 +71,9 @@ pairProofs[Test, Go]() {
 sealing[Test, Go]() {
   vector = Vectors.load().sealing
   shared = key(vector.shared)
-  nonce = TestKeys.found(Monad.flatMap(Base64.decode(vector.nonce), Sealing.parse))
+  nonce = TestKeys.found(Base64.decode(vector.nonce).flatMap(Sealing.parse))
   check = (SealedText expected, Purpose purpose) -> {
-    message = Bytes.fromString(getOr(expected.plaintext, vector.plaintext))
+    message = Bytes.fromString(expected.plaintext.getOr(vector.plaintext))
     sealed = Sealed.seal([shared], purpose, nonce, message)
     Test.assertEqual(expected.sealed, Base64.encode(sealed))
     labelled = Key.derive([shared], NoSalt, Bytes.fromString(expected.label))
@@ -100,46 +99,46 @@ rejoinProof[Test, Go]() {
 
 recoveryPhrase[Test, Go]() {
   vector = Vectors.load().recoveryPhrase
-  words = String.join(Functor.map(Bip39.words(), (word) -> "${word}\n"), "")
+  words = String.join(Bip39.words().map((word) -> "${word}\n"), "")
   Test.assertEqual(vector.wordlistSha256, Hex.encode(Hash.sha256(Bytes.fromString(words))))
-  Foldable.forEach(vector.phrases, (one) -> {
+  vector.phrases.forEach((one) -> {
     entropy = TestKeys.found(Hex.decode(one.entropy))
     drawn = TestKeys.found(Key.fromBytes(secret(entropy)))
-    Test.assertEqual(one.phrase, expose(Bip39.format(drawn)))
+    Test.assertEqual(one.phrase, Bip39.format(drawn).expose())
     Test.assertEqual(Ok(drawn), try(() -> Bip39.parse(secret(one.phrase))))
     (ed25519, mlDsa) = Recovery.seedsOf(drawn)
-    seeds = expose(Key.toBytes(ed25519)) ++ expose(Key.toBytes(mlDsa))
+    seeds = ed25519.toBytes().expose() ++ mlDsa.toBytes().expose()
     Test.assertEqual(one.seeds, Hex.encode(seeds))
   })
 }
 
 networkDescriptor[Test, Go]() {
   vector = Vectors.load().networkDescriptor
-  network = match try(() -> Deployment.parse(Json.encode(vector.deployment))) {
+  network = match try(() -> Deployment.parse(vector.deployment.encode())) {
     Ok(network) -> network,
     Err(error) -> unreachable("the vector's deployment is good, not ${error}")
   }
-  encoded = Network.encode(network)
+  encoded = network.encode()
   digest = Network.digestOf(encoded)
   NetworkDigest(bytes) = digest
-  Test.assertEqual(vector.encodedLength, Bytes.length(encoded))
+  Test.assertEqual(vector.encodedLength, encoded.length())
   Test.assertEqual(vector.digestHex, Hex.encode(bytes))
   Test.assertEqual(vector.digest, Base64.encodeUrl(bytes))
   Test.assertEqual("${vector.deliverPort}", "${network.hub.port}")
 
   code = TestKeys.found(Code.parse(vector.invitation.code))
-  Token(token) = Code.tokenOf(code)
+  Token(token) = code.tokenOf()
   link = InviteLink(code, edge = network.edge.enrolment, network = digest)
   Test.assertEqual(vector.invitation.requestToken, Hex.encode(token))
-  Test.assertEqual(vector.invitation.text, InviteLink.format(link))
+  Test.assertEqual(vector.invitation.text, link.format())
   Test.assertEqual(Some(link), InviteLink.parse(vector.invitation.text))
 }
 
 Json withoutNulls(Json json) {
   match json {
     JsonObject(fields) ->
-      JsonObject(Functor.map(Map.filter(fields, (_, value) -> value != JsonNull), withoutNulls)),
-    JsonArray(items) -> JsonArray(Functor.map(items, withoutNulls)),
+      JsonObject(fields.filter((_, value) -> value != JsonNull).map(withoutNulls)),
+    JsonArray(items) -> JsonArray(items.map(withoutNulls)),
     else -> json
   }
 }
@@ -159,5 +158,5 @@ PrivateKey privateKey(String base64) {
 }
 
 String text(Key key) {
-  expose(Key.format(key))
+  key.format().expose()
 }

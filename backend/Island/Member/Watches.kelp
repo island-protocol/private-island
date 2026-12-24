@@ -12,7 +12,6 @@ import Island.Watching (Watching)
 import Island.Wire
 import Lib.Rpc (RpcError)
 import Std.Log (Log)
-import Std.Map
 import Std.Set
 import Std.Time (Instant)
 
@@ -24,7 +23,7 @@ open[State<Node>, Jobs](Stream stream, Instant now) {
   duty = Following(stream)
   match stream {
     FromHome -> {
-      addresses = getOr(node.addresses, [])
+      addresses = node.addresses.getOr([])
       candidates = Candidates.held(settings.subnet, settings.listenPort, addresses)
       _set(stream, Watching.opened(now))
       Beside.follow(
@@ -62,50 +61,49 @@ close[State<Node>, Jobs](Stream stream, Instant now) {
 /// Opens a lost stream when it could succeed now or has waited long enough. The edge's waits for a
 /// rejoin that is under way.
 look[Deciding](Bool isHopeful, Instant now) {
-  Foldable.forEach(Map.toArray(State.get().streams), ((stream, watching)) -> {
-    isWaiting = stream == FromEdge && Beside.isBusy(State.get(), Rejoining)
-    match watching {
-      Lost(...) if !isWaiting && (isHopeful || Watching.isOverdue(watching, now)) ->
-        open(stream, now),
-      else -> ()
-    }
-  })
+  State.get().streams
+    .toArray()
+    .forEach(((stream, watching)) -> {
+      isWaiting = stream == FromEdge && Beside.isBusy(State.get(), Rejoining)
+      match watching {
+        Lost(...) if !isWaiting && (isHopeful || watching.isOverdue(now)) -> open(stream, now),
+        else -> ()
+      }
+    })
 }
 
 _goOn[Deciding](Stream stream, Result<RpcError, ()> ended, Instant now) {
   reason = match ended {
     Ok(()) -> "closed",
-    Err(error) -> Rpc.errorMessage(error)
+    Err(error) -> error.errorMessage()
   }
   name = match stream {
     FromHome -> "home's directory stream",
     FromEdge -> "the members stream"
   }
   Log.info("${name} ended: ${reason}", [])
-  Foldable.forEach(Map.get(State.get().streams, stream), (watching) ->
-    match Watching.ended(watching, now) {
+  State.get().streams
+    .get(stream)
+    .forEach((watching) -> match watching.ended(now) {
       Open(...) -> open(stream, now),
       Lost(...) as lost -> _set(stream, lost)
-    }
-  )
+    })
 }
 
 _spoke[State<Node>](Stream stream, Instant now) {
-  Foldable.forEach(Map.get(State.get().streams, stream), (watching) ->
-    _set(stream, Watching.spoke(watching, now))
-  )
+  State.get().streams.get(stream).forEach((watching) -> _set(stream, watching.spoke(now)))
 }
 
 _set[State<Node>](Stream stream, Watching watching) {
-  State.update((node) -> Node(...node, streams = Map.insert(node.streams, stream, watching)))
+  State.update((node) -> Node(...node, streams = node.streams.insert(stream, watching)))
 }
 
 // ---------------------------------------------------------------------------
 // What they say
 
 _hearMembers[Deciding](Wire.WatchMembersResponse message, Instant now) {
-  Foldable.forEach(message.roster, (roster) -> Rosters.hear(roster, now))
-  Foldable.forEach(message.directory, (signed) -> _hearDirectory(signed, False, now))
+  message.roster.forEach((roster) -> Rosters.hear(roster, now))
+  message.directory.forEach((signed) -> _hearDirectory(signed, False, now))
   // The roster may have brought the neighbour who offers.
   Neighbours.settle(now)
   Neighbours.takeOffers(message.offers, now)
@@ -117,13 +115,13 @@ _hearDirectory[Deciding](Wire.SignedDirectory signed, Bool isStraight, Instant n
   Node(settings, directed = latest, ...) = State.get()
   match DirectoryMessage.verified(settings.hub.directoryKey, settings.subnet, now, signed) {
     Some(directory) if isStraight || directory.issued > latest -> {
-      listed = Set.fromArray(Functor.map(directory.seen, (one) -> one.publicKey))
+      listed = Set.fromArray(directory.seen.map((one) -> one.publicKey))
       State.update((node) -> Node(
         ...node,
         directed = directory.issued,
         taking = if isStraight { listed } else { node.taking }
       ))
-      Foldable.forEach(directory.home, (endpoint) -> ToHome.aim(endpoint, now))
+      directory.home.forEach((endpoint) -> ToHome.aim(endpoint, now))
       Neighbours.hear(directory, now)
       Rosters.catchUp(directory.rosterVersion)
     },

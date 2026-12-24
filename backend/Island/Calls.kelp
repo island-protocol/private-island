@@ -51,6 +51,6 @@ a refuse[Fail<RpcError>](Status status, String message) {
 String nameOf(Origin origin) {
   match origin {
     OwnSocket -> "the machine itself",
-    Network(from, ...) -> Ip.format(from.ip)
+    Network(from, ...) -> from.ip.format()
   }
 }

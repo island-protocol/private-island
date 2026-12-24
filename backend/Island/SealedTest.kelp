@@ -12,7 +12,7 @@ aSealOpensForItsPurposeAlone[Test]() {
   ours = Logs(TestKeys.publicKey(1))
   purposes = [EnrolRequest, EnrolReply, ours, Logs(TestKeys.publicKey(2))]
   logs = Sealed.seal([shared], ours, nonce, message)
-  opened = Functor.map(purposes, (purpose) -> Sealed.open([shared], purpose, logs))
+  opened = purposes.map((purpose) -> Sealed.open([shared], purpose, logs))
   Test.assertEqual([None, None, Some(message), None], opened)
 }
 
@@ -26,12 +26,11 @@ everySecretIsNeededInItsOrder[Test]() {
 
 anyChangedByteIsNoticed[Test]() {
   bytes = Sealed.seal([shared], EnrolRequest, nonce, message)
-  Foldable.forEach(Array.range(0, Bytes.length(bytes)), (index) -> {
-    changed = Functor.map(Array.indexed(Bytes.toArray(bytes)), ((at, byte)) ->
-      if at == index { byte + 1 } else { byte }
-    )
+  Array.range(0, bytes.length()).forEach((index) -> {
+    changed =
+      bytes.toArray().indexed().map(((at, byte)) -> if at == index { byte + 1 } else { byte })
     Test.assertEqual(None, Sealed.open([shared], EnrolRequest, Bytes.fromArray(changed)))
-    Test.assertEqual(None, Sealed.open([shared], EnrolRequest, Bytes.slice(bytes, 0, index)))
+    Test.assertEqual(None, Sealed.open([shared], EnrolRequest, bytes.slice(0, index)))
   })
 }
 

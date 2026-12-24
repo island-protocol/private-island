@@ -18,7 +18,6 @@ import Island.TestKeys (Signer)
 import Island.Wire
 import Lib.Ip (Endpoint, Ip)
 import Lib.Key (Key)
-import Lib.MlKem
 import Lib.Protobuf (Message)
 import Lib.Rpc (RpcError, Status)
 import Lib.WireGuard (Peer)
@@ -38,7 +37,7 @@ Settings settings = {
   builder = Machine(publicKey = TestKeys.publicKey(2), address = TestKeys.ip(2), name = None)
   Settings(
     privateKey,
-    publicKey = X25519.publicOf(privateKey),
+    publicKey = privateKey.publicOf(),
     address = TestKeys.ip(1),
     name = Some("gateway"),
     island = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
@@ -46,8 +45,7 @@ Settings settings = {
     trust = Trust(
       policy = Policy(
         pool = Pool(first = TestKeys.ip(10), last = TestKeys.ip(19)),
-        reservedKeys =
-          Set.fromArray([X25519.publicOf(privateKey), edge.publicKey, builder.publicKey]),
+        reservedKeys = Set.fromArray([privateKey.publicOf(), edge.publicKey, builder.publicKey]),
         reservedAddresses = Set.fromArray([TestKeys.ip(1), edge.address, builder.address]),
         floor = 0
       ),
@@ -74,7 +72,7 @@ Signer phone = TestKeys.signer(102, "phone", LockKey.Device)
 Instant start = Time.fromUnix(1795700000)
 
 Instant later(Int seconds) {
-  Time.add(start, Time.seconds(seconds))
+  start.add(Time.seconds(seconds))
 }
 
 /// A device that can pair: its private key comes from its number.
@@ -82,14 +80,14 @@ type Person(PrivateKey privateKey, PublicKey publicKey, Ip address, String name)
 
 Person person(Int number, String name) {
   privateKey = TestKeys.privateKey(number)
-  Person(privateKey, publicKey = X25519.publicOf(privateKey), address = TestKeys.ip(number), name)
+  Person(privateKey, publicKey = privateKey.publicOf(), address = TestKeys.ip(number), name)
 }
 
 /// The first roster of the island, with these members.
 SignedRoster firstRoster[Go](Array<Person> people) {
   _signed(Roster(
     version = 1,
-    members = Functor.map(people, _member),
+    members = people.map(_member),
     lockKeys = settings.trust.genesis,
     previous = None,
     network = None
@@ -101,13 +99,13 @@ SignedRoster nextRoster[Go](SignedRoster last, Array<Person> people) {
   _signed(Roster(
     ...last.roster,
     version = last.roster.version + 1,
-    members = Functor.map(people, _member),
-    previous = Some(Approval.digestOf(last))
+    members = people.map(_member),
+    previous = Some(last.digestOf())
   ))
 }
 
 /// A home that has just started for the first time.
-Home new = Home.empty(settings, EdgeKeys.start(base, base, [], start), start)
+Home new = settings.empty(EdgeKeys.start(base, base, [], start), start)
 
 /// The base key of the link to the edge.
 Key base = TestKeys.sharedKey(3)
@@ -135,17 +133,17 @@ Others others = Others(isEdgeThere = True, spoken = [], addresses = [])
 /// Has the work done that an event began, and all that it leads to. Gives what others were asked.
 Array<String> goesOn[State<Home>, Go, Async](Int second, Outcome outcome, Others answering) {
   (asked, turns) = done(outcome, answering)
-  asked ++ Monad.flatMap(turns, (turn) -> goesOn(second, happens(second, turn), answering))
+  asked ++ turns.flatMap((turn) -> goesOn(second, happens(second, turn), answering))
 }
 
 /// Has the work done that an event began: what others were asked, and the turns that it gives.
 (Array<String>, Array<Turn>) done[Go, Async](Outcome outcome, Others answering) {
   Others(isEdgeThere, spoken, addresses) = answering
   given = Chan.make(16)
-  (_, asked) = runState([], () -> Foldable.forEach(outcome.begun, (Work(run, ...)) ->
-    match run((turn) -> Chan.send(given, turn)) {
+  (_, asked) = runState([], () -> outcome.begun.forEach((Work(run, ...)) ->
+    match run((turn) -> given.send(turn)) {
       Outside.watchPeers(hear) -> {
-        Foldable.forEach(spoken, hear)
+        spoken.forEach(hear)
         _said(isEdgeThere, "watch", ())
       },
       // No key of this edge is one.
@@ -170,9 +168,8 @@ Array<String> goesOn[State<Home>, Go, Async](Int second, Outcome outcome, Others
       }
     }
   ))
-  Chan.close(given)
-  (_, turns) =
-    runState([], () -> Chan.forEach(given, (turn) -> State.update((all) -> all ++ [turn])))
+  given.close()
+  (_, turns) = runState([], () -> given.forEach((turn) -> State.update((all) -> all ++ [turn])))
   (asked, turns)
 }
 
@@ -214,7 +211,7 @@ Outcome callsFrom[Message<q>, State<Home>, Go](
   String path,
   q request
 ) {
-  method = TestKeys.found(Foldable.find(Served.hub, (one) -> one.path == path))
+  method = TestKeys.found(Served.hub.find((one) -> one.path == path))
   origin = Network(from = Endpoint(ip = from, port), proof = "")
   bytes = Protobuf.encode(request)
   _step(second, Called(ticket = Ticket(ticket), origin, method, request = bytes))
@@ -252,7 +249,7 @@ Option<Status> refusal(Outcome outcome, Int ticket) {
 
 /// What the stream with this ticket says.
 Array<Wire.Directory> shown(Outcome outcome, Int ticket) {
-  Array.filterMap(outcome.told, (one) -> match one {
+  outcome.told.filterMap((one) -> match one {
     (Ticket(number), More(bytes)) if number == ticket -> {
       Wire.WatchDirectoryResponse(directory) = _decoded(bytes)
       Some(contentOf(TestKeys.found(directory)))
@@ -276,7 +273,7 @@ Peer peer(PublicKey publicKey, Option<Int> handshake) {
     publicKey,
     presharedKey = None,
     endpoint = Some(Endpoint(ip = TestKeys.found(Ip.parse("198.51.100.7")), port = 51820)),
-    handshake = Functor.map(handshake, later),
+    handshake = handshake.map(later),
     received = 0,
     sent = 0,
     allowed = [],
@@ -285,7 +282,7 @@ Peer peer(PublicKey publicKey, Option<Int> handshake) {
 }
 
 PairKeys keysOf[State<Home>](Person member) {
-  TestKeys.found(Map.get(State.get().pairs, member.publicKey))
+  TestKeys.found(State.get().pairs.get(member.publicKey))
 }
 
 Member _member(Person one) {
@@ -293,13 +290,13 @@ Member _member(Person one) {
     name = TestKeys.name(one.name),
     publicKey = one.publicKey,
     address = one.address,
-    approvedBy = LockKey.fingerprintOf(laptop.key)
+    approvedBy = laptop.key.fingerprintOf()
   )
 }
 
 SignedRoster _signed[Go](Roster roster) {
   bytes = RosterMessage.encode(roster)
-  signature = LockKey.sign(laptop.signing, Approval.signedBytes(bytes))
+  signature = laptop.signing.sign(Approval.signedBytes(bytes))
   SignedRoster(bytes, roster, signature, countersignatures = [], carried = None)
 }
 
@@ -313,7 +310,7 @@ Outcome _step[State<Home>, Go](Int second, Event<Turn, HomeMethod> event) {
 a pretending[Go, r](a fn[Secrets, Log, r]() action) {
   match action() {
     Secrets.unguessable() -> Key.random(),
-    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.secretFor(key) -> key.encapsulate(),
     Secrets.sign(_) -> HomeSignature(ed25519 = Empty.empty(), mlDsa = Empty.empty()),
     Log.write(_, _, _) -> ()
   }
@@ -327,5 +324,5 @@ a _decoded[Message<a>](Bytes bytes) {
 }
 
 Option<b> _first(Array<a> items, Option<b> fn(a) choose) {
-  Array.get(Array.filterMap(items, choose), 0)
+  items.filterMap(choose).get(0)
 }

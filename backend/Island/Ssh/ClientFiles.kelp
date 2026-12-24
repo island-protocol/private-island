@@ -13,16 +13,16 @@ opaque type LocalUser(String name)
 /// `None` unless the name is one that `useradd` takes: at most 32 lower-case letters, digits, `_` and
 /// `-`, beginning with a letter or `_`.
 Option<LocalUser> parseUser(String text) {
-  characters = String.toArray(text)
+  characters = text.toArray()
   isLower = (Char character) -> character >= 'a' && character <= 'z'
   beginsWell = match characters {
     [first, ...] -> isLower(first) || first == '_',
     [] -> False
   }
-  isWhole = Foldable.all(characters, (character) ->
-    isLower(character) || Char.isDigit(character) || character == '_' || character == '-'
+  isWhole = characters.all((character) ->
+    isLower(character) || character.isDigit() || character == '_' || character == '-'
   )
-  if beginsWell && isWhole && Array.length(characters) <= 32 {
+  if beginsWell && isWhole && characters.length() <= 32 {
     Some(LocalUser(name = text))
   } else {
     None
@@ -31,7 +31,7 @@ Option<LocalUser> parseUser(String text) {
 
 instance Textual<LocalUser> {
   parse(text) { parseUser(text) },
-  format(user) { user.name }
+  toText(user) { user.name }
 }
 
 /// The user's private key. Its public half and its certificate are beside it.
@@ -52,10 +52,10 @@ String clientConfig(String state, Array<String> hosts, Array<LocalUser> users) {
     "  GlobalKnownHostsFile /etc/ssh/ssh_known_hosts ${state}/known_hosts",
     "  RevokedHostKeys ${state}/revoked.krl"
   ]
-  own = Monad.flatMap(users, (user) -> [
+  own = users.flatMap((user) -> [
     "Match localuser ${user.name} host ${matched}",
     "  IdentityFile ${keyOf(state, user)}",
     "  CertificateFile ${keyOf(state, user)}-cert.pub"
   ])
-  if Array.isEmpty(hosts) { "" } else { Lines.format(general ++ own ++ ["Match all"]) }
+  if hosts.isEmpty() { "" } else { Lines.format(general ++ own ++ ["Match all"]) }
 }

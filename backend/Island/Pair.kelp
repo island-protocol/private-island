@@ -20,51 +20,52 @@ type Answer(Bytes ciphertext, Bytes proof)
 /// What proves an offer or an answer between the owner of a private key and a peer. Both ends work
 /// out the same key. `None` when the peer's key is no real one.
 Option<Key> proofKey(PrivateKey own, PublicKey peer) {
-  Functor.map(X25519.agree(own, peer), (agreement) -> {
-    ours = X25519.toBytes(X25519.publicOf(own))
-    theirs = X25519.toBytes(peer)
-    Key.derive(
-      [agreement],
-      SaltText("island/v1 pair proof"),
-      Ord.min(ours, theirs) ++ Ord.max(ours, theirs)
-    )
-  })
+  own
+    .agree(peer)
+    .map((agreement) -> {
+      ours = own.publicOf().toBytes()
+      theirs = peer.toBytes()
+      Key.derive(
+        [agreement],
+        SaltText("island/v1 pair proof"),
+        ours.min(theirs) ++ ours.max(theirs)
+      )
+    })
 }
 
 /// The pre-shared key of the pair, from the secret they agreed. It is the same whichever of the two
 /// comes first.
 Key presharedKey(PublicKey one, PublicKey other, Key secret) {
   // The order is that of the keys' texts, not of their bytes.
-  (a, b) = (X25519.format(one), X25519.format(other))
-  info = Statement.about("pair ${Ord.min(a, b)} ${Ord.max(a, b)}", [])
+  (a, b) = (one.format(), other.format())
+  info = Statement.about("pair ${a.min(b)} ${a.max(b)}", [])
   Key.derive([secret], NoSalt, info)
 }
 
 Offer offer(Key proofKey, PublicKey from, PublicKey to, MlKem.PublicKey kem, Instant now) {
   unproven = Offer(from, to, kem, issued = now, proof = Empty.empty())
-  Offer(...unproven, proof = Key.authenticate(proofKey, _offerBytes(unproven)))
+  Offer(...unproven, proof = proofKey.authenticate(unproven._offerBytes()))
 }
 
 /// Whether the offer is its sender's own and was made within half a minute of now.
 Bool isAcceptable(Offer offer, Key proofKey, Instant now) {
-  isTimely =
-    Time.add(offer.issued, offerWindow) >= now && Time.add(now, offerWindow) >= offer.issued
-  isTimely && Key.isAuthentic(proofKey, _offerBytes(offer), offer.proof)
+  isTimely = offer.issued.add(offerWindow) >= now && now.add(offerWindow) >= offer.issued
+  isTimely && proofKey.isAuthentic(offer._offerBytes(), offer.proof)
 }
 
 Answer answer(Offer offer, Key proofKey, Bytes ciphertext) {
-  Answer(ciphertext, proof = Key.authenticate(proofKey, answerBytes(offer, ciphertext)))
+  Answer(ciphertext, proof = proofKey.authenticate(offer.answerBytes(ciphertext)))
 }
 
 /// Whether the answer is that of the peer the offer went to.
 Bool isAnswer(Answer answer, Offer offer, Key proofKey) {
-  Key.isAuthentic(proofKey, answerBytes(offer, answer.ciphertext), answer.proof)
+  proofKey.isAuthentic(offer.answerBytes(answer.ciphertext), answer.proof)
 }
 
 /// What the proof of an answer covers. The hub signs it too.
 Bytes answerBytes(Offer offer, Bytes ciphertext) {
   Offer(from, to, kem, ...) = offer
-  parts = [Statement.key(from), Statement.key(to), MlKem.toBytes(kem), ciphertext]
+  parts = [Statement.key(from), Statement.key(to), kem.toBytes(), ciphertext]
   Statement.about("pair answer", parts)
 }
 
@@ -72,6 +73,6 @@ Duration offerWindow = Time.seconds(30)
 
 Bytes _offerBytes(Offer offer) {
   Offer(from, to, kem, issued, ...) = offer
-  parts = [Statement.key(from), Statement.key(to), MlKem.toBytes(kem), Statement.time(issued)]
+  parts = [Statement.key(from), Statement.key(to), kem.toBytes(), Statement.time(issued)]
   Statement.about("pair offer", parts)
 }

@@ -22,9 +22,7 @@ import Lib.Hash
 import Lib.Hex
 import Lib.Ip (Ip)
 import Lib.X25519 (PublicKey)
-import Std.Array
 import Std.Bytes
-import Std.File
 import Std.Log (Log)
 import Std.Map (Map)
 import Std.SortedMap
@@ -49,17 +47,17 @@ apply[State<Helper>, Callers, Files, Log](
   Option<String> edge,
   Instant now
 ) {
-  match (try(() -> TunnelConfig.parse(text)), Monad.flatMap(edge, EdgeFilter.parse)) {
-    (_, None) if getOr(edge, "") == "" ->
+  match (try(() -> TunnelConfig.parse(text)), edge.flatMap(EdgeFilter.parse)) {
+    (_, None) if edge.getOr("") == "" ->
       _refuse(ticket, "the tunnel does not start without the edge's address"),
-    (_, None) -> _refuse(ticket, "the edge's address ${getOr(edge, "")} is not an IPv4 address"),
+    (_, None) -> _refuse(ticket, "the edge's address ${edge.getOr("")} is not an IPv4 address"),
     (Err(error), _) -> _failed(owner, ticket, _wordsFor(error), now),
     (Ok(config), Some(service)) -> {
       digest = Hex.encode(Hash.sha256(Bytes.fromString(text)))
       tunnel =
         Tunnel(config, digest, edge = service, places = Empty.empty(), owner, isTrimmed = False)
-      hosts = Array.filterMap(config.peers, (peer) -> Functor.map(peer.endpoint, (at) -> at.host))
-      match Array.filter(hosts, (host) -> Ip.parse(host) == None) {
+      hosts = config.peers.filterMap((peer) -> peer.endpoint.map((at) -> at.host))
+      match hosts.filter((host) -> Ip.parse(host) == None) {
         [] -> start(ticket, tunnel, now),
         else names -> Callers.tell(ticket, Locate(tunnel, hosts = names))
       }
@@ -115,7 +113,7 @@ Reply choose[State<Helper>, Callers, Files, Log](User user, Bool on, Instant now
     },
     Err(error) -> Reply.Error(
       code = Problem.Tunnel,
-      message = "the choice cannot be kept: ${File.errorMessage(error)}"
+      message = "the choice cannot be kept: ${error.errorMessage()}"
     )
   }
 }
@@ -130,11 +128,11 @@ Reply running(Helper helper) {
 
 Reply handshakes(Helper helper) {
   peers = match helper.interface {
-    Some(interface) -> Map.toArray(interface.handshakes),
+    Some(interface) -> interface.handshakes.toArray(),
     None -> []
   }
   Reply.Handshakes(handshakes = SortedMap.fromArray(
-    Functor.map(peers, ((key, handshake)) -> ("${key}", _seconds(handshake) * 1000))
+    peers.map(((key, handshake)) -> ("${key}", _seconds(handshake) * 1000))
   ))
 }
 
@@ -144,10 +142,10 @@ watch[State<Helper>, Callers, Files](User user, Ticket ticket) {
   State.update((before) -> Helper(...before, watchers = Map.insert(before.watchers, ticket, user)))
   Callers.tell(ticket, Answer(Reply.Watching))
   Callers.tell(ticket, Tell(News.State(state = state(helper))))
-  if Functor.map(helper.tunnel, (tunnel) -> tunnel.owner) == Some(user) {
-    Foldable.forEach(Map.toArray(helper.told), ((key, handshake)) ->
-      Callers.tell(ticket, Tell(_link(key, handshake)))
-    )
+  if helper.tunnel.map((tunnel) -> tunnel.owner) == Some(user) {
+    helper.told
+      .toArray()
+      .forEach(((key, handshake)) -> Callers.tell(ticket, Tell(_link(key, handshake))))
   }
 }
 
@@ -189,30 +187,30 @@ _followLinks[State<Helper>, Callers, Files, Log](
   Instant now
 ) {
   Tunnel(config, edge, owner, ...) = tunnel
-  readings = Array.filterMap(config.peers, (peer) ->
-    Functor.map(Map.get(interface.handshakes, peer.publicKey), (handshake) ->
-      Reading(peer = peer.publicKey, endpoint = None, handshake)
-    )
+  readings = config.peers.filterMap((peer) ->
+    interface.handshakes
+      .get(peer.publicKey)
+      .map((handshake) -> Reading(peer = peer.publicKey, endpoint = None, handshake))
   )
   transitions = State.modify((helper) -> {
-    (seen, links) = Links.read(helper.links, now, readings)
+    (seen, links) = helper.links.read(now, readings)
     (seen, Helper(...helper, links))
   })
-  Foldable.forEach(config.peers, (peer) -> {
-    handshake = getOr(Map.get(interface.handshakes, peer.publicKey), None)
-    changes = Array.filterMap(transitions, (one) ->
+  config.peers.forEach((peer) -> {
+    handshake = interface.handshakes.get(peer.publicKey).getOr(None)
+    changes = transitions.filterMap((one) ->
       if one.peer == peer.publicKey { _turnOf(one.change) } else { None }
     )
-    Foldable.forEach(changes, (turn) -> {
+    changes.forEach((turn) -> {
       name = TunnelReport.nameOf(config, edge.address, peer)
       said = "${name} is ${turn}: last handshake ${_age(handshake, now)}"
       Diary.note(owner, "tunnel", Information, said, now)
     })
-    if !Array.isEmpty(changes) || Map.get(State.get().told, peer.publicKey) != Some(handshake) {
+    if !changes.isEmpty() || State.get().told.get(peer.publicKey) != Some(handshake) {
       Diary.tell(_link(peer.publicKey, handshake), Some(owner))
     }
   })
-  told = Map.fromArray(Functor.map(readings, (reading) -> (reading.peer, reading.handshake)))
+  told = Map.fromArray(readings.map((reading) -> (reading.peer, reading.handshake)))
   State.update((helper) -> Helper(...helper, told))
 }
 
@@ -239,7 +237,7 @@ proceed[State<Helper>, Callers, Files, Log](Instant now) {
     (None, Some(tunnel), Some(interface)) -> match _switchOfNames(helper, tunnel, interface, now) {
       Some(work) -> _do(work),
       None -> if _isForgotten(helper, tunnel, now) {
-        peers = Array.slice(tunnel.config.peers, 0, _essential)
+        peers = tunnel.config.peers.slice(0, _essential)
         kept = Tunnel(...tunnel, config = TunnelConfig(...tunnel.config, peers), isTrimmed = True)
         _do(Start(tunnel = kept, running = Some(tunnel), cause = Helper.AppSilent))
       }
@@ -252,10 +250,10 @@ proceed[State<Helper>, Callers, Files, Log](Instant now) {
 logAges[State<Helper>, Callers, Files, Log](Instant now) {
   helper = State.get()
   match (helper.tunnel, helper.interface) {
-    (Some(tunnel), Some(interface)) if now >= Time.add(helper.agesLogged, betweenAges) -> {
+    (Some(tunnel), Some(interface)) if now >= helper.agesLogged.add(betweenAges) -> {
       State.update((before) -> Helper(...before, agesLogged = now))
-      ages = Functor.map(tunnel.config.peers, (peer) -> {
-        handshake = getOr(Map.get(interface.handshakes, peer.publicKey), None)
+      ages = tunnel.config.peers.map((peer) -> {
+        handshake = interface.handshakes.get(peer.publicKey).getOr(None)
         "${TunnelReport.nameOf(tunnel.config, tunnel.edge.address, peer)} ${_age(handshake, now)}"
       })
       names = if helper.names == None { "from the network" } else { "through home" }
@@ -270,14 +268,13 @@ logAges[State<Helper>, Callers, Files, Log](Instant now) {
 Int _essential = 2
 
 Bool _isForgotten(Helper helper, Tunnel tunnel, Instant now) {
-  isSilent =
-    Map.isEmpty(helper.watchers) && now > Time.add(helper.heard, helper.settings.forgetAfter)
-  isSilent && !tunnel.isTrimmed && Array.length(tunnel.config.peers) > _essential
+  isSilent = helper.watchers.isEmpty() && now > helper.heard.add(helper.settings.forgetAfter)
+  isSilent && !tunnel.isTrimmed && tunnel.config.peers.length() > _essential
 }
 
 Option<Work> _switchOfNames(Helper helper, Tunnel tunnel, Helper.Interface interface, Instant now) {
   alive = match TunnelReport.home(tunnel.config) {
-    Some(home) -> Links.isFresh(getOr(Map.get(interface.handshakes, home.publicKey), None), now),
+    Some(home) -> Links.isFresh(interface.handshakes.get(home.publicKey).getOr(None), now),
     None -> False
   }
   wanted = if alive {
@@ -355,7 +352,7 @@ _started[State<Helper>, Callers, Files, Log](
       Diary.note(tunnel.owner, "tunnel", Information, "started again: ${names}; ${later}", now),
     Helper.AppSilent -> {
       dropped = match running {
-        Some(old) -> Array.length(old.config.peers) - Array.length(tunnel.config.peers),
+        Some(old) -> old.config.peers.length() - tunnel.config.peers.length(),
         None -> 0
       }
       // The words of an earlier helper, which the machine test reads. They are right for
@@ -376,7 +373,7 @@ _notStarted[State<Helper>, Callers, Files, Log](
     Helper.AskedBy(ticket) -> _failed(tunnel.owner, ticket, why, now),
     Helper.InterfaceGone -> {
       State.update((helper) ->
-        Helper(...helper, failure = Some(why), startAgain = Time.add(now, patience))
+        Helper(...helper, failure = Some(why), startAgain = now.add(patience))
       )
       said = "starting again failed, again on the next network event or in a minute: ${why}"
       Diary.note(tunnel.owner, "tunnel", Failure, said, now)
@@ -391,7 +388,7 @@ _notStarted[State<Helper>, Callers, Files, Log](
 }
 
 _notSwitched[State<Helper>, Callers, Files, Log](String where, String why, Instant now) {
-  State.update((helper) -> Helper(...helper, switchAgain = Time.add(now, patience)))
+  State.update((helper) -> Helper(...helper, switchAgain = now.add(patience)))
   _sayOfNames(Failure, (_) -> "DNS could not switch ${where}: ${why}", now)
 }
 
@@ -400,7 +397,7 @@ _sayOfNames[State<Helper>, Callers, Files, Log](Kind kind, String fn(String) sai
   match helper.tunnel {
     Some(tunnel) -> {
       home = TunnelReport.home(tunnel.config)
-      handshake = Monad.flatMap(home, (peer) -> getOr(Map.get(helper.told, peer.publicKey), None))
+      handshake = home.flatMap((peer) -> helper.told.get(peer.publicKey).getOr(None))
       Diary.note(tunnel.owner, "tunnel", kind, said(_age(handshake, now)), now)
     },
     None -> ()
@@ -427,7 +424,7 @@ News.News _link(PublicKey key, Option<Instant> handshake) {
 
 Int _seconds(Option<Instant> handshake) {
   match handshake {
-    Some(at) -> Time.toUnix(at),
+    Some(at) -> at.toUnix(),
     None -> 0
   }
 }
@@ -436,7 +433,7 @@ String _age(Option<Instant> handshake, Instant now) {
   match handshake {
     None -> "never",
     Some(at) -> {
-      seconds = Ord.max(Time.toUnix(now) - Time.toUnix(at), 0)
+      seconds = Ord.max(now.toUnix() - at.toUnix(), 0)
       if seconds < 120 { "${seconds} s ago" } else { "${seconds / 60} min ago" }
     }
   }

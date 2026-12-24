@@ -13,8 +13,8 @@ Bytes encode(Roster roster) {
   Roster(version, members, lockKeys, previous, network) = roster
   Protobuf.encode(Wire.Roster(
     version,
-    members = Functor.map(members, _fromMember),
-    lockKeys = Functor.map(lockKeys, LockKey.toWire),
+    members = members.map(_fromMember),
+    lockKeys = lockKeys.map(LockKey.toWire),
     previous,
     network
   ))
@@ -25,8 +25,8 @@ Roster decode[Fail<ProtobufError>](Bytes bytes) {
   Wire.Roster wire = Protobuf.decode(bytes)
   Roster(
     version = wire.version,
-    members = Functor.map(wire.members, _toMember),
-    lockKeys = Functor.map(wire.lockKeys, LockKey.fromWire),
+    members = wire.members.map(_toMember),
+    lockKeys = wire.lockKeys.map(LockKey.fromWire),
     previous = wire.previous,
     network = wire.network
   )
@@ -39,7 +39,7 @@ Wire.SignedRoster toWire(SignedRoster signed) {
     signer = _signerOf(signature),
     ed25519Signature = signature.ed25519,
     mlDsaSignature = signature.mlDsa,
-    countersignatures = Functor.map(countersignatures, (one) -> Wire.Countersignature(
+    countersignatures = countersignatures.map((one) -> Wire.Countersignature(
       signer = _signerOf(one),
       ed25519Signature = one.ed25519,
       mlDsaSignature = one.mlDsa
@@ -62,7 +62,7 @@ SignedRoster fromWire[Fail<ProtobufError>](Wire.SignedRoster wire) {
       ed25519 = wire.ed25519Signature,
       mlDsa = wire.mlDsaSignature
     ),
-    countersignatures = Functor.map(wire.countersignatures, (one) -> Signature(
+    countersignatures = wire.countersignatures.map((one) -> Signature(
       signer = Fingerprint(one.signer),
       ed25519 = one.ed25519Signature,
       mlDsa = one.mlDsaSignature

@@ -7,27 +7,27 @@ import Std.Set (Set)
 import Std.Test
 
 theLowestFreeAddressIsGiven[Test]() {
-  Test.assertEqual(Some(at(12)), Pool.firstFree(pool, Set.fromArray([at(10), at(11)])))
-  Test.assertEqual(None, Pool.firstFree(pool, Set.fromArray([at(10), at(11), at(12)])))
+  Test.assertEqual(Some(at(12)), pool.firstFree(Set.fromArray([at(10), at(11)])))
+  Test.assertEqual(None, pool.firstFree(Set.fromArray([at(10), at(11), at(12)])))
 }
 
 aGivenAddressIsFreeAndInThePool[Test]() {
   Test.forAll((Array<Bool> pattern) -> {
-    numbered = Array.indexed(Array.slice(pattern, 0, 3))
-    taken = Set.fromArray(Array.filterMap(numbered, (entry) -> match entry {
+    numbered = pattern.slice(0, 3).indexed()
+    taken = Set.fromArray(numbered.filterMap((entry) -> match entry {
       (index, True) -> Some(at(10 + index)),
       else -> None
     }))
-    match Pool.firstFree(pool, taken) {
-      Some(ip) -> Test.assert(Pool.contains(pool, ip) && !Set.contains(taken, ip)),
-      None -> Test.assertEqual(3, Set.length(taken))
+    match pool.firstFree(taken) {
+      Some(ip) -> Test.assert(pool.contains(ip) && !taken.contains(ip)),
+      None -> Test.assertEqual(3, taken.length())
     }
   })
 }
 
 aReservedAddressMustBeFreeAndInThePool[Test]() {
   taken = Set.fromArray([at(11)])
-  claimed = Functor.map([9, 10, 11, 12, 13], (last) -> try(() -> Pool.claim(pool, taken, at(last))))
+  claimed = [9, 10, 11, 12, 13].map((last) -> try(() -> pool.claim(taken, at(last))))
   Test.assertEqual(
     [Err(OutsidePool), Ok(at(10)), Err(AddressTaken), Ok(at(12)), Err(OutsidePool)],
     claimed

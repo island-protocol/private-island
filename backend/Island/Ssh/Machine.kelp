@@ -51,17 +51,17 @@ keep[Working, Async, Fail<Trouble>](Keeping keeping) {
     Unix.setMode(keeping.state, Unix.executable)
     Unix.setMode("${keeping.state}/users", Unix.executable)
   })
-  _keepOn(keeping)
+  keeping._keepOn()
 }
 
 a _keepOn[Working, Async](Keeping keeping) {
-  reached = try(() -> _asking(keeping.home, () -> refresh(keeping)))
+  reached = try(() -> _asking(keeping.home, () -> keeping.refresh()))
   match reached {
     Ok(()) -> (),
-    Err(error) -> Log.warning("the hub did not answer for SSH: ${Rpc.errorMessage(error)}", [])
+    Err(error) -> Log.warning("the hub did not answer for SSH: ${error.errorMessage()}", [])
   }
   Clock.sleep(keeping.every)
-  _keepOn(keeping)
+  keeping._keepOn()
 }
 
 /// One round. What fails for one certificate does not keep the others from being renewed.
@@ -73,22 +73,23 @@ refresh[Authority, Working, Fail<RpcError>](Keeping keeping) {
   Keeping(state, hostKey, users, ...) = keeping
   with _attempt("what home says of SSH was not kept")
   authority =
-    orFail(Ssh.parse(authorityText), Trouble(words = "home's certificate authority does not read"))
+    Ssh.parse(authorityText).orFail(Trouble(words = "home's certificate authority does not read"))
   text = (String file, String content) -> _place("${state}/${file}", Bytes.fromString(content))
   _place("${state}/revoked.krl", krl)
   text("authority.pub", "${authority}\n")
   text("known_hosts", ClientFiles.knownHosts(hosts, authority))
   text("ssh_config", ClientFiles.clientConfig(state, hosts, users))
-  Foldable.forEach(hostKey, (path) -> _attempt("the host certificate was not renewed", () ->
+  hostKey.forEach((path) -> _attempt("the host certificate was not renewed", () ->
     _certify(state, authority, Ssh.Host, "${path}.pub", "${state}/host-cert.pub")
   ))
-  Foldable.forEach(users, (user) ->
-    _attempt("the SSH certificate of ${Textual.format(user)} was not renewed", () -> {
+  users.forEach((user) -> _attempt(
+    "the SSH certificate of ${user.toText()} was not renewed",
+    () -> {
       key = ClientFiles.keyOf(state, user)
       _makeKey(user, key)
       _certify(state, authority, User, "${key}.pub", "${key}-cert.pub")
-    })
-  )
+    }
+  ))
 }
 
 /// Handles `Authority` with calls to home, from a port that only root may take: home certifies a
@@ -97,25 +98,22 @@ a _asking[Go, Async, Fail<RpcError>, r](
   Endpoint home,
   a fn[Authority, Fail<RpcError>, r]() action
 ) {
-  target = Target(
-    to = FromPrivilegedPort(host = Ip.format(home.ip), port = home.port),
-    security = Plaintext
-  )
-  Client.connect(target, (connection) -> match action() {
+  target =
+    Target(to = FromPrivilegedPort(host = home.ip.format(), port = home.port), security = Plaintext)
+  target.connect((connection) -> match action() {
     Authority.revoked() ->
-      try(() -> Client.call(connection, Wire.hubRevoked, Wire.RevokedRequest, Client.usual)),
-    Authority.certify(request) ->
-      try(() -> Client.call(connection, Wire.hubCertify, request, Client.usual))
+      try(() -> connection.call(Wire.hubRevoked, Wire.RevokedRequest, Client.usual)),
+    Authority.certify(request) -> try(() -> connection.call(Wire.hubCertify, request, Client.usual))
   })
 }
 
 // Gives the user a key, once. Whom it belongs to is set every time, in case that the program ended
 // before it was.
 _makeKey[Commands, Log, Go, Fail<Trouble>](LocalUser user, String key) {
-  name = Textual.format(user)
-  owner = orFail(Unix.userNamed(name), Trouble(words = "this machine has no such user"))
+  name = user.toText()
+  owner = Unix.userNamed(name).orFail(Trouble(words = "this machine has no such user"))
   isNew = Trouble.withFiles(() -> {
-    folder = getOr(String.stripSuffix(key, "/id_ed25519"), key)
+    folder = key.stripSuffix("/id_ed25519").getOr(key)
     File.createFolder(folder)
     Unix.setMode(folder, Unix.executable)
     File.info(key) == None
@@ -154,7 +152,7 @@ _certify[Authority, Commands, Clock, Log, Go, Fail<Trouble>](
       Ssh.Host -> CertificateKindHost,
       User -> CertificateKindUser
     }
-    request = Wire.CertifyRequest(publicKey = Ssh.format(key), kind = wireKind)
+    request = Wire.CertifyRequest(publicKey = key.format(), kind = wireKind)
     text = Trouble.orTrouble(Authority.certify(request), Rpc.errorMessage).certificate
     match Ssh.parseCertificate(text) {
       Some(certificate) if isFor(certificate) -> {

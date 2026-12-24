@@ -24,8 +24,8 @@ a ask[Go, Async, Fail<RpcError>, Message<q>, Message<a>](
   Unary<q, a> method,
   q request
 ) {
-  options = _options(edge, method.path, Some(patience))
-  Client.connect(_target(edge), (connection) -> Client.call(connection, method, request, options))
+  options = edge._options(method.path, Some(patience))
+  edge._target().connect((connection) -> connection.call(method, request, options))
 }
 
 /// Runs the action on each message of a stream until that ends, or says nothing for `silence`.
@@ -35,14 +35,12 @@ watch[Go, Async, Fail<RpcError>, Message<q>, Message<a>, r](
   q request,
   fn[Fail<RpcError>, r](a) action
 ) {
-  options = Options(..._options(edge, method.path, None), silence = Some(silence))
-  Client.connect(_target(edge), (connection) ->
-    Client.receive(connection, method, request, options, action)
-  )
+  options = Options(...edge._options(method.path, None), silence = Some(silence))
+  edge._target().connect((connection) -> connection.receive(method, request, options, action))
 }
 
 Target _target(EdgeAccess edge) {
-  Target(to = At(Host(host = Ip.format(edge.address), port = edge.port)), security = edge.security)
+  Target(to = At(Host(host = edge.address.format(), port = edge.port)), security = edge.security)
 }
 
 Options _options[Go, Async](EdgeAccess edge, String path, Option<Duration> deadline) {

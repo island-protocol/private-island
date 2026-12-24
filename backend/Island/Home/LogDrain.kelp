@@ -55,7 +55,7 @@ run[Go, Async, Http, Clock, Log, Fail<Trouble>](String path) {
   keys = loadKeys(config.keys)
   Log.info("the log drain listens on ${config.host}:${config.port}", [])
   listen = Plain(Endpoint(ip = config.host, port = config.port))
-  route = Server.unary(Wire.logsShip, (_, request) -> take(config, keys, request))
+  route = Server.unary(Wire.logsShip, (_, request) -> config.take(keys, request))
   with Trouble.saying(Rpc.errorMessage)
   Server.serve(listen, Server.usual, [route], (_) -> Task.forever())
 }
@@ -67,12 +67,12 @@ Wire.ShipResponse take[Go, Async, Http, Clock, Log, Fail<RpcError>](
   Wire.ShipRequest request
 ) {
   // The members change while the drain runs.
-  senders = sendersIn(getOr(toOption(try(() -> File.read(config.members))), ""))
+  senders = sendersIn(try(() -> File.read(config.members)).toOption().getOr(""))
   notOpened = RpcError(status = PermissionDenied, message = "the batch does not open")
-  (sender, lines) = orFail(opened(keys, senders, request), notOpened)
+  (sender, lines) = keys.opened(senders, request).orFail(notOpened)
   push = LogPush.of(sender.name, Clock.now(), lines)
-  refusal = if Array.isEmpty(push.streams) { None } else { _refusalOf(config.loki, push) }
-  Foldable.forEach(refusal, (reason) -> {
+  refusal = if push.streams.isEmpty() { None } else { _refusalOf(config.loki, push) }
+  refusal.forEach((reason) -> {
     Log.warning("the log store did not take ${sender.name}'s batch: ${reason}", [])
     fail(RpcError(status = Unavailable, message = "the log store did not take the batch"))
   })
@@ -81,26 +81,28 @@ Wire.ShipResponse take[Go, Async, Http, Clock, Log, Fail<RpcError>](
 
 /// Who sealed the batch, and its lines. `None` when it is none of these senders'.
 Option<(Sender, Array<String>)> opened(Keys keys, Array<Sender> senders, Wire.ShipRequest request) {
-  Monad.flatMap(MlKem.openStored(keys.kem, request.kemCiphertext), (agreed) -> {
-    found = Array.filterMap(senders, (sender) ->
-      Monad.flatMap(X25519.agree(keys.x25519, sender.publicKey), (own) ->
-        Functor.map(Sealed.open([agreed, own], Logs(sender.publicKey), request.sealed), (bytes) ->
-          (sender, bytes)
-        )
+  keys.kem
+    .openStored(request.kemCiphertext)
+    .flatMap((agreed) -> {
+      found = senders.filterMap((sender) ->
+        keys.x25519
+          .agree(sender.publicKey)
+          .flatMap((own) -> Sealed.open([agreed, own], Logs(sender.publicKey), request.sealed).map(
+            (bytes) -> (sender, bytes)
+          ))
       )
-    )
-    Monad.flatMap(Array.get(found, 0), ((sender, bytes)) ->
-      Functor.map(_linesIn(bytes), (lines) -> (sender, lines))
-    )
-  })
+      found.get(0).flatMap(((sender, bytes)) -> _linesIn(bytes).map((lines) -> (sender, lines)))
+    })
 }
 
 /// The members in the agent's file: a key and a name in each line.
 Array<Sender> sendersIn(String text) {
-  Array.filterMap(String.lines(text), (line) -> match String.words(line) {
-    [key, name] -> Functor.map(X25519.parse(key), (publicKey) -> Sender(publicKey, name)),
-    else -> None
-  })
+  text
+    .lines()
+    .filterMap((line) -> match line.words() {
+      [key, name] -> X25519.parse(key).map((publicKey) -> Sender(publicKey, name)),
+      else -> None
+    })
 }
 
 /// Reads the drain's keys, and makes them at the first start. The agent reads the public halves and
@@ -110,14 +112,14 @@ Keys loadKeys[Go, Fail<Trouble>](String folder) {
   Trouble.withFiles(() -> {
     if File.info(x25519File) == None {
       made = X25519.random()
-      Unix.replace("${folder}/x25519.pub", X25519.toBytes(X25519.publicOf(made)), Unix.readable)
-      raw = getOr(Base64.decode(expose(X25519.formatPrivate(made))), Empty.empty())
+      Unix.replace("${folder}/x25519.pub", made.publicOf().toBytes(), Unix.readable)
+      raw = Base64.decode(made.formatPrivate().expose()).getOr(Empty.empty())
       File.writePrivate(x25519File, raw)
     }
     if File.info(kemFile) == None {
       made = MlKem.stored()
-      Unix.replace("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)), Unix.readable)
-      File.writePrivate(kemFile, expose(MlKem.storedToBytes(made)))
+      Unix.replace("${folder}/kem.pub", made.publicOf().toBytes(), Unix.readable)
+      File.writePrivate(kemFile, made.storedToBytes().expose())
     }
   })
   (x25519, kem) = Trouble.withFiles(() -> (File.readBytes(x25519File), File.readBytes(kemFile)))
@@ -128,14 +130,14 @@ Keys loadKeys[Go, Fail<Trouble>](String folder) {
 }
 
 Option<Array<String>> _linesIn(Bytes bytes) {
-  Option<Wire.LogBatch> batch = toOption(try(() -> Protobuf.decode(bytes)))
-  Functor.map(batch, (one) -> one.lines)
+  Option<Wire.LogBatch> batch = try(() -> Protobuf.decode(bytes)).toOption()
+  batch.map((one) -> one.lines)
 }
 
 // What is wrong when the log store does not take the lines.
 Option<String> _refusalOf[Http](Url store, Push push) {
-  match try(() -> Http.tell(Http.post(store, Http.json(push)), Within(patience))) {
+  match try(() -> Http.post(store, Http.json(push)).tell(Within(patience))) {
     Ok(_) -> None,
-    Err(error) -> Some(Http.errorMessage(error))
+    Err(error) -> Some(error.errorMessage())
   }
 }

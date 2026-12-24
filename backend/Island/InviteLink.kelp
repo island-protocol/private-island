@@ -24,7 +24,7 @@ String format(InviteLink link) {
 
 /// `None` when the text is not an invitation. Fields it does not know are ignored.
 Option<InviteLink> parse(String text) {
-  String.stripPrefix(String.trim(text), _beginning) |> Monad.flatMap(Query.decode)
+  text.trim().stripPrefix(_beginning).flatMap(Query.decode)
 }
 
 String _beginning = "island:enrol?"

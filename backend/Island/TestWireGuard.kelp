@@ -7,21 +7,17 @@ import Std.Array
 
 /// The peers after the changes. A network goes to the last peer that is given it, as in the kernel.
 Array<Peer> changed(Array<Peer> peers, Array<PeerChange> changes) {
-  Foldable.fold(changes, peers, (all, change) -> match change {
-    RemovePeer(publicKey) -> Array.filter(all, (peer) -> peer.publicKey != publicKey),
+  changes.fold(peers, (all, change) -> match change {
+    RemovePeer(publicKey) -> all.filter((peer) -> peer.publicKey != publicKey),
     SetPeer(publicKey, settings) -> {
-      taken = Monad.flatMap(settings, (setting) -> match setting {
+      taken = settings.flatMap((setting) -> match setting {
         Allowed(networks) -> networks,
         else -> []
       })
-      isThere = Foldable.any(all, (peer) -> peer.publicKey == publicKey)
+      isThere = all.any((peer) -> peer.publicKey == publicKey)
       known = if isThere { all } else { all ++ [_empty(publicKey)] }
-      Functor.map(known, (peer) ->
-        if peer.publicKey == publicKey {
-          Foldable.fold(settings, peer, _set)
-        } else {
-          _without(peer, taken)
-        }
+      known.map((peer) ->
+        if peer.publicKey == publicKey { settings.fold(peer, _set) } else { _without(peer, taken) }
       )
     }
   })
@@ -37,7 +33,7 @@ Peer _set(Peer peer, PeerSetting setting) {
 }
 
 Peer _without(Peer peer, Array<Prefix> taken) {
-  Peer(...peer, allowed = Array.filter(peer.allowed, (one) -> !Array.contains(taken, one)))
+  Peer(...peer, allowed = peer.allowed.filter((one) -> !taken.contains(one)))
 }
 
 Peer _empty(PublicKey publicKey) {

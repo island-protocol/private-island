@@ -50,36 +50,38 @@ Reading readingOf(Peer peer) {
 
 /// The transitions that a new reading of the whole interface shows, each reported once.
 (Array<Transition>, Links) read(Links links, Instant now, Array<Reading> readings) {
-  after = Map.fromArray(Functor.map(readings, (reading) ->
-    (reading.peer, _linkOf(Map.get(links.byPeer, reading.peer), now, reading))
+  after = Map.fromArray(readings.map((reading) ->
+    (reading.peer, _linkOf(links.byPeer.get(reading.peer), now, reading))
   ))
-  seen = Monad.flatMap(Map.toArray(after), ((peer, link)) -> {
-    changes = _changesBetween(Map.get(links.byPeer, peer), link)
-    Functor.map(changes, (change) -> Transition(peer, change))
-  })
-  gone = Array.filter(Map.keys(links.byPeer), (peer) -> !Map.contains(after, peer))
-  forgotten = Functor.map(gone, (peer) -> Transition(peer, change = Forgotten))
+  seen = after
+    .toArray()
+    .flatMap(((peer, link)) -> {
+      changes = _changesBetween(links.byPeer.get(peer), link)
+      changes.map((change) -> Transition(peer, change))
+    })
+  gone = links.byPeer.keys().filter((peer) -> !after.contains(peer))
+  forgotten = gone.map((peer) -> Transition(peer, change = Forgotten))
   (seen ++ forgotten, Links(byPeer = after))
 }
 
 /// What the last reading showed of every peer.
 Array<Reading> readings(Links links) {
-  Functor.map(Map.values(links.byPeer), (link) -> link.reading)
+  links.byPeer.values().map((link) -> link.reading)
 }
 
 /// The same of one, `None` when the interface does not have it.
 Option<Reading> readingWith(Links links, PublicKey peer) {
-  Functor.map(Map.get(links.byPeer, peer), (link) -> link.reading)
+  links.byPeer.get(peer).map((link) -> link.reading)
 }
 
 /// How the link to a peer is doing, `None` when the interface does not have the peer.
 Option<Standing> standingOf(Links links, PublicKey peer) {
-  Functor.map(Map.get(links.byPeer, peer), (link) -> link.standing)
+  links.byPeer.get(peer).map((link) -> link.standing)
 }
 
 /// Whether a handshake is recent enough to carry traffic.
 Bool isFresh(Option<Instant> handshake, Instant now) {
-  Foldable.any(handshake, (at) -> now < Time.add(at, silence))
+  handshake.any((at) -> now < at.add(silence))
 }
 
 /// Whether the peer was heard. Every handshake counts, not only one that ends a silence: a link that
@@ -103,7 +105,7 @@ _Link _linkOf(Option<_Link> before, Instant now, Reading reading) {
   since = _silentSince(before, now, reading)
   life = if isFresh(reading.handshake, now) {
     Alive
-  } else if now < Time.add(since, silence) {
+  } else if now < since.add(silence) {
     Waiting
   } else {
     Silent
@@ -115,7 +117,7 @@ _Link _linkOf(Option<_Link> before, Instant now, Reading reading) {
 Instant _silentSince(Option<_Link> before, Instant now, Reading reading) {
   match (reading.handshake, before) {
     (Some(at), _) if isFresh(reading.handshake, now) -> at,
-    (_, Some(link)) if !_isStartedOver(link.reading, reading) -> link.standing.since,
+    (_, Some(link)) if !link.reading._isStartedOver(reading) -> link.standing.since,
     else -> now
   }
 }
@@ -130,9 +132,9 @@ Bool _isStartedOver(Reading before, Reading after) {
 }
 
 Array<Change> _changesBetween(Option<_Link> before, _Link after) {
-  life = Functor.map(before, (link) -> link.standing.life)
-  endpoint = Monad.flatMap(before, (link) -> link.reading.endpoint)
-  handshake = Monad.flatMap(before, (link) -> link.reading.handshake)
+  life = before.map((link) -> link.standing.life)
+  endpoint = before.flatMap((link) -> link.reading.endpoint)
+  handshake = before.flatMap((link) -> link.reading.handshake)
   moved = match after.reading.endpoint {
     Some(to) if endpoint != Some(to) -> [MovedTo(to)],
     None if endpoint != None -> [Forgotten],

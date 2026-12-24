@@ -5,7 +5,6 @@ import Island.Desktop.Helper (HomeNames, Interface, Tunnel, User, Work)
 import Island.Desktop.Peers as Wanted
 import Island.Desktop.Policy
 import Island.Desktop.Server (Outside, Process, System)
-import Island.EdgeFilter
 import Lib.DBus (BusError, DBus)
 import Lib.Firewall (Firewall, FirewallError, Table)
 import Lib.InterfaceName (InterfaceName)
@@ -13,7 +12,6 @@ import Lib.Network (Network, NetworkError)
 import Lib.WireGuard (Change, WireGuard, WireGuardError)
 import Linux.Polkit (Question)
 import Linux.Resolved
-import Std.Array
 import Std.File
 import Std.Int
 import Std.Int32
@@ -36,13 +34,12 @@ a run[Go, Async, r](InterfaceName name, a fn[System, Outside, r]() action) {
       Start(tunnel, running, ...) -> try(() -> _start(name, tunnel, running)),
       Stop(_) -> try(() -> _stop(name)),
       NamesToHome(names) -> _soon(() -> _useHome(names)),
-      NamesToNetwork(index) ->
-        _soon(() -> _bus(() -> DBus.call(Resolved.manager.revertLink, index)))
+      NamesToNetwork(index) -> _soon(() -> _bus(() -> Resolved.manager.revertLink.call(index)))
     },
     Outside.process(number) -> _process(number),
     Outside.confirm(process, user, reason) -> _confirm(process, user, reason),
     Outside.locate(host) -> match Network.resolve(host) {
-      Ok(found) -> Array.get(found, 0),
+      Ok(found) -> found.get(0),
       Err(_) -> None
     }
   }
@@ -58,15 +55,14 @@ a _withKernel[Go, Async, r](a fn[_Kernel, r]() action) {
 Option<Interface> _read[Network, WireGuard, Fail<String>](InterfaceName name) {
   match WireGuard.read(name) {
     Ok(device) -> {
-      there = Foldable.find(_network(Network.interfaces()), (one) -> one.name == name)
-      Functor.map(there, (one) -> Interface(
+      there = _network(Network.interfaces()).find((one) -> one.name == name)
+      there.map((one) -> Interface(
         index = one.index,
-        handshakes =
-          Map.fromArray(Functor.map(device.peers, (peer) -> (peer.publicKey, peer.handshake)))
+        handshakes = Map.fromArray(device.peers.map((peer) -> (peer.publicKey, peer.handshake)))
       ))
     },
     Err(NoSuchInterface(...)) -> None,
-    Err(error) -> fail(WireGuard.errorMessage(error))
+    Err(error) -> fail(error.errorMessage())
   }
 }
 
@@ -78,10 +74,10 @@ _start[_Kernel, Fail<String>](InterfaceName name, Tunnel tunnel, Option<Tunnel> 
     else -> False
   }
   _firewall(Firewall.replace(Table(
-    name = InterfaceName.format(name),
+    name = name.format(),
     interface = name,
-    inbound = [EdgeFilter.inbound(tunnel.edge)],
-    outbound = [EdgeFilter.outbound(tunnel.edge)]
+    inbound = [tunnel.edge.inbound()],
+    outbound = [tunnel.edge.outbound()]
   )))
   if isNew { _network(Network.addWireGuard(name)) }
   match try(() -> _configure(name, tunnel, running)) {
@@ -96,17 +92,17 @@ _start[_Kernel, Fail<String>](InterfaceName name, Tunnel tunnel, Option<Tunnel> 
 _configure[_Kernel, Fail<String>](InterfaceName name, Tunnel tunnel, Option<Tunnel> running) {
   config = tunnel.config
   present = _wireGuard(WireGuard.read(name)).peers
-  peers = Wanted.between(present, Functor.map(running, (old) -> old.config), tunnel)
-  port = Array.filterMap([config.listenPort], (one) -> Functor.map(one, ListenOn))
+  peers = Wanted.between(present, running.map((old) -> old.config), tunnel)
+  port = [config.listenPort].filterMap((one) -> one.map(ListenOn))
   _wireGuard(WireGuard.change(name, [SetPrivateKey(config.privateKey), Peers(peers)] ++ port))
   _network(Network.setAddresses(name, config.addresses))
   _network(Network.bringUp(name))
-  _network(Network.setRoutes(name, Monad.flatMap(config.peers, (peer) -> peer.allowed)))
+  _network(Network.setRoutes(name, config.peers.flatMap((peer) -> peer.allowed)))
 }
 
 _stop[_Kernel, Fail<String>](InterfaceName name) {
   _network(Network.remove(name))
-  _firewall(Firewall.remove(InterfaceName.format(name)))
+  _firewall(Firewall.remove(name.format()))
 }
 
 a _network[Fail<String>](Result<NetworkError, a> result) {
@@ -135,9 +131,9 @@ a _kernelSays[Fail<String>](Result<e, a> result, String fn(e) wordsFor) {
 _useHome[DBus, Fail<String>](HomeNames names) {
   HomeNames(index, resolvers) = names
   with _bus()
-  DBus.call(Resolved.manager.setLinkDNS, (index, Functor.map(resolvers, Resolved.resolver)))
-  DBus.call(Resolved.manager.setLinkDomains, (index, [Resolved.everything]))
-  DBus.call(Resolved.manager.setLinkDefaultRoute, (index, True))
+  Resolved.manager.setLinkDNS.call((index, resolvers.map(Resolved.resolver)))
+  Resolved.manager.setLinkDomains.call((index, [Resolved.everything]))
+  Resolved.manager.setLinkDefaultRoute.call((index, True))
 }
 
 _bus[Fail<String>, r](fn[Fail<BusError>, r]() action) {
@@ -164,17 +160,17 @@ Result<String, ()> _confirm[Async, DBus](Process process, User user, String reas
   match (UInt32.fromInt(process.number), Int32.fromInt(Int.fromUInt32(user.number))) {
     (Some(pid), Some(uid)) -> {
       question = Question(
-        subject = Polkit.process(Polkit.Process(pid, started = process.started, uid)),
+        subject = Polkit.Process(pid, started = process.started, uid).process(),
         action = Policy.action,
         details = Map.fromArray([("reason", reason), ("polkit.message", reason)]),
         interaction = Polkit.withThePerson,
         cancellation = ""
       )
-      ask = () -> try(() -> DBus.call(Polkit.authority.checkAuthorization, question).decision)
+      ask = () -> try(() -> Polkit.authority.checkAuthorization.call(question).decision)
       match Task.timeout(forAnswer, ask) {
         Some(Ok(decision)) if decision.isAuthorized -> Ok(()),
         Some(Ok(_)) -> Err("the owner did not confirm"),
-        Some(Err(error)) -> Err("polkit could not ask: ${DBus.errorMessage(error)}"),
+        Some(Err(error)) -> Err("polkit could not ask: ${error.errorMessage()}"),
         None -> Err("the owner did not confirm in time")
       }
     },
@@ -187,9 +183,9 @@ Result<String, ()> _confirm[Async, DBus](Process process, User user, String reas
 Option<Process> _process[Go](Int number) {
   match try(() -> File.read("/proc/${number}/stat")) {
     Ok(text) -> {
-      rest = getOr(Array.last(String.split(text, ")")), "")
-      started = Monad.flatMap(Array.get(String.words(rest), 19), UInt64.parse)
-      Functor.map(started, (at) -> Process(number, started = at))
+      rest = text.split(")").last().getOr("")
+      started = rest.words().get(19).flatMap(UInt64.parse)
+      started.map((at) -> Process(number, started = at))
     },
     Err(_) -> None
   }

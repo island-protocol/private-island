@@ -3,7 +3,6 @@
 import Island.TestKeys
 import Lib.Bip39 (PhraseError)
 import Lib.Key (Key)
-import Std.Array
 import Std.Int
 import Std.String
 import Std.Test
@@ -11,15 +10,15 @@ import Std.Test
 everySecretHasItsPhrase[Test]() {
   Test.forAll((Byte number) -> {
     secret = TestKeys.sharedKey(Int.fromUInt8(number))
-    phrase = expose(Bip39.format(secret))
-    Test.assertEqual(24, Array.length(String.words(phrase)))
-    shouted = String.toUpper(String.replace(phrase, " ", " \n "))
+    phrase = Bip39.format(secret).expose()
+    Test.assertEqual(24, phrase.words().length())
+    shouted = phrase.replace(" ", " \n ").toUpper()
     Test.assertEqual(Ok(secret), read(shouted))
   })
 }
 
 aWrongPhraseSaysWhatIsWrong[Test]() {
-  abandoned = (Int times) -> String.trim(String.repeat("abandon ", times))
+  abandoned = (Int times) -> "abandon ".repeat(times).trim()
   Test.assertEqual(Err(WrongLength(words = 23)), read(abandoned(23)))
   Test.assertEqual(Err(UnknownWord(word = "wireguard")), read("${abandoned(23)} wireguard"))
   Test.assertEqual(Err(WrongChecksum), read(abandoned(24)))

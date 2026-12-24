@@ -19,7 +19,6 @@ import Lib.LocalSocket (SocketError)
 import Lib.Network (Interface, NetworkError)
 import Linux.DesktopSystem
 import Linux.Sources
-import Std.Array
 import Std.Log (Log)
 import Std.Process
 import Std.Task
@@ -55,7 +54,7 @@ _run[Go, Async, Fail<Trouble>](Config config) {
 _watchNetwork[Go, Async, Log](InterfaceName own, fn[Async](Event) send) {
   _ = runState(None, () -> Sources.forever("network changes", () -> {
     ended = try(() -> Network.watch(Time.seconds(1), (interfaces) -> {
-      others = Array.filter(interfaces, (one) -> one.name != own)
+      others = interfaces.filter((one) -> one.name != own)
       match State.modify((before) -> (before, Some(others))) {
         Some(before) -> send(NetworkChanged(isElsewhere = before != others)),
         None -> ()
@@ -63,7 +62,7 @@ _watchNetwork[Go, Async, Log](InterfaceName own, fn[Async](Event) send) {
     }))
     match ended {
       Ok(()) -> "they ended",
-      Err(error) -> Network.errorMessage(error)
+      Err(error) -> error.errorMessage()
     }
   }))
 }

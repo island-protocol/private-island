@@ -21,24 +21,24 @@ itSaysWhoAndWhere[Test, Go]() {
   Test.assertEqual(Pool(first = TestKeys.ip(10), last = TestKeys.ip(200)), network.pool)
   Test.assertEqual(
     [("phone", Device), ("recovery", Recovery)],
-    Functor.map(network.lockKeys, (key) -> (key.name, key.role))
+    network.lockKeys.map((key) -> (key.name, key.role))
   )
-  Test.assertEqual(["server"], Functor.map(network.machines, (machine) -> machine.name))
+  Test.assertEqual(["server"], network.machines.map((machine) -> machine.name))
   Test.assertEqual(740, network.hub.port)
 }
 
 aMistakeNamesItsField[Test, Go]() {
-  Foldable.forEach(["hubAddress", "edgeKem", "poolLast", "rosterDigest"], (field) -> {
-    mistaken = Map.insert(deployment(), field, JsonString("10.20.0.01"))
+  ["hubAddress", "edgeKem", "poolLast", "rosterDigest"].forEach((field) -> {
+    mistaken = deployment().insert(field, JsonString("10.20.0.01"))
     match read(mistaken) {
       Ok(_) -> unreachable("${field} may hold anything"),
-      Err(error) -> Test.assert(String.contains(Deployment.errorMessage(error), field))
+      Err(error) -> Test.assert(error.errorMessage().contains(field))
     }
   })
 }
 
 whatIsNotSaidHasItsUsualValue[Test, Go]() {
-  short = Map.remove(Map.remove(deployment(), "machines"), "edgeName")
+  short = deployment().remove("machines").remove("edgeName")
   match read(short) {
     Ok(network) -> Test.assertEqual(([], ""), (network.machines, network.edge.name)),
     Err(error) -> unreachable("${error}")
@@ -53,5 +53,5 @@ Map.Map<String, Json> deployment[Go]() {
 }
 
 Result<DeploymentError, Network> read(Map.Map<String, Json> fields) {
-  try(() -> Deployment.parse(Json.encode(JsonObject(fields))))
+  try(() -> Deployment.parse(JsonObject(fields).encode()))
 }

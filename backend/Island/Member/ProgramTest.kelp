@@ -6,7 +6,6 @@ import Island.NetworkTest
 import Island.TestKeys
 import Island.Trouble (Trouble)
 import Lib.Ip
-import Lib.MlKem
 import Lib.WireGuard (WireGuard)
 import Std.File
 import Std.Log (Log)
@@ -17,10 +16,9 @@ import Std.Time (Clock)
 aMachineThatTheNetworkDoesNotNameTakesNoPart[Test, Go, Async]() {
   Test.assertEqual(
     Err(Trouble(words = "this machine's WireGuard key is not among the network's machines")),
-    withNetwork((path) -> Program.machine(
-      Serving(network = path, interface = TestKeys.island, keep = [], limited = []),
-      [still]
-    ))
+    withNetwork((path) ->
+      Serving(network = path, interface = TestKeys.island, keep = [], limited = []).machine([still])
+    )
   )
 }
 
@@ -32,7 +30,7 @@ aFileThatIsNoDescriptorIsSaidToBeNone[Test, Go, Async]() {
   })
   match outcome {
     Err(Trouble(words)) ->
-      Test.assert(String.contains(words, "/network: the network descriptor does not read")),
+      Test.assert(words.contains("/network: the network descriptor does not read")),
     Ok(()) -> Test.assert(False)
   }
 }
@@ -73,7 +71,7 @@ Result<Trouble, ()> withNetwork[Go, Async, r](
   }))
   match outcome {
     Ok(result) -> result,
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -81,7 +79,7 @@ a pretending[Go, Async, r](a fn[WireGuard, Secrets, Clock, Log, r]() action) {
   Time.runClock(() -> match action() {
     WireGuard.read(_) -> Ok(TestIsland.wireGuard(10)),
     WireGuard.change(_, _) -> Ok(()),
-    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.secretFor(key) -> key.encapsulate(),
     Log.write(_, _, _) -> ()
   })
 }

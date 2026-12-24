@@ -4,7 +4,6 @@ import Island.PairMessage
 import Island.TestKeys
 import Island.Wire
 import Lib.MlKem
-import Lib.X25519
 import Std.Bytes
 import Std.Time
 
@@ -36,10 +35,10 @@ anAnswerArrivesWithHomesSignature[Test]() {
 Wire.PairOffer relayed(Offer offer) {
   Wire.PairOffer(
     offer = 5,
-    fromKey = X25519.format(offer.from),
-    kemPublicKey = MlKem.toBytes(offer.kem),
+    fromKey = offer.from.format(),
+    kemPublicKey = offer.kem.toBytes(),
     proof = offer.proof,
-    issuedUnix = Time.toUnix(offer.issued)
+    issuedUnix = offer.issued.toUnix()
   )
 }
 

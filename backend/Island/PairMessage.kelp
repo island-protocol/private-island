@@ -29,7 +29,7 @@ Option<Offer> relayedTo(PublicKey to, Wire.PairOffer offer) {
 
 /// An answer for whoever called. Home signs its answers, nobody else does.
 Wire.PairResponse toResponse(Answer answer, Option<HomeSignature> signature) {
-  HomeSignature(ed25519, mlDsa) = getOr(signature, _unsigned)
+  HomeSignature(ed25519, mlDsa) = signature.getOr(_unsigned)
   Wire.PairResponse(
     kemCiphertext = answer.ciphertext,
     proof = answer.proof,
@@ -40,7 +40,7 @@ Wire.PairResponse toResponse(Answer answer, Option<HomeSignature> signature) {
 
 /// The answer to the offer that the edge relays under this number.
 Wire.AnswerRequest toAnswerRequest(UInt64 number, Answer answer, Option<HomeSignature> signature) {
-  HomeSignature(ed25519, mlDsa) = getOr(signature, _unsigned)
+  HomeSignature(ed25519, mlDsa) = signature.getOr(_unsigned)
   Wire.AnswerRequest(
     offer = number,
     kemCiphertext = answer.ciphertext,

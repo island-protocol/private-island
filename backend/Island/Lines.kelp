@@ -3,5 +3,5 @@
 import Std.String
 
 String format(Array<String> lines) {
-  String.join(Functor.map(lines, (line) -> "${line}\n"), "")
+  String.join(lines.map((line) -> "${line}\n"), "")
 }

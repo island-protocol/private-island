@@ -14,10 +14,7 @@ import Island.Home.Rosters
 import Island.Home.Served (HomeMethod)
 import Island.Home.TheEdge
 import Island.Links
-import Island.Methods
 import Island.Serving (Event)
-import Island.Streams
-import Lib.Rpc
 import Lib.WireGuard (Device)
 import Std.Log (Log)
 import Std.Time (Instant)
@@ -45,8 +42,8 @@ Turn start = Turn((now) -> {
 /// everything that waits for a moment is looked at then.
 Turn looked(Device device, Option<LogDrain> drain) {
   Turn((now) -> {
-    readings = Functor.map(device.peers, Links.readingOf)
-    (transitions, links) = Links.read(State.get().links, now, readings)
+    readings = device.peers.map(Links.readingOf)
+    (transitions, links) = State.get().links.read(now, readings)
     State.update((home) -> Home(...home, links, port = device.listenPort, drain))
     Pairing.settle(now)
     Dialling.goOn(now)
@@ -59,18 +56,15 @@ _follow[Deciding, Callers](Event<Turn, HomeMethod> event, Instant now) {
     Called(ticket, origin = Network(from, ...) as origin, method, request) -> {
       caller = Identity.identify(State.get(), from)
       call = Call(ticket, caller, now)
-      refusal = Methods.answer(method, call, Identity.standingOf(caller), request)
-      Foldable.forEach(refusal, (error) -> Log.info(
-        "${Methods.nameOf(method)} from ${Calls.nameOf(origin)}, refused: " ++
-          Rpc.errorMessage(error),
+      refusal = method.serve(call, caller.standingOf(), request)
+      refusal.forEach((error) -> Log.info(
+        "${method.nameOf()} from ${origin.nameOf()}, refused: " ++ error.errorMessage(),
         []
       ))
     },
     Called(...) -> unreachable("home serves no socket of its own"),
-    Taken(ticket) ->
-      State.update((home) -> Home(...home, watchers = Streams.taken(home.watchers, ticket))),
-    Left(ticket) ->
-      State.update((home) -> Home(...home, watchers = Streams.left(home.watchers, ticket))),
+    Taken(ticket) -> State.update((home) -> Home(...home, watchers = home.watchers.taken(ticket))),
+    Left(ticket) -> State.update((home) -> Home(...home, watchers = home.watchers.left(ticket))),
     Happened(Turn(take)) -> take(now)
   }
   PublicAddress.look(now)

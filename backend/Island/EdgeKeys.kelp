@@ -55,8 +55,8 @@ EdgeKeys start(Key base, Key key, Array<Key> fallbacks, Instant now) {
   Bool hasNews,
   Instant now
 ) {
-  proven = _proven(keys, handshake, now)
-  isDue = Links.isFresh(handshake, now) && Time.add(keys.asked, every) <= now
+  proven = keys._proven(handshake, now)
+  isDue = Links.isFresh(handshake, now) && keys.asked.add(every) <= now
   match proven.rotation {
     None if isDue -> (Some(NewKey), EdgeKeys(...proven, asked = now, rotation = Some(Asked))),
     Some(Unconfirmed(agreed)) if hasNews || agreed.deadline <= now -> (
@@ -72,7 +72,7 @@ EdgeKeys start(Key base, Key key, Array<Key> fallbacks, Instant now) {
   match keys.rotation {
     Some(Asked) -> {
       next = EdgeLink.rotated(keys.base, secret)
-      agreement = Agreed(number, key = next, deadline = Time.add(now, patience))
+      agreement = Agreed(number, key = next, deadline = now.add(patience))
       (Some(Confirmation(number)), EdgeKeys(...keys, rotation = Some(Confirming(agreement))))
     },
     else -> (None, keys)
@@ -82,7 +82,7 @@ EdgeKeys start(Key base, Key key, Array<Key> fallbacks, Instant now) {
 /// The edge uses the new key, and so does this end.
 EdgeKeys confirmed(EdgeKeys keys, Instant now) {
   match keys.rotation {
-    Some(Confirming(agreed)) -> _on(keys, agreed.key, [], now),
+    Some(Confirming(agreed)) -> keys._on(agreed.key, [], now),
     else -> keys
   }
 }
@@ -95,7 +95,7 @@ EdgeKeys refused(EdgeKeys keys) {
 /// Nobody answered the confirmation.
 EdgeKeys unanswered(EdgeKeys keys, Instant now) {
   match keys.rotation {
-    Some(Confirming(agreed)) if agreed.deadline <= now -> _on(keys, agreed.key, [keys.key], now),
+    Some(Confirming(agreed)) if agreed.deadline <= now -> keys._on(agreed.key, [keys.key], now),
     Some(Confirming(agreed)) -> EdgeKeys(...keys, rotation = Some(Unconfirmed(agreed))),
     else -> keys
   }
@@ -103,7 +103,7 @@ EdgeKeys unanswered(EdgeKeys keys, Instant now) {
 
 /// The edge put the link back on its base.
 EdgeKeys onBase(EdgeKeys keys, Instant now) {
-  _on(keys, keys.base, [], now)
+  keys._on(keys.base, [], now)
 }
 
 /// Every key that the edge may be on, the likeliest first: what to keep for the next start.
@@ -122,21 +122,19 @@ EdgeKeys _on(EdgeKeys keys, Key key, Array<Key> fallbacks, Instant now) {
 // A handshake on the key in use proves it. Without one the next key gets its turn, and this one goes
 // to the end.
 EdgeKeys _proven(EdgeKeys keys, Option<Instant> handshake, Instant now) {
-  isProven = Foldable.any(handshake, (at) -> at > keys.since)
-  isOver = Time.add(keys.since, Links.silence) <= now && !Links.isFresh(handshake, now)
-  others = Array.filter(_distinct(keys.fallbacks ++ [keys.base]), (key) -> key != keys.key)
+  isProven = handshake.any((at) -> at > keys.since)
+  isOver = keys.since.add(Links.silence) <= now && !Links.isFresh(handshake, now)
+  others = _distinct(keys.fallbacks ++ [keys.base]).filter((key) -> key != keys.key)
   if isProven && !isOver {
     EdgeKeys(...keys, fallbacks = [])
   } else {
     match others {
-      [next, ...rest] if isOver -> _on(keys, next, rest ++ [keys.key], now),
+      [next, ...rest] if isOver -> keys._on(next, rest ++ [keys.key], now),
       else -> keys
     }
   }
 }
 
 Array<Key> _distinct(Array<Key> keys) {
-  Foldable.fold(keys, [], (kept, key) ->
-    if Array.contains(kept, key) { kept } else { kept ++ [key] }
-  )
+  keys.fold([], (kept, key) -> if kept.contains(key) { kept } else { kept ++ [key] })
 }

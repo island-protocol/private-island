@@ -13,7 +13,6 @@ import Lib.Protobuf
 import Lib.Rpc (Address, RpcError, Status)
 import Lib.Rpc.Client (Destination, Security, Target)
 import Lib.Sealing
-import Lib.X25519
 import Std.Array
 import Std.Bytes
 import Std.File (FileError)
@@ -29,7 +28,7 @@ aBatchReachesTheStoreUnderItsSendersName[Test, Go, Async]() {
   (outcome, pushed) = shipped("${sender.publicKey} laptop\n", Http.Okay)
   Test.assertEqual(Ok(Wire.ShipResponse), outcome)
   // The store reads the time in nanoseconds.
-  line = ("1795723140000000000", "2026-11-26T19:59:00Z tunnel follow: the tunnel is up")
+  line = ["1795723140000000000", "2026-11-26T19:59:00Z tunnel follow: the tunnel is up"]
   stream = Stream(labels = Labels(job = "island-devices", device = "laptop"), values = [line])
   Test.assertEqual([Json.encode(Push(streams = [stream]))], pushed)
 }
@@ -73,20 +72,20 @@ aBatchComesOverTheNetwork[Test, Go, Async]() {
       () -> unreachable("the drain stopped: ${try(() -> LogDrain.run("${folder}/drain.json"))}"),
       () -> {
         TestServer.waitFor(target)
-        try(() -> Client.connect(target, (connection) ->
-          Client.call(connection, Wire.logsShip, sealedFor(keys), Client.usual)
+        try(() -> target.connect((connection) ->
+          connection.call(Wire.logsShip, sealedFor(keys), Client.usual)
         ))
       }
     ))
   }))
   match done {
     Ok((outcome, pushed)) ->
-      Test.assertEqual((Ok(Wire.ShipResponse), 1), (outcome, Array.length(pushed))),
-    Err(error) -> unreachable(File.errorMessage(error))
+      Test.assertEqual((Ok(Wire.ShipResponse), 1), (outcome, pushed.length())),
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
-Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), name = "laptop")
+Sender sender = Sender(publicKey = TestKeys.privateKey(10).publicOf(), name = "laptop")
 
 // Ships one line to a drain that knows these members, whose store answers with this status.
 (Result<RpcError, Wire.ShipResponse>, Array<String>) shipped[Go, Async](
@@ -103,11 +102,11 @@ Sender sender = Sender(publicKey = X25519.publicOf(TestKeys.privateKey(10)), nam
       members = "${folder}/members",
       loki = Url.http("store.example", ["push"])
     )
-    storing(status, () -> try(() -> LogDrain.take(config, keys, sealedFor(keys))))
+    storing(status, () -> try(() -> config.take(keys, sealedFor(keys))))
   }))
   match done {
     Ok(result) -> result,
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -122,8 +121,8 @@ Keys loaded[Go](String folder) {
 (a, Array<String>) storing[r](Http.Status status, a fn[Http, Clock, Log, r]() action) {
   runState([], () -> match action() {
     Http.send(asked, _) -> {
-      State.update((all) -> all ++ [getOr(Http.toText(asked.content), "")])
-      Ok(Http.answer(status, Http.nothing))
+      State.update((all) -> all ++ [Http.toText(asked.content).getOr("")])
+      Ok(status.answer(Http.nothing))
     },
     Clock.now() -> TestKeys.found(Time.parse("2026-11-26T20:00:00Z")),
     Clock.sleep(_) -> (),
@@ -132,9 +131,9 @@ Keys loaded[Go](String folder) {
 }
 
 Wire.ShipRequest sealedFor[Go](Keys keys) {
-  Encapsulated(secret = agreed, ciphertext) = MlKem.encapsulate(MlKem.publicOf(keys.kem))
-  drain = X25519.publicOf(keys.x25519)
-  own = TestKeys.found(X25519.agree(TestKeys.privateKey(10), drain))
+  Encapsulated(secret = agreed, ciphertext) = keys.kem.publicOf().encapsulate()
+  drain = keys.x25519.publicOf()
+  own = TestKeys.found(TestKeys.privateKey(10).agree(drain))
   batch = Wire.LogBatch(lines = ["2026-11-26T19:59:00Z tunnel follow: the tunnel is up"])
   sealed =
     Sealed.seal([agreed, own], Logs(sender.publicKey), Sealing.random(), Protobuf.encode(batch))

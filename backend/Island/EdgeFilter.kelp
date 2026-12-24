@@ -12,11 +12,11 @@ type EdgeService(Ip address, UInt16 port)
 
 /// Reads `10.20.0.3` and `10.20.0.3:7500`. Without a port it is the usual one, 7400.
 Option<EdgeService> parse(String text) {
-  named = if String.contains(text, ":") { text } else { "${text}:${usualPort}" }
+  named = if text.contains(":") { text } else { "${text}:${usualPort}" }
   destination = Destination.parse(named)
-  match Monad.flatMap(destination, (one) -> Ip.parse(one.host)) {
-    Some(address) if Ip.isV4(address) && Ip.format(address) != "0.0.0.0" ->
-      Functor.map(destination, (one) -> EdgeService(address, port = one.port)),
+  match destination.flatMap((one) -> Ip.parse(one.host)) {
+    Some(address) if address.isV4() && address.format() != "0.0.0.0" ->
+      destination.map((one) -> EdgeService(address, port = one.port)),
     else -> None
   }
 }
@@ -26,18 +26,18 @@ UInt16 usualPort = 7400
 /// For packets from the edge: only what its two services answer.
 Rule inbound(EdgeService edge) {
   Rule(
-    of = From(Ip.alone(edge.address)),
-    only = Every([Tcp, _anyOf(edge, FromPort), Not(PacketRules.opening)])
+    of = From(edge.address.alone()),
+    only = Every([Tcp, edge._anyOf(FromPort), Not(PacketRules.opening)])
   )
 }
 
 /// For packets to the edge: only to its two services.
 Rule outbound(EdgeService edge) {
-  Rule(of = To(Ip.alone(edge.address)), only = Every([Tcp, _anyOf(edge, ToPort)]))
+  Rule(of = To(edge.address.alone()), only = Every([Tcp, edge._anyOf(ToPort)]))
 }
 
 Packets _anyOf(EdgeService edge, Packets fn(UInt16) withPort) {
-  Either(Functor.map([edge.port, _sshPort], withPort))
+  Either([edge.port, _sshPort].map(withPort))
 }
 
 UInt16 _sshPort = 22

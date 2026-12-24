@@ -13,14 +13,14 @@ aLivingLinkGetsANewKeyEveryTwoMinutes[Test]() {
 
 aNewKeyIsUsedOnceTheEdgeConfirmedIt[Test]() {
   Test.assert(agreed.key == base)
-  Test.assert(EdgeKeys.confirmed(agreed, at(122)).key == next)
-  Test.assert(EdgeKeys.refused(agreed).key == base)
+  Test.assert(agreed.confirmed(at(122)).key == next)
+  Test.assert(agreed.refused().key == base)
 }
 
 anUnansweredConfirmationIsAskedAgainOnNewsAndAtTheDeadline[Test]() {
-  waiting = EdgeKeys.unanswered(agreed, at(130))
+  waiting = agreed.unanswered(at(130))
   look = (Bool hasNews, Int second) -> {
-    (request, _) = EdgeKeys.look(waiting, every, Some(at(100)), hasNews, at(second))
+    (request, _) = waiting.look(every, Some(at(100)), hasNews, at(second))
     request
   }
   Test.assertEqual(
@@ -30,7 +30,7 @@ anUnansweredConfirmationIsAskedAgainOnNewsAndAtTheDeadline[Test]() {
 }
 
 afterTheDeadlineTheNewKeyIsUsedAndTheOldOneKept[Test]() {
-  keys = EdgeKeys.unanswered(agreed, at(181))
+  keys = agreed.unanswered(at(181))
   Test.assert(keys.key == next && keys.fallbacks == [base])
 }
 
@@ -38,7 +38,7 @@ aSilentLinkIsTriedOnEveryKeyTheEdgeMayBeOn[Test]() {
   other = TestKeys.sharedKey(9)
   keys = EdgeKeys.start(base, next, [other], at(0))
   silent = (EdgeKeys before, Int second) -> {
-    (_, after) = EdgeKeys.look(before, every, None, False, at(second))
+    (_, after) = before.look(every, None, False, at(second))
     after
   }
   Test.assert(silent(keys, 179).key == next)
@@ -49,14 +49,14 @@ aSilentLinkIsTriedOnEveryKeyTheEdgeMayBeOn[Test]() {
 }
 
 aHandshakeProvesTheKeyInUse[Test]() {
-  keys = EdgeKeys.unanswered(agreed, at(181))
-  (_, proven) = EdgeKeys.look(keys, every, Some(at(182)), True, at(183))
+  keys = agreed.unanswered(at(181))
+  (_, proven) = keys.look(every, Some(at(182)), True, at(183))
   Test.assert(proven.key == next && proven.fallbacks == [])
 }
 
 whatTheEdgeMayBeOnIsKeptBeforeItConfirms[Test]() {
-  Test.assert(EdgeKeys.possible(agreed) == [next, base])
-  Test.assert(EdgeKeys.possible(EdgeKeys.confirmed(agreed, at(122))) == [next])
+  Test.assert(agreed.possible() == [next, base])
+  Test.assert(agreed.confirmed(at(122)).possible() == [next])
 }
 
 Key base = TestKeys.sharedKey(1)
@@ -69,16 +69,15 @@ EdgeKeys onBase = EdgeKeys.start(base, base, [], at(0))
 
 // The edge agreed a new key at 121 s.
 EdgeKeys agreed = {
-  (_, waiting) = EdgeKeys.look(onBase, every, Some(at(100)), False, at(120))
-  (_, keys) = EdgeKeys.agreed(waiting, 7, secret, at(121))
+  (_, waiting) = onBase.look(every, Some(at(100)), False, at(120))
+  (_, keys) = waiting.agreed(7, secret, at(121))
   keys
 }
 
 Duration every = Time.minutes(2)
 
 Option<Request> asked(EdgeKeys keys, Option<Int> handshake, Int second) {
-  (request, _) =
-    EdgeKeys.look(keys, every, Functor.map(handshake, (one) -> at(one)), False, at(second))
+  (request, _) = keys.look(every, handshake.map((one) -> at(one)), False, at(second))
   request
 }
 

@@ -17,7 +17,7 @@ type Token(Bytes)
 
 /// `None` when there is no text.
 Option<Code> parse(String text) {
-  if String.isEmpty(text) { None } else { Some(Code(text)) }
+  if text.isEmpty() { None } else { Some(Code(text)) }
 }
 
 String format(Code code) {
@@ -26,7 +26,7 @@ String format(Code code) {
 
 /// It stands in an invitation, which is a query. It is no text for anything else.
 instance QueryValue<Code> {
-  texts(code) { [format(code)] },
+  texts(code) { [code.format()] },
   value(texts) {
     match texts {
       [only] -> parse(only),
@@ -36,7 +36,7 @@ instance QueryValue<Code> {
 }
 
 Code random[Go]() {
-  Code(text = Hex.encode(Bytes.slice(expose(Key.toBytes(Key.random())), 0, 24)))
+  Code(text = Hex.encode(Key.random().toBytes().expose().slice(0, 24)))
 }
 
 Token tokenOf(Code code) {

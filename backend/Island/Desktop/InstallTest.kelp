@@ -2,11 +2,9 @@
 
 import Island.Desktop.Install
 import Island.Desktop.Policy
-import Std.Array
-import Std.String
 
 theHelperMayChangeTheNetworkAndNothingElse[Test]() {
-  lines = String.lines(Install.unitText("/usr/local/bin/island"))
+  lines = Install.unitText("/usr/local/bin/island").lines()
   Foldable.forEach(
     [
       "ExecStart=/usr/local/bin/island tunneld run --group island",
@@ -21,20 +19,20 @@ theHelperMayChangeTheNetworkAndNothingElse[Test]() {
       "StateDirectory=island-tunnel",
       "StateDirectoryMode=0700"
     ],
-    (line) -> Test.assertEqual((line, True), (line, Array.contains(lines, line)))
+    (line) -> Test.assertEqual((line, True), (line, lines.contains(line)))
   )
 }
 
 theHelperSeesTheProcessesThatAsk[Test]() {
-  Test.assert(!String.contains(Install.unitText("/usr/local/bin/island"), "ProtectProc"))
+  Test.assert(!Install.unitText("/usr/local/bin/island").contains("ProtectProc"))
 }
 
 // `auth_self` is the user's own password. Nothing is remembered, or a second change would be signed
 // without a question.
 everySignatureAsksItsOwnUser[Test]() {
-  Foldable.forEach(["allow_any", "allow_inactive", "allow_active"], (who) ->
-    Test.assert(String.contains(Policy.text, "<${who}>auth_self</${who}>"))
+  ["allow_any", "allow_inactive", "allow_active"].forEach((who) ->
+    Test.assert(Policy.text.contains("<${who}>auth_self</${who}>"))
   )
-  Test.assert(!String.contains(Policy.text, "keep"))
-  Test.assert(String.contains(Policy.text, "<message>$(reason)</message>"))
+  Test.assert(!Policy.text.contains("keep"))
+  Test.assert(Policy.text.contains("<message>$(reason)</message>"))
 }

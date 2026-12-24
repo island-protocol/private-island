@@ -87,11 +87,9 @@ Config load[Go, Async, Fail<ConfigError>](String path) {
     (Some(certificate), Some(key)) -> Some((certificate, key)),
     else -> None
   }
-  Foldable.forEach(tls, ((certificateFile, keyFile)) ->
-    _ensureCertificate(certificateFile, keyFile)
-  )
+  tls.forEach(((certificateFile, keyFile)) -> _ensureCertificate(certificateFile, keyFile))
   Config(
-    settings = _settings(written),
+    settings = written._settings(),
     interface = written.interface,
     tunnel = written.tunnel,
     devices = _listen(tls, written.edge.address, written.listen),
@@ -105,8 +103,8 @@ Config load[Go, Async, Fail<ConfigError>](String path) {
 
 String errorMessage(ConfigError error) {
   match error {
-    Unreadable(reason) -> File.errorMessage(reason),
-    NotJson(reason) -> "the configuration does not read: ${Json.errorMessage(reason)}",
+    Unreadable(reason) -> reason.errorMessage(),
+    NotJson(reason) -> "the configuration does not read: ${reason.errorMessage()}",
     NoKey(path) -> "${path} does not hold the key it should"
   }
 }
@@ -115,14 +113,14 @@ Settings _settings[Go, Fail<ConfigError>](Written written) {
   fixed = [written.hub, written.edge] ++ written.machines
   policy = Policy(
     pool = written.pool,
-    reservedKeys = Set.fromArray(Functor.map(fixed, (machine) -> machine.publicKey)),
-    reservedAddresses = Set.fromArray(Functor.map(fixed, (machine) -> machine.address)),
-    floor = getOr(written.minRosterVersion, 0)
+    reservedKeys = Set.fromArray(fixed.map((machine) -> machine.publicKey)),
+    reservedAddresses = Set.fromArray(fixed.map((machine) -> machine.address)),
+    floor = written.minRosterVersion.getOr(0)
   )
   Settings(
     hubKey = written.hub.publicKey,
     hubAddress = written.hub.address,
-    hubBase = Functor.map(written.hubKeyFile, _sharedKey),
+    hubBase = written.hubKeyFile.map(_sharedKey),
     kem = kemKey(written.enrolmentKem),
     edgeKey = written.edge.publicKey,
     edgeAddress = written.edge.address,
@@ -132,7 +130,7 @@ Settings _settings[Go, Fail<ConfigError>](Written written) {
     prefix = written.prefix,
     dns = written.dns,
     trust = Trust(policy, genesis = written.lockKeys, pinned = written.rosterDigest),
-    limited = getOr(written.limited, Empty.empty())
+    limited = written.limited.getOr(Empty.empty())
   )
 }
 
@@ -146,7 +144,7 @@ Listen _listen(Option<(String, String)> tls, Ip ip, UInt16 port) {
 
 Key _sharedKey[Go, Fail<ConfigError>](String path) {
   text = mapError(Unreadable, () -> File.read(path))
-  orFail(Key.parse(secret(String.trim(text))), NoKey(path))
+  Key.parse(secret(text.trim())).orFail(NoKey(path))
 }
 
 /// The key in the folder that enrolment is sealed to. It is made when it is missing.
@@ -156,12 +154,12 @@ StoredKey kemKey[Go, Fail<ConfigError>](String folder) {
     if File.info(path) == None {
       made = MlKem.stored()
       File.createPrivateFolder(folder)
-      File.writePrivate(path, expose(MlKem.storedToBytes(made)))
-      File.writeBytes("${folder}/kem.pub", MlKem.toBytes(MlKem.publicOf(made)))
+      File.writePrivate(path, made.storedToBytes().expose())
+      File.writeBytes("${folder}/kem.pub", made.publicOf().toBytes())
     }
     File.readBytes(path)
   })
-  orFail(MlKem.parseStored(secret(bytes)), NoKey(path))
+  MlKem.parseStored(secret(bytes)).orFail(NoKey(path))
 }
 
 // Devices pin the certificate itself, so it says nothing of value and is good for ten years. Its
@@ -172,17 +170,17 @@ _ensureCertificate[Go, Async, Fail<ConfigError>](String certificateFile, String 
       now = Time.runClock(() -> Clock.now())
       Identity(certificate, privateKey) =
         Certificate.selfSigned("island", now, Time.hours(24 * 3650))
-      File.writePrivate(keyFile, Bytes.fromString(expose(privateKey)))
-      File.write(certificateFile, Certificate.format(certificate))
+      File.writePrivate(keyFile, Bytes.fromString(privateKey.expose()))
+      File.write(certificateFile, certificate.format())
     }
     File.read(certificateFile)
   })
-  certificate = orFail(Certificate.parse(pem), NoKey(path = certificateFile))
-  digest = String.toUpper(Hex.encode(Hash.sha256(Certificate.toDer(certificate))))
-  name = getOr(String.stripSuffix(certificateFile, ".crt"), certificateFile)
+  certificate = Certificate.parse(pem).orFail(NoKey(path = certificateFile))
+  digest = Hex.encode(Hash.sha256(certificate.toDer())).toUpper()
+  name = certificateFile.stripSuffix(".crt").getOr(certificateFile)
   mapError(Unreadable, () -> File.write("${name}.sha256", "${digest}\n"))
 }
 
 Bool _isMissing[Go, Fail<FileError>](String path) {
-  Foldable.all(File.info(path), (found) -> found.size == 0)
+  File.info(path).all((found) -> found.size == 0)
 }

@@ -4,13 +4,11 @@
 import Island.Home.Beside (Deciding, Outside, Secrets)
 import Island.Home.Home (Duty, Home, PairKeys, Trial)
 import Island.HomeSignature (HomeSignature)
-import Island.Links
 import Island.Pair (Answer, Offer)
 import Island.PairMessage
 import Island.Wire
 import Lib.Hash
 import Lib.MlKem (Encapsulated)
-import Lib.Rpc
 import Lib.X25519 (PublicKey)
 import Std.Array
 import Std.Log (Log)
@@ -37,14 +35,14 @@ Option<(Answer, HomeSignature)> answer[State<Home>, Secrets, Log](
 ) {
   home = State.get()
   Offer(from, kem, issued, ...) = offer
-  digest = Hash.sha256(MlKem.toBytes(kem))
-  match (Map.get(home.pairs, from), Pair.proofKey(home.settings.privateKey, from)) {
-    (Some(_), _) if Map.contains(home.answered, digest) -> None,
-    (Some(keys), Some(proofKey)) if Pair.isAcceptable(offer, proofKey, now) -> {
+  digest = Hash.sha256(kem.toBytes())
+  match (home.pairs.get(from), Pair.proofKey(home.settings.privateKey, from)) {
+    (Some(_), _) if home.answered.contains(digest) -> None,
+    (Some(keys), Some(proofKey)) if offer.isAcceptable(proofKey, now) -> {
       Encapsulated(secret, ciphertext) = Secrets.secretFor(kem)
       fallback = match keys.trial {
         Some(trial) -> trial.fallback,
-        None -> getOr(keys.proven, keys.current)
+        None -> keys.proven.getOr(keys.current)
       }
       _put(
         from,
@@ -54,13 +52,13 @@ Option<(Answer, HomeSignature)> answer[State<Home>, Secrets, Log](
           trial = Some(Trial(fallback, since = now, isRestarted = way == ThroughTheEdge))
         )
       )
-      State.update((before) -> Home(...before, answered = Map.insert(home.answered, digest, now)))
+      State.update((before) -> Home(...before, answered = home.answered.insert(digest, now)))
       Log.info("paired with ${from}", [])
-      signature = Secrets.sign(Pair.answerBytes(offer, ciphertext))
-      Some((Pair.answer(offer, proofKey, ciphertext), signature))
+      signature = Secrets.sign(offer.answerBytes(ciphertext))
+      Some((offer.answer(proofKey, ciphertext), signature))
     },
     (Some(_), _) -> {
-      age = Time.toMilliseconds(Time.elapsed(issued, now)) / 1000
+      age = issued.elapsed(now).toMilliseconds() / 1000
       Log.warning("a pair offer from ${from} was refused: made ${age} s ago", [])
       None
     },
@@ -73,20 +71,19 @@ Option<(Answer, HomeSignature)> answer[State<Home>, Secrets, Log](
 answerRelayed[Deciding](Wire.PairOffer relayed, Instant now) {
   home = State.get()
   offer = PairMessage.relayedTo(home.settings.publicKey, relayed)
-  answered = Monad.flatMap(offer, (one) ->
-    Functor.map(answer(one, ThroughTheEdge, now), (given) -> (one.from, given))
-  )
-  Foldable.forEach(answered, ((member, (given, signature))) -> {
+  answered =
+    offer.flatMap((one) -> answer(one, ThroughTheEdge, now).map((given) -> (one.from, given)))
+  answered.forEach(((member, (given, signature))) -> {
     request = PairMessage.toAnswerRequest(relayed.offer, given, Some(signature))
-    before = Map.get(home.pairs, member)
-    after = Map.get(State.get().pairs, member)
+    before = home.pairs.get(member)
+    after = State.get().pairs.get(member)
     Beside.begin(
       Answering(relayed.offer),
       () -> Outside.answer(request),
       (outcome, _) -> match (outcome, before) {
         (Err(error), Some(keys)) -> {
-          Log.info("a pair offer was not answered: ${Rpc.errorMessage(error)}", [])
-          if Map.get(State.get().pairs, member) == after { _put(member, keys) }
+          Log.info("a pair offer was not answered: ${error.errorMessage()}", [])
+          if State.get().pairs.get(member) == after { _put(member, keys) }
         },
         else -> ()
       }
@@ -97,13 +94,15 @@ answerRelayed[Deciding](Wire.PairOffer relayed, Instant now) {
 /// Notes when the kernel had the keys that are new since `before`. No member hears of its key before
 /// that, and a handshake that was still made on the old one is earlier.
 Home placed(Home before, Home after, Instant now) {
-  pairs = Functor.map(Map.toArray(after.pairs), ((member, keys)) -> {
-    old = Functor.map(Map.get(before.pairs, member), (pair) -> pair.current)
-    trial = Functor.map(keys.trial, (one) ->
-      if old == Some(keys.current) { one } else { Trial(...one, since = now) }
-    )
-    (member, PairKeys(...keys, trial))
-  })
+  pairs = after.pairs
+    .toArray()
+    .map(((member, keys)) -> {
+      old = before.pairs.get(member).map((pair) -> pair.current)
+      trial = keys.trial.map((one) ->
+        if old == Some(keys.current) { one } else { Trial(...one, since = now) }
+      )
+      (member, PairKeys(...keys, trial))
+    })
   Home(...after, pairs = Map.fromArray(pairs))
 }
 
@@ -112,27 +111,26 @@ Home placed(Home before, Home after, Instant now) {
 /// from then.
 settle[State<Home>, Log](Instant now) {
   home = State.get()
-  Foldable.forEach(Map.toArray(home.pairs), ((member, keys)) ->
-    Foldable.forEach(keys.trial, (trial) -> {
-      handshake =
-        Monad.flatMap(Links.readingWith(home.links, member), (reading) -> reading.handshake)
+  home.pairs
+    .toArray()
+    .forEach(((member, keys)) -> keys.trial.forEach((trial) -> {
+      handshake = home.links.readingWith(member).flatMap((reading) -> reading.handshake)
       if handshake > Some(trial.since) {
         _put(member, PairKeys(...keys, proven = Some(keys.current), trial = None))
-      } else if Time.add(Ord.max(trial.since, home.started), patience) < now {
+      } else if trial.since.max(home.started).add(patience) < now {
         _put(member, PairKeys(...keys, current = trial.fallback, trial = None))
         Log.warning(
           "no handshake followed the new key with ${member}; back to the last one that worked",
           []
         )
       }
-    })
-  )
+    }))
   // An offer this old is refused for its age.
   State.update((before) ->
-    Home(...before, answered = Map.filter(before.answered, (_, at) -> Time.add(at, patience) > now))
+    Home(...before, answered = before.answered.filter((_, at) -> at.add(patience) > now))
   )
 }
 
 _put[State<Home>](PublicKey member, PairKeys keys) {
-  State.update((home) -> Home(...home, pairs = Map.insert(home.pairs, member, keys)))
+  State.update((home) -> Home(...home, pairs = home.pairs.insert(member, keys)))
 }

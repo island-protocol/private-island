@@ -27,7 +27,7 @@ aMemberNeverTakesAMachinesName[Test]() {
     [machine(2, "server")],
     [TestKeys.member(20, "SERVER"), TestKeys.member(21, "phone")]
   )
-  named = Functor.map(holders, (holder) -> (Name.formatLabel(holder.name), holder.standing))
+  named = holders.map((holder) -> (holder.name.formatLabel(), holder.standing))
   Test.assertEqual([("server", Machine), ("phone", Device)], named)
 }
 
@@ -45,7 +45,7 @@ leavingOrBeingRenamedRevokes[Test]() {
 
 aCertificateIsRenewedAtHalfItsLife[Test]() {
   (validFrom, validUntil) = SshIdentity.validity(day(0))
-  Test.assertEqual((Time.add(day(0), Time.minutes(-5)), day(7)), (validFrom, validUntil))
+  Test.assertEqual((day(0).add(Time.minutes(-5)), day(7)), (validFrom, validUntil))
   held = Certificate(
     key = sshKey,
     serial = 1,
@@ -56,7 +56,7 @@ aCertificateIsRenewedAtHalfItsLife[Test]() {
     validUntil,
     authority = sshKey
   )
-  due = Array.filter([day(0), day(3), day(4), day(8)], (now) -> SshIdentity.isDue(held, now))
+  due = [day(0), day(3), day(4), day(8)].filter((now) -> SshIdentity.isDue(held, now))
   Test.assertEqual([day(4), day(8)], due)
 }
 
@@ -73,13 +73,13 @@ Issued issued(UInt64 serial, Member member, Instant validUntil) {
     serial,
     holder = member.publicKey,
     kind = User,
-    principals = [Name.formatLabel(Name.labelOf(member.name))],
+    principals = [member.name.labelOf().formatLabel()],
     validUntil
   )
 }
 
 Array<Option<Array<String>>> principals(Array<Holder> holders, Kind kind) {
-  Functor.map(holders, (holder) -> SshIdentity.principals(holder, kind, "island"))
+  holders.map((holder) -> holder.principals(kind, "island"))
 }
 
 Instant day(Int number) {

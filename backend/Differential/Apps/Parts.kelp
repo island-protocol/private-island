@@ -42,14 +42,14 @@ library[Go, Async](fn[Parts, Go, Async]() serve) {
         clientPort,
         text = Empty.empty()
       ),
-      Go.toBytes(answer)
+      answer.toBytes()
     )),
     Parts.answer(port, text) -> Go.fromBytes(getOr(
       Resolver.answer(Question(
         diversion = onThisMachine(0, port),
         client = 0,
         clientPort = 0,
-        text = Go.toBytes(text)
+        text = text.toBytes()
       )),
       Empty.empty()
     )),
@@ -58,7 +58,7 @@ library[Go, Async](fn[Parts, Go, Async]() serve) {
       None -> (0, 0)
     },
     Parts.servers(resolver, servers) -> match Resolver.parse(resolver, servers) {
-      Some(read) -> (String.join(Functor.map(read.servers, (server) -> "${server}"), " "), True),
+      Some(read) -> (String.join(read.servers.map((server) -> "${server}"), " "), True),
       None -> ("", False)
     },
     Parts.guard(resolver, port, device) -> {

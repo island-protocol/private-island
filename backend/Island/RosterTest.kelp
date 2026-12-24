@@ -1,7 +1,6 @@
 /// What a roster may say, as the protocol's SPEC.md states it under "Lockdown".
 
 import Island.LockKey (Role)
-import Island.Name
 import Island.Pool (Pool)
 import Island.Roster (Member, Policy, Roster, RosterError)
 import Island.TestKeys
@@ -12,16 +11,15 @@ aRosterThatKeepsTheRulesIsAccepted[Test]() {
 }
 
 versionsGoUpByOne[Test]() {
-  outcomes = Functor.map([1, 2, 3, 4], (version) -> checked(Roster(...roster, version)))
+  outcomes = [1, 2, 3, 4].map((version) -> checked(Roster(...roster, version)))
   wrong = (UInt64 version) -> Err(WrongVersion(version))
   Test.assertEqual([wrong(1), Ok(()), wrong(3), wrong(4)], outcomes)
 }
 
 theFirstRosterMayHaveAnyVersionFromTheFloorOn[Test]() {
   floored = Policy(...policy, floor = 5)
-  outcomes = Functor.map([0, 4, 5, 9], (version) ->
-    try(() -> Roster.check(floored, None, Roster(...roster, version)))
-  )
+  outcomes =
+    [0, 4, 5, 9].map((version) -> try(() -> floored.check(None, Roster(...roster, version))))
   wrong = (UInt64 version) -> Err(WrongVersion(version))
   Test.assertEqual([wrong(0), wrong(4), Ok(()), Ok(())], outcomes)
 }
@@ -63,7 +61,7 @@ membersShareNothing[Test]() {
     with(Member(...phone, address = laptop.address))
   )
   Test.assertEqual(
-    Err(SharedLabel(label = Name.labelOf(laptop.name))),
+    Err(SharedLabel(label = laptop.name.labelOf())),
     with(Member(...phone, name = TestKeys.name("LAPTOP!")))
   )
 }
@@ -85,5 +83,5 @@ Roster roster = Roster(
 )
 
 Result<RosterError, ()> checked(Roster next) {
-  try(() -> Roster.check(policy, Some(Roster(...roster, version = 1)), next))
+  try(() -> policy.check(Some(Roster(...roster, version = 1)), next))
 }

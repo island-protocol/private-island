@@ -27,15 +27,13 @@ instance FromFlag<_Run> {
     Flags.described((run) -> (
       ...run,
       socket = _socket,
-      interface =
-        Flags.about("The WireGuard interface it owns") |> Flags.or(Config.usual.interface),
-      state = Flags.of("FOLDER", "What only root reads") |> Flags.or(Config.usual.state),
-      group = Flags.about("The group that may use the socket") |> Flags.or(Config.usual.group),
+      interface = Flags.about("The WireGuard interface it owns").or(Config.usual.interface),
+      state = Flags.of("FOLDER", "What only root reads").or(Config.usual.state),
+      group = Flags.about("The group that may use the socket").or(Config.usual.group),
       forgetAfter = Flags.of(
         "SECONDS",
         "How long without a word from the app direct neighbours are kept"
-      )
-        |> Flags.or(300),
+      ).or(300),
       pkcheck = Flags.about("Taken and not used: polkit is asked over the system bus")
     ))
   }
@@ -48,7 +46,7 @@ instance FromFlag<_Install> {
     Flags.described((install) -> (
       ...install,
       runtime = Flags.about("Only until the next boot"),
-      binary = Flags.of("FILE", "Where the program is kept") |> Flags.or("/usr/local/bin/island")
+      binary = Flags.of("FILE", "Where the program is kept").or("/usr/local/bin/island")
     ))
   }
 }
@@ -93,4 +91,4 @@ Command<a> tunneld(a fn(Request) of) {
   ])
 }
 
-Detail<String> _socket = Flags.about("The helper's socket") |> Flags.or(Config.usual.socket)
+Detail<String> _socket = Flags.about("The helper's socket").or(Config.usual.socket)

@@ -12,7 +12,7 @@ type RosterDigest(Bytes)
 type NetworkDigest(Bytes)
 
 instance Binary<RosterDigest> {
-  fromBytes(bytes) { Functor.map(_sized(bytes), RosterDigest) },
+  fromBytes(bytes) { _sized(bytes).map(RosterDigest) },
   toBytes(digest) {
     RosterDigest(bytes) = digest
     bytes
@@ -21,24 +21,24 @@ instance Binary<RosterDigest> {
 
 /// 64 hexadecimal digits, as configurations and commands write it.
 instance Textual<RosterDigest> {
-  parse(text) { Monad.flatMap(Hex.decode(text), Binary.fromBytes) },
-  format(digest) { Hex.encode(Binary.toBytes(digest)) }
+  parse(text) { Hex.decode(text).flatMap(Binary.fromBytes) },
+  toText(digest) { Hex.encode(digest.toBytes()) }
 }
 
 /// Base64 for addresses, as invitations have it. Everywhere else it is bytes, in the database too, so
 /// it is no text by itself.
 instance QueryValue<NetworkDigest> {
-  texts(digest) { [Base64.encodeUrl(Binary.toBytes(digest))] },
+  texts(digest) { [Base64.encodeUrl(digest.toBytes())] },
   value(texts) {
     match texts {
-      [only] -> Monad.flatMap(Base64.decodeUrl(only), Binary.fromBytes),
+      [only] -> Base64.decodeUrl(only).flatMap(Binary.fromBytes),
       else -> None
     }
   }
 }
 
 instance Binary<NetworkDigest> {
-  fromBytes(bytes) { Functor.map(_sized(bytes), NetworkDigest) },
+  fromBytes(bytes) { _sized(bytes).map(NetworkDigest) },
   toBytes(digest) {
     NetworkDigest(bytes) = digest
     bytes
@@ -46,5 +46,5 @@ instance Binary<NetworkDigest> {
 }
 
 Option<Bytes> _sized(Bytes bytes) {
-  if Bytes.length(bytes) == 32 { Some(bytes) } else { None }
+  if bytes.length() == 32 { Some(bytes) } else { None }
 }

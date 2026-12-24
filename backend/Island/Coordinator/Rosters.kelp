@@ -13,10 +13,7 @@ import Island.Roster (Member, Roster)
 import Island.RosterMessage
 import Island.Wire
 import Lib.Rpc (RpcError, Status)
-import Std.Array
 import Std.Log (Log)
-import Std.Map
-import Std.SortedMap
 
 /// How many rosters one call for the history gives.
 Int historyLength = 64
@@ -25,7 +22,7 @@ Int historyLength = 64
 Wire.SignResponse sign[State<Edge>, Callers, Log, Fail<RpcError>](Wire.SignRequest request) {
   signed = _signedIn(request.roster)
   edge = State.get()
-  approved = match try(() -> Approval.approve(edge.settings.trust, edge.approved, signed)) {
+  approved = match try(() -> edge.settings.trust.approve(edge.approved, signed)) {
     Ok(approved) -> approved,
     Err(NeedsSecondSignature) -> {
       State.update((before) -> Edge(...before, proposal = Some(signed)))
@@ -38,7 +35,7 @@ Wire.SignResponse sign[State<Edge>, Callers, Log, Fail<RpcError>](Wire.SignReque
     Err(refusal) -> Calls.refuse(FailedPrecondition, "the roster was refused: ${refusal}")
   }
   Roster(version, members, ...) = approved.signed.roster
-  if !Foldable.all(members, (member) -> _isEnrolled(edge, member)) {
+  if !members.all((member) -> _isEnrolled(edge, member)) {
     Calls.refuse(
       FailedPrecondition,
       "the roster admits a device that is not enrolled at that address"
@@ -47,15 +44,14 @@ Wire.SignResponse sign[State<Edge>, Callers, Log, Fail<RpcError>](Wire.SignReque
   State.update((before) -> Edge(
     ...before,
     approved = Some(approved),
-    rosters = SortedMap.insert(before.rosters, version, approved.signed),
+    rosters = before.rosters.insert(version, approved.signed),
     proposal = None
   ))
-  Foldable.forEach(approved.signed.carried, Descriptors.approve)
-  removed = Array.filter(Map.keys(edge.enrolled), (key) ->
-    Edge.isApproved(edge, key) && !Edge.isApproved(State.get(), key)
-  )
-  Foldable.forEach(removed, Edge.forget)
-  Log.info("roster version ${version} admits ${Array.length(members)} members", [])
+  approved.signed.carried.forEach(Descriptors.approve)
+  removed =
+    edge.enrolled.keys().filter((key) -> edge.isApproved(key) && !State.get().isApproved(key))
+  removed.forEach(Edge.forget)
+  Log.info("roster version ${version} admits ${members.length()} members", [])
   Wire.SignResponse
 }
 
@@ -65,25 +61,22 @@ Wire.IslandHistoryResponse history[State<Edge>](
   Wire.IslandHistoryRequest request
 ) {
   edge = State.get()
-  later = Array.filter(SortedMap.toArray(edge.rosters), ((version, _)) -> version > request.after)
+  later = edge.rosters.toArray().filter(((version, _)) -> version > request.after)
   shown = if Identity.standingOf(edge, call.caller) == AsWaiting {
     []
   } else {
-    Array.slice(later, 0, historyLength)
+    later.slice(0, historyLength)
   }
-  Wire.IslandHistoryResponse(
-    rosters = Functor.map(shown, ((_, signed)) -> RosterMessage.toWire(signed))
-  )
+  Wire.IslandHistoryResponse(rosters = shown.map(((_, signed)) -> RosterMessage.toWire(signed)))
 }
 
 /// Keeps a roster that is older than every one held here, from home's own history.
 Wire.KeepResponse keep[State<Edge>, Callers, Log, Fail<RpcError>](Wire.KeepRequest request) {
   signed = _signedIn(request.roster)
   version = signed.roster.version
-  match SortedMap.first(State.get().rosters) {
-    Some((earliest, _)) if version < earliest -> State.update((edge) ->
-      Edge(...edge, rosters = SortedMap.insert(edge.rosters, version, signed))
-    ),
+  match State.get().rosters.first() {
+    Some((earliest, _)) if version < earliest ->
+      State.update((edge) -> Edge(...edge, rosters = edge.rosters.insert(version, signed))),
     else -> Calls.refuse(FailedPrecondition, "the edge holds this roster or none older")
   }
   Wire.KeepResponse
@@ -98,10 +91,10 @@ Wire.MembersResponse list[State<Edge>, Deployment, Log](Call<Identity> call) {
     publicKey = device.publicKey,
     address = device.address,
     joinedUnix = device.joined,
-    approved = Edge.isMember(edge, device.publicKey)
+    approved = edge.isMember(device.publicKey)
   )
   match call.caller {
-    Joined(device) if !Edge.isMember(edge, device.publicKey) -> Wire.MembersResponse(
+    Joined(device) if !edge.isMember(device.publicKey) -> Wire.MembersResponse(
       members = [entry(device)],
       roster = None,
       offeredLockKeys = [],
@@ -110,15 +103,15 @@ Wire.MembersResponse list[State<Edge>, Deployment, Log](Call<Identity> call) {
       limitedSlots = []
     ),
     else -> Wire.MembersResponse(
-      members = Functor.map(Map.values(edge.enrolled), entry),
+      members = edge.enrolled.values().map(entry),
       roster = inForce(edge),
-      offeredLockKeys = Functor.map(Map.values(edge.lockKeyOffers), LockKey.toWire),
-      proposal = Functor.map(edge.proposal, RosterMessage.toWire),
+      offeredLockKeys = edge.lockKeyOffers.values().map(LockKey.toWire),
+      proposal = edge.proposal.map(RosterMessage.toWire),
       offeredNetworks = Descriptors.offers(),
       limitedSlots = if _isLimited(edge, call.caller) {
         []
       } else {
-        Functor.map(Joining.freeSlots(edge), ((name, address)) -> Wire.LimitedSlot(name, address))
+        Joining.freeSlots(edge).map(((name, address)) -> Wire.LimitedSlot(name, address))
       }
     )
   }
@@ -126,7 +119,7 @@ Wire.MembersResponse list[State<Edge>, Deployment, Log](Call<Identity> call) {
 
 /// The roster in force, as it travels.
 Option<Wire.SignedRoster> inForce(Edge edge) {
-  Functor.map(edge.approved, (approved) -> RosterMessage.toWire(approved.signed))
+  edge.approved.map((approved) -> RosterMessage.toWire(approved.signed))
 }
 
 /// Drops a device that no roster has.
@@ -134,8 +127,8 @@ Wire.DismissResponse dismiss[State<Edge>, Callers, Log, Fail<RpcError>](
   Wire.DismissRequest request
 ) {
   edge = State.get()
-  match Map.get(edge.enrolled, request.publicKey) {
-    Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
+  match edge.enrolled.get(request.publicKey) {
+    Some(device) if !edge.isApproved(device.publicKey) -> _remove(device),
     else -> Calls.refuse(FailedPrecondition, "only a device waiting for approval can be dismissed")
   }
   Wire.DismissResponse
@@ -144,8 +137,8 @@ Wire.DismissResponse dismiss[State<Edge>, Callers, Log, Fail<RpcError>](
 /// The same for the edge's own command line.
 Wire.RevokeResponse revoke[State<Edge>, Callers, Log, Fail<RpcError>](Wire.RevokeRequest request) {
   edge = State.get()
-  match Map.get(edge.enrolled, request.publicKey) {
-    Some(device) if !Edge.isApproved(edge, device.publicKey) -> _remove(device),
+  match edge.enrolled.get(request.publicKey) {
+    Some(device) if !edge.isApproved(device.publicKey) -> _remove(device),
     Some(_) ->
       Calls.refuse(FailedPrecondition, "under lockdown a member leaves by a signed roster"),
     None -> Calls.refuse(NotFound, "no enrolled device has this key")
@@ -158,7 +151,7 @@ Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Callers, Log, Fail<RpcError>
   Call<Identity> call,
   Wire.OfferLockKeyRequest request
 ) {
-  key = match Functor.map(request.key, LockKey.fromWire) {
+  key = match request.key.map(LockKey.fromWire) {
     Some(key) if Name.parse(key.name) != None -> key,
     else -> Calls.refuse(InvalidArgument, "not a lock key")
   }
@@ -167,16 +160,16 @@ Wire.OfferLockKeyResponse offerLockKey[State<Edge>, Callers, Log, Fail<RpcError>
     else -> OfRecovery
   }
   offers = State.get().lockKeyOffers
-  if !Map.contains(offers, owner) && Map.length(offers) >= _mostLockKeys {
+  if !offers.contains(owner) && offers.length() >= _mostLockKeys {
     Calls.refuse(ResourceExhausted, "too many lock keys are waiting to be trusted")
   }
-  State.update((edge) -> Edge(...edge, lockKeyOffers = Map.insert(offers, owner, key)))
+  State.update((edge) -> Edge(...edge, lockKeyOffers = offers.insert(owner, key)))
   Log.info("lock key offered by ${key.name}", [])
   Wire.OfferLockKeyResponse
 }
 
 SignedRoster _signedIn[Fail<RpcError>](Option<Wire.SignedRoster> message) {
-  signed = orFail(message, RpcError(status = InvalidArgument, message = "no roster"))
+  signed = message.orFail(RpcError(status = InvalidArgument, message = "no roster"))
   mapError(
     (error) -> RpcError(status = FailedPrecondition, message = "the roster was refused: ${error}"),
     () -> RosterMessage.fromWire(signed)
@@ -184,14 +177,12 @@ SignedRoster _signedIn[Fail<RpcError>](Option<Wire.SignedRoster> message) {
 }
 
 Bool _isEnrolled(Edge edge, Member member) {
-  Foldable.any(Map.get(edge.enrolled, member.publicKey), (device) ->
-    device.address == member.address
-  )
+  edge.enrolled.get(member.publicKey).any((device) -> device.address == member.address)
 }
 
 Bool _isLimited(Edge edge, Identity caller) {
   match caller {
-    Joined(device) -> Edge.isLimited(edge, device.address),
+    Joined(device) -> edge.isLimited(device.address),
     TheEdge | Home | Stranger(_) -> False
   }
 }

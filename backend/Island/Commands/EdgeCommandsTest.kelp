@@ -19,7 +19,6 @@ import Lib.Ip (Endpoint)
 import Lib.MlKem
 import Lib.Rpc.Server (Listen)
 import Lib.Sqlite
-import Lib.X25519
 import Std.Array
 import Std.File (FileError)
 import Std.String
@@ -29,13 +28,13 @@ import Std.Time
 anInvitationIsShownWithItsCode[Test, Go, Async]() {
   with edge = JoinTest.withEdge(True)
   said = asking(edge, (socket) ->
-    EdgeCommands.invite(Inviting(socket, hasPin = True, address = Some(TestKeys.ip(15))))
+    Inviting(socket, hasPin = True, address = Some(TestKeys.ip(15))).invite()
   )
-  match Functor.map(said, (lines) -> Functor.map(lines, (line) -> String.splitOnce(line, " "))) {
+  match said.map((lines) -> lines.map((line) -> line.splitOnce(" "))) {
     Ok([Some(("code", code)), Some(("pin", pin)), Some(("invite", text)), _]) -> {
-      Test.assertEqual((48, 4), (String.length(code), String.length(pin)))
+      Test.assertEqual((48, 4), (code.length(), pin.length()))
       joined = JoinTest.joined(Joining(...JoinTest.device(11), invite = Some(text)))
-      Test.assertEqual(Ok(TestKeys.ip(15)), Functor.map(joined, (member) -> member.address))
+      Test.assertEqual(Ok(TestKeys.ip(15)), joined.map((member) -> member.address))
     },
     else -> Test.assert(False)
   }
@@ -71,25 +70,22 @@ aRecoveryKeyIsOfferedAndListed[Test, Go, Async]() {
     Ok(made) -> made,
     Err(Trouble(words)) -> unreachable(words)
   }
-  fingerprint = Textual.format(LockKey.fingerprintOf(key))
+  fingerprint = key.fingerprintOf().toText()
   Test.assertEqual(Ok([]), asking(edge, showLocks))
   Test.assertEqual(
     Ok([fingerprint]),
-    asking(edge, (socket) -> EdgeCommands.offerRecovery(Offering(socket, folder)))
+    asking(edge, (socket) -> Offering(socket, folder).offerRecovery())
   )
-  listed = Functor.map(asking(edge, showLocks), (lines) ->
-    Functor.map(lines, (line) -> Array.slice(String.split(line, "\t"), 0, 2))
-  )
+  listed = asking(edge, showLocks).map((lines) -> lines.map((line) -> line.split("\t").slice(0, 2)))
   Test.assertEqual(Ok([["paper", fingerprint]]), listed)
 }
 
 onlyADeviceThatJoinedIsRevoked[Test, Go, Async]() {
   with edge = JoinTest.withEdge(False)
   unknown = Err(Trouble(words = "not found: no enrolled device has this key"))
-  device = (String socket) ->
-    EdgeCommands.revoke(Revoking(socket, publicKey = TestKeys.publicKey(11)))
+  device = (String socket) -> Revoking(socket, publicKey = TestKeys.publicKey(11)).revoke()
   Test.assertEqual(unknown, asking(edge, device))
-  text = Some(JoinTest.invite(edge).text)
+  text = Some(edge.invite().text)
   _ = JoinTest.joined(Joining(...JoinTest.device(11), invite = text))
   Test.assertEqual(Ok([]), asking(edge, device))
   Test.assertEqual(unknown, asking(edge, device))
@@ -99,32 +95,30 @@ theKeyOfEnrolmentIsMadeOnce[Test, Go]() {
   folder = (String parent) -> "${parent}/kem"
   said = try(() -> File.temporary((parent) -> {
     keygen = () -> {
-      (made, conversation) = SigningTest.conversing([], () ->
-        try(() -> EdgeCommands.kemKeygen(Folder(folder = folder(parent))))
-      )
+      (made, conversation) =
+        SigningTest.conversing([], () -> try(() -> Folder(folder = folder(parent)).kemKeygen()))
       Test.assertEqual(Ok(()), made)
       conversation.said
     }
     first = keygen()
     Test.assertEqual(first, keygen())
     Test.assertEqual(first, [Base64.encode(File.readBytes("${folder(parent)}/kem.pub"))])
-    Functor.map(first, (line) -> Monad.flatMap(Base64.decode(line), MlKem.parse) != None)
+    first.map((line) -> Base64.decode(line).flatMap(MlKem.parse) != None)
   }))
   Test.assertEqual(Ok([True]), said)
 }
 
 optionsComeInAnyOrder[Test]() {
-  asked = (String line) -> try(() -> Flags.parse(EdgeCommands.commandLine, String.words(line)))
+  asked = (String line) -> try(() -> EdgeCommands.commandLine.parse(line.words()))
   invited = (String socket) ->
     Ok(Invite(Inviting(socket, hasPin = True, address = Some(TestKeys.ip(15)))))
   Test.assertEqual(
     [invited("/run/island/admin.sock"), invited("/s")],
-    Functor.map(
-      ["invite --address 10.20.0.15 --pin", "invite --pin --socket /s --address=10.20.0.15"],
+    ["invite --address 10.20.0.15 --pin", "invite --pin --socket /s --address=10.20.0.15"].map(
       asked
     )
   )
-  key = X25519.format(TestKeys.publicKey(11))
+  key = TestKeys.publicKey(11).format()
   Test.assertEqual(
     Ok(Revoke(Revoking(socket = "/s", publicKey = TestKeys.publicKey(11)))),
     asked("revoke --public-key ${key} --socket /s")
@@ -133,7 +127,7 @@ optionsComeInAnyOrder[Test]() {
 }
 
 showLocks[Operator, Go, Async, Fail<Trouble>](String socket) {
-  EdgeCommands.showLocks(Listing(socket))
+  Listing(socket).showLocks()
 }
 
 // What a command says to the operator, given the edge's socket.
@@ -143,5 +137,5 @@ Result<Trouble, Array<String>> asking[Go, Async](
 ) {
   (outcome, conversation) =
     SigningTest.conversing([], () -> try(() -> command("${edge.folder}/admin.sock")))
-  Functor.map(outcome, (_) -> conversation.said)
+  outcome.map((_) -> conversation.said)
 }

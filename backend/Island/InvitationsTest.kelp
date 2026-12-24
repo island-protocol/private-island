@@ -10,8 +10,8 @@ import Std.Test
 import Std.Time (Instant)
 
 aCodeAdmitsOneDevice[Test]() {
-  (first, left) = Invitations.redeem(opened([qr]), soon, ByCode(qr.code))
-  (second, _) = Invitations.redeem(left, soon, ByCode(qr.code))
+  (first, left) = opened([qr]).redeem(soon, ByCode(qr.code))
+  (second, _) = left.redeem(soon, ByCode(qr.code))
   Test.assertEqual((Some(FirstFree), None), (first, second))
 }
 
@@ -49,7 +49,7 @@ aReservedAddressGoesToItsInvitationAlone[Test]() {
 }
 
 aWithdrawnReservationCanBeMadeAgain[Test]() {
-  withdrawn = Invitations.withdraw(opened([qr, tablet]), TestKeys.ip(40))
+  withdrawn = opened([qr, tablet]).withdraw(TestKeys.ip(40))
   Test.assertEqual(None, redeemed(withdrawn, soon, ByCode(tablet.code)))
   Test.assertEqual(Some(FirstFree), redeemed(withdrawn, soon, ByCode(qr.code)))
   Test.assertNotEqual(Err(AddressReserved), opening(withdrawn, soon, tablet))
@@ -61,25 +61,24 @@ aPinBelongsToOneInvitation[Test]() {
 }
 
 sixteenAreOpenAtMost[Test]() {
-  full = opened(
-    Functor.map(Array.range(0, 16), (number) -> Invitation(...qr, code = code("code ${number}")))
-  )
+  full =
+    opened(Array.range(0, 16).map((number) -> Invitation(...qr, code = code("code ${number}"))))
   Test.assertEqual(Err(TooManyOpen), opening(full, soon, qr))
   Test.assertNotEqual(Err(TooManyOpen), opening(full, after(600), qr))
 }
 
 aDrawnPinIsUnused[Test]() {
   Test.forAll((Int seed) -> {
-    drawn = Random.runSeeded(seed, () -> Invitations.unusedPin(opened([pinned]), soon))
+    drawn = Random.runSeeded(seed, () -> opened([pinned]).unusedPin(soon))
     Test.assertEqual(None, redeemed(opened([pinned]), soon, ByPin(drawn)))
   })
 }
 
 aTokenProvesACodeWhileItsInvitationIsOpen[Test]() {
-  token = Code.tokenOf(qr.code)
-  Test.assert(Invitations.isOpen(opened([qr]), soon, token))
-  Test.assert(!Invitations.isOpen(opened([qr]), after(600), token))
-  Test.assert(!Invitations.isOpen(opened([pinned]), soon, token))
+  token = qr.code.tokenOf()
+  Test.assert(opened([qr]).isOpen(soon, token))
+  Test.assert(!opened([qr]).isOpen(after(600), token))
+  Test.assert(!opened([pinned]).isOpen(soon, token))
 }
 
 // Three invitations, opened at `start`.
@@ -95,7 +94,7 @@ Instant start = Time.fromUnix(1795700000)
 Instant soon = after(1)
 
 Instant after(Int seconds) {
-  Time.add(start, Time.seconds(seconds))
+  start.add(Time.seconds(seconds))
 }
 
 Code code(String text) {
@@ -111,26 +110,24 @@ Result<NotOpened, Invitations> opening(
   Instant now,
   Invitation invitation
 ) {
-  try(() -> Invitations.open(invitations, now, invitation))
+  try(() -> invitations.open(now, invitation))
 }
 
 Invitations opened(Array<Invitation> invitations) {
-  Foldable.fold(invitations, Empty.empty(), (open, invitation) ->
-    match opening(open, start, invitation) {
-      Ok(more) -> more,
-      Err(reason) -> unreachable("the test's invitation was not opened: ${reason}")
-    }
-  )
+  invitations.fold(Empty.empty(), (open, invitation) -> match opening(open, start, invitation) {
+    Ok(more) -> more,
+    Err(reason) -> unreachable("the test's invitation was not opened: ${reason}")
+  })
 }
 
 Option<Place> redeemed(Invitations invitations, Instant now, Attempt attempt) {
-  (place, _) = Invitations.redeem(invitations, now, attempt)
+  (place, _) = invitations.redeem(now, attempt)
   place
 }
 
 Invitations afterWrongPins(Invitations invitations, Int times) {
-  Foldable.fold(Array.range(0, times), invitations, (open, _) -> {
-    (_, left) = Invitations.redeem(open, soon, ByPin(pin("0000")))
+  Array.range(0, times).fold(invitations, (open, _) -> {
+    (_, left) = open.redeem(soon, ByPin(pin("0000")))
     left
   })
 }

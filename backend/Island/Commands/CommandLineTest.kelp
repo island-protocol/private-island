@@ -4,24 +4,21 @@ import Island.Commands.CommandLine (Request)
 import Island.Commands.Join (Way)
 import Island.Commands.RosterCommand (Change)
 import Island.Commands.Signing (Signers)
-import Island.InviteLink
 import Island.Member.Program (Following, Pins)
 import Island.Ssh.Machine (Keeping)
 import Island.TestKeys
 import Lib.Base64
 import Lib.Flags (Stopped)
-import Lib.Key
 import Lib.MlKem
-import Lib.X25519
 import Std.Array
 import Std.String
 import Std.Time
 
 anInvitationIsAnArgumentOrAnOption[Test]() {
-  Foldable.forEach([[invitation], ["--invite", invitation]], (written) ->
+  [[invitation], ["--invite", invitation]].forEach((written) ->
     match wayOf(written ++ ["--network", "/n"]) {
       Ok(Invited(link, networkFile)) ->
-        Test.assertEqual((invitation, Some("/n")), (InviteLink.format(link), networkFile)),
+        Test.assertEqual((invitation, Some("/n")), (link.format(), networkFile)),
       else -> Test.assert(False)
     }
   )
@@ -29,7 +26,7 @@ anInvitationIsAnArgumentOrAnOption[Test]() {
 
 anEdgeCanBeNamedByHand[Test, Go]() {
   (_, kem) = MlKem.oneTime()
-  options = ["--host", "edge", "--port", "7443", "--edge-kem", Base64.encode(MlKem.toBytes(kem))]
+  options = ["--host", "edge", "--port", "7443", "--edge-kem", Base64.encode(kem.toBytes())]
   match wayOf(options ++ ["--code", "c"]) {
     Ok(Told(edge, kem = read, ...)) -> {
       Test.assertEqual("edge:7443", "${edge}")
@@ -58,13 +55,13 @@ anUnclearJoinIsRefused[Test]() {
 
 Result<String, Way> wayOf(Array<String> options) {
   match asked(["join"] ++ options ++ own) {
-    Ok(Join(joining)) -> try(() -> Join.wayOf(joining)),
+    Ok(Join(joining)) -> try(() -> joining.wayOf()),
     else -> Err("the command line does not read")
   }
 }
 
 aChangeToTheRosterNamesItsSignersFirst[Test]() {
-  key = X25519.format(TestKeys.publicKey(10))
+  key = TestKeys.publicKey(10).format()
   signers = ["roster", "--trust", "/t", "--lock", "/a", "--phrase", "--lock", "/b"]
   match asked(
     signers ++ ["approve", "--public-key", key, "--name", "x", "--address", "10.20.0.10"]
@@ -82,7 +79,7 @@ aChangeToTheRosterNamesItsSignersFirst[Test]() {
 }
 
 aMemberFollowsAFileOrPinsByHand[Test]() {
-  base = expose(Key.format(TestKeys.sharedKey(3)))
+  base = TestKeys.sharedKey(3).format().expose()
   common = ["--interface", "island", "--edge-base", base, "--rotate-every", "10"]
   match asked(["follow", "--network", "/n"] ++ common) {
     Ok(Follow(Following(pins = Described(path), rotateEvery, ...))) ->
@@ -103,7 +100,7 @@ aMachineKeepsItsCertificatesHere[Test]() {
         ("10.20.0.1:740", "/var/lib/island-ssh", None, Time.seconds(10)),
         ("${home}", state, hostKey, every)
       )
-      Test.assertEqual(["alice", "root"], Functor.map(users, Textual.format))
+      Test.assertEqual(["alice", "root"], users.map(Textual.toText))
     },
     else -> Test.assert(False)
   }
@@ -115,27 +112,27 @@ aMachineKeepsItsCertificatesHere[Test]() {
 
 helpNamesTheCommands[Test]() {
   match asked(["--help"]) {
-    Err(HelpAsked(text)) -> Test.assert(String.contains(text, "\n  join ")),
+    Err(HelpAsked(text)) -> Test.assert(text.contains("\n  join ")),
     else -> Test.assert(False)
   }
 }
 
 String invitation =
   "island:enrol?code=c&edge=edge.example%3A7443&network=" ++
-  Base64.encodeUrl(X25519.toBytes(TestKeys.publicKey(7)))
+  Base64.encodeUrl(TestKeys.publicKey(7).toBytes())
 
-Array<String> own = ["--name", "laptop", "--public-key", X25519.format(TestKeys.publicKey(10))]
+Array<String> own = ["--name", "laptop", "--public-key", TestKeys.publicKey(10).format()]
 
 Result<Stopped, Request> asked(Array<String> arguments) {
-  try(() -> Flags.parse(CommandLine.island, arguments))
+  try(() -> CommandLine.island.parse(arguments))
 }
 
 // What is wrong, without the command before it and the usage after it.
 String refused(Array<String> arguments) {
   match asked(arguments) {
     Err(Misused(text)) -> {
-      first = getOr(Array.get(String.lines(text), 0), "")
-      getOr(Functor.map(String.splitOnce(first, ": "), ((_, problem)) -> problem), first)
+      first = text.lines().get(0).getOr("")
+      first.splitOnce(": ").map(((_, problem)) -> problem).getOr(first)
     },
     else -> "nothing"
   }

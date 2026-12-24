@@ -29,18 +29,17 @@ instance FromFlag<Installing> {
   form(_) {
     Flags.described((installing) -> (
       ...installing,
-      server = Flags.within((server) -> (
-        ...server,
-        privateKeyFile = Flags.about("Made when missing") |> Flags.or("/etc/island/agent.key")
-      )),
+      server = Flags.within((server) ->
+        (...server, privateKeyFile = Flags.about("Made when missing").or("/etc/island/agent.key"))
+      ),
       coordinator = Flags.about("The edge's island address"),
-      port = Flags.about("The coordinator's port for the agent") |> Flags.or(7401),
-      deliver = Flags.about("Where members bring rosters to the hub") |> Flags.or(740),
-      domain = Flags.about("The domain of the members' names") |> Flags.or("island"),
-      rotateEvery = Flags.of("SECONDS", "How long the key to the edge is used") |> Flags.or(120),
+      port = Flags.about("The coordinator's port for the agent").or(7401),
+      deliver = Flags.about("Where members bring rosters to the hub").or(740),
+      domain = Flags.about("The domain of the members' names").or("island"),
+      rotateEvery = Flags.of("SECONDS", "How long the key to the edge is used").or(120),
       edgePskFile = Flags.of("FILE", "The pre-shared key of the edge's peer"),
       sources = Flags.of("URL", "A service that answers the hub's public IPv4 address"),
-      hubPort = Flags.about("This machine's public WireGuard port") |> Flags.or(51820),
+      hubPort = Flags.about("This machine's public WireGuard port").or(51820),
       directoryKey = Flags.of("FINGERPRINT", "The key that signs the directory")
     ))
   }
@@ -61,18 +60,18 @@ Unit unit = Unit(
 )
 
 run[Operator, Commands, Go, Fail<Trouble>](Installing installing) {
-  Install.install(unit, Json.encode(configuration(installing)), installing.server.runtime)
+  unit.install(Json.encode(installing.configuration()), installing.server.runtime)
 }
 
 /// The configuration that the options say, with what is missing asked of the operator.
 Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
   server = installing.server
   Written(
-    ...ServerOptions.settle(server),
+    ...server.settle(),
     coordinator = Install.needed("coordinator", installing.coordinator),
     port = installing.port,
     deliver = installing.deliver,
-    machines = Functor.map(server.machines, (one) -> Machine(...one, name = None)),
+    machines = server.machines.map((one) -> Machine(...one, name = None)),
     hubAddress = Install.needed("hub-address", server.hubAddress),
     names = "/var/lib/island-names/members",
     domain = installing.domain,
@@ -85,10 +84,10 @@ Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
     ),
     state = "/var/lib/island-agent",
     publicAddressSources =
-      if Array.isEmpty(installing.sources) { usualSources } else { installing.sources },
+      if installing.sources.isEmpty() { usualSources } else { installing.sources },
     hubPort = installing.hubPort,
     directoryKey = installing.directoryKey,
-    prefix = Functor.map(server.tunnelAddress, Ip.bits),
+    prefix = server.tunnelAddress.map(Ip.bits),
     services = None,
     limited = None,
     name = None,

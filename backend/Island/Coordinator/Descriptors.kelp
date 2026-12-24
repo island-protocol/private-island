@@ -14,23 +14,21 @@ import Island.Network (Network)
 import Island.NetworkChange
 import Island.Wire (OfferNetworkRequest, OfferNetworkResponse)
 import Lib.Hex
-import Lib.MlKem
 import Lib.Rpc (RpcError, Status)
 import Std.Array
 import Std.Bytes (Bytes)
 import Std.File (FileError)
 import Std.Log (Log)
-import Std.Map
 
 /// The descriptor in force, `None` when there is none yet or the edge does not have it.
 Option<Bytes> inForce[State<Edge>, Deployment, Log]() {
   edge = State.get()
   Descriptors(known, first, ...) = edge.descriptors
-  named = Monad.flatMap(edge.approved, (approved) -> approved.signed.roster.network)
+  named = edge.approved.flatMap((approved) -> approved.signed.roster.network)
   match (edge.approved, named, first) {
-    (None, _, _) -> Functor.map(Deployment.configured(), Network.encode),
-    (_, Some(digest), _) | (_, None, Some(digest)) -> Map.get(known, digest),
-    (Some(_), None, None) -> Functor.map(Deployment.configured(), _keepFirst)
+    (None, _, _) -> Deployment.configured().map(Network.encode),
+    (_, Some(digest), _) | (_, None, Some(digest)) -> known.get(digest),
+    (Some(_), None, None) -> Deployment.configured().map(_keepFirst)
   }
 }
 
@@ -39,7 +37,7 @@ Option<Bytes> inForce[State<Edge>, Deployment, Log]() {
 Array<Bytes> offers[State<Edge>, Deployment, Log]() {
   offered = State.get().descriptors.offered
   match _configuredOffer() {
-    Some(bytes) -> [bytes] ++ Array.filter(offered, (other) -> other != bytes),
+    Some(bytes) -> [bytes] ++ offered.filter((other) -> other != bytes),
     None -> offered
   }
 }
@@ -52,11 +50,9 @@ announce[State<Edge>, Deployment, Log]() {
         "the configured network descriptor differs from the approved one, so it is offered as ${_named(bytes)} and waits for two trusted devices to approve it; until then devices keep the approved one",
         []
       )
-      match (Monad.flatMap(inForce(), read), read(bytes)) {
+      match (inForce().flatMap(read), read(bytes)) {
         (Some(before), Some(after)) ->
-          Foldable.forEach(NetworkChange.between(before, after), (line) ->
-            Log.info("  ${line}", [])
-          ),
+          NetworkChange.between(before, after).forEach((line) -> Log.info("  ${line}", [])),
         else -> ()
       }
     },
@@ -70,13 +66,13 @@ OfferNetworkResponse offer[State<Edge>, Deployment, Log, Fail<RpcError>](
 ) {
   bytes = request.network
   network = match read(bytes) {
-    Some(network) if Bytes.length(bytes) <= _largest -> network,
+    Some(network) if bytes.length() <= _largest -> network,
     else -> Calls.refuse(InvalidArgument, "not a network descriptor")
   }
-  isKnown = Foldable.any(inForce(), (current) -> _saysTheSame(current, network))
+  isKnown = inForce().any((current) -> _saysTheSame(current, network))
   if !isKnown {
     _change((descriptors) -> {
-      others = Array.filter(descriptors.offered, (other) -> other != bytes)
+      others = descriptors.offered.filter((other) -> other != bytes)
       Descriptors(...descriptors, offered = Array.slice([bytes] ++ others, 0, _mostOffered))
     })
     Log.info(
@@ -91,13 +87,13 @@ OfferNetworkResponse offer[State<Edge>, Deployment, Log, Fail<RpcError>](
 approve[State<Edge>](CarriedNetwork network) {
   CarriedNetwork(bytes, digest, ...) = network
   _change((descriptors) ->
-    Descriptors(...descriptors, known = Map.insert(descriptors.known, digest, bytes), offered = [])
+    Descriptors(...descriptors, known = descriptors.known.insert(digest, bytes), offered = [])
   )
 }
 
 /// Whether the edge can stand behind the descriptor: it names the edge's own keys and home's.
 Bool isOfThisEdge(Network network, Settings settings) {
-  network.edge.kem == MlKem.toBytes(MlKem.publicOf(settings.kem)) &&
+  network.edge.kem == settings.kem.publicOf().toBytes() &&
     network.edge.publicKey == settings.edgeKey &&
     network.hub.publicKey == settings.hubKey
 }
@@ -106,7 +102,7 @@ Bool isOfThisEdge(Network network, Settings settings) {
 /// put it in place while the program runs.
 Option<Network> configuredIn[Go, Log](String path) {
   read = try(() -> File.read(path))
-  match Functor.map(read, (text) -> try(() -> Deployment.parse(text))) {
+  match read.map((text) -> try(() -> Deployment.parse(text))) {
     Ok(Ok(network)) -> Some(network),
     Ok(Err(error)) -> {
       Log.error("the network descriptor in ${path} cannot be used: ${error}", [])
@@ -114,18 +110,18 @@ Option<Network> configuredIn[Go, Log](String path) {
     },
     Err(FileNotFound(...)) -> None,
     Err(error) -> {
-      Log.error(File.errorMessage(error), [])
+      Log.error(error.errorMessage(), [])
       None
     }
   }
 }
 
 Bytes _keepFirst[State<Edge>, Log](Network network) {
-  bytes = Network.encode(network)
+  bytes = network.encode()
   digest = Network.digestOf(bytes)
   _change((descriptors) -> Descriptors(
     ...descriptors,
-    known = Map.insert(descriptors.known, digest, bytes),
+    known = descriptors.known.insert(digest, bytes),
     first = Some(digest)
   ))
   Log.info(
@@ -142,14 +138,14 @@ Option<Bytes> _configuredOffer[State<Edge>, Deployment, Log]() {
   } else {
     match (inForce(), Deployment.configured()) {
       (Some(bytes), Some(network)) if !_saysTheSame(bytes, network) ->
-        Some(Network.encode(Network(...network, previous = Some(Network.digestOf(bytes))))),
+        Some(Network(...network, previous = Some(Network.digestOf(bytes))).encode()),
       else -> None
     }
   }
 }
 
 Bool _saysTheSame(Bytes bytes, Network network) {
-  Foldable.any(read(bytes), (current) -> NetworkChange.isSame(current, network))
+  read(bytes).any((current) -> NetworkChange.isSame(current, network))
 }
 
 /// The network in the bytes, `None` when they are none.

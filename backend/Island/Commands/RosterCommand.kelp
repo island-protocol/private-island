@@ -31,13 +31,13 @@ run[Operator, Rosters, Go, Fail<Trouble>](Trust trust, Signers signers, Option<C
   )
   match held {
     Some(approved) -> {
-      RosterDigest(digest) = Approval.digestOf(approved.signed)
+      RosterDigest(digest) = approved.signed.digestOf()
       Operator.say("  digest ${Hex.encode(digest)}")
     },
     None -> ()
   }
-  Foldable.forEach(_content(current), (line) -> Operator.say("  ${line}"))
-  Foldable.forEach(change, (wanted) -> _make(trust, signers, held, current, wanted))
+  _content(current).forEach((line) -> Operator.say("  ${line}"))
+  change.forEach((wanted) -> _make(trust, signers, held, current, wanted))
 }
 
 _make[Operator, Rosters, Go, Fail<Trouble>](
@@ -53,10 +53,10 @@ _make[Operator, Rosters, Go, Fail<Trouble>](
   }
   next = _changed(base, change)
   Operator.say("this change:")
-  Foldable.forEach(differences(current, next), (line) -> Operator.say("  ${line}"))
+  differences(current, next).forEach((line) -> Operator.say("  ${line}"))
   Signing.confirm()
   signed = Signing.sign(next, signers)
-  _ = Trouble.saying(Signing.refusalMessage, () -> Approval.approve(trust, held, signed))
+  _ = Trouble.saying(Signing.refusalMessage, () -> trust.approve(held, signed))
   Signing.deliver(signed)
   Operator.say("the hub took roster version ${next.version}")
 }
@@ -73,7 +73,7 @@ Roster _current(Trust trust, Option<Approved> held) {
 Roster _changed[Go, Fail<Trouble>](Roster roster, Change change) {
   match change {
     Admit(member) -> {
-      if Foldable.any(roster.members, (other) -> other.publicKey == member.publicKey) {
+      if roster.members.any((other) -> other.publicKey == member.publicKey) {
         Trouble.trouble("this device is already in the roster")
       }
       RosterChange.admitting(roster, member)
@@ -86,7 +86,7 @@ Roster _changed[Go, Fail<Trouble>](Roster roster, Change change) {
     },
     TrustLock(folder, isRecovery) -> {
       added = LockFolder.read(folder, if isRecovery { Recovery } else { Device })
-      if _isTrusted(roster, LockKey.fingerprintOf(added)) {
+      if _isTrusted(roster, added.fingerprintOf()) {
         Trouble.trouble("this lock key is already trusted")
       }
       RosterChange.trusting(roster, added)
@@ -101,7 +101,7 @@ Roster _changed[Go, Fail<Trouble>](Roster roster, Change change) {
 }
 
 Bool _isTrusted(Roster roster, Fingerprint fingerprint) {
-  Foldable.any(roster.lockKeys, (key) -> LockKey.fingerprintOf(key) == fingerprint)
+  roster.lockKeys.any((key) -> key.fingerprintOf() == fingerprint)
 }
 
 Roster _allowed[Fail<Trouble>, r](Roster fn[Fail<ChangeError>, r]() change) {
@@ -115,7 +115,7 @@ Roster _allowed[Fail<Trouble>, r](Roster fn[Fail<ChangeError>, r]() change) {
 }
 
 Array<String> _content(Roster roster) {
-  Functor.map(roster.members, _member) ++ Functor.map(roster.lockKeys, _lockKey)
+  roster.members.map(_member) ++ roster.lockKeys.map(_lockKey)
 }
 
 /// What one roster has and the other has not, a line for each. A member or a lock key that only got
@@ -144,16 +144,16 @@ Array<String> _between[Eq<a>](
   Bool fn(a, a) isSameButName,
   String fn(a, a) renaming
 ) {
-  gone = Array.filter(before, (one) -> !Array.contains(after, one))
-  new = Array.filter(after, (one) -> !Array.contains(before, one))
-  renamed = Monad.flatMap(gone, (old) ->
-    Array.filterMap(new, (one) -> if isSameButName(old, one) { Some((old, one)) } else { None })
+  gone = before.filter((one) -> !after.contains(one))
+  new = after.filter((one) -> !before.contains(one))
+  renamed = gone.flatMap((old) ->
+    new.filterMap((one) -> if isSameButName(old, one) { Some((old, one)) } else { None })
   )
-  added = Array.filter(new, (one) -> !Foldable.any(renamed, ((_, other)) -> other == one))
-  removed = Array.filter(gone, (one) -> !Foldable.any(renamed, ((other, _)) -> other == one))
-  Functor.map(renamed, ((old, one)) -> renaming(old, one)) ++
-    Functor.map(added, (one) -> "+ ${line(one)}") ++
-    Functor.map(removed, (one) -> "- ${line(one)}")
+  added = new.filter((one) -> !renamed.any(((_, other)) -> other == one))
+  removed = gone.filter((one) -> !renamed.any(((other, _)) -> other == one))
+  renamed.map(((old, one)) -> renaming(old, one)) ++
+    added.map((one) -> "+ ${line(one)}") ++
+    removed.map((one) -> "- ${line(one)}")
 }
 
 String _member(Member member) {
@@ -162,5 +162,5 @@ String _member(Member member) {
 
 String _lockKey(LockKey key) {
   role = if key.role == Recovery { " (recovery)" } else { "" }
-  "lock key ${key.name}${role} ${Textual.format(LockKey.fingerprintOf(key))}"
+  "lock key ${key.name}${role} ${key.fingerprintOf().toText()}"
 }

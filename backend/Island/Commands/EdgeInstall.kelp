@@ -38,18 +38,18 @@ instance FromFlag<Installing> {
       ...installing,
       server = Flags.within((server) -> (
         ...server,
-        privateKeyFile = Flags.about("Made when missing") |> Flags.or("/etc/island/coordinator.key")
+        privateKeyFile = Flags.about("Made when missing").or("/etc/island/coordinator.key")
       )),
       hubKey = Flags.about("The hub's WireGuard public key"),
       edgeHost = Flags.about("This machine's public address, where members reach its WireGuard"),
-      edgePort = Flags.about("Its public WireGuard port") |> Flags.or(51820),
-      prefix = Flags.of("BITS", "What the island's addresses share") |> Flags.or(24),
+      edgePort = Flags.about("Its public WireGuard port").or(51820),
+      prefix = Flags.of("BITS", "What the island's addresses share").or(24),
       dns = Flags.about("The resolver that members use while connected"),
-      listen = Flags.about("The port for members") |> Flags.or(7400),
-      agentListen = Flags.about("The port for the hub's agent") |> Flags.or(7401),
+      listen = Flags.about("The port for members").or(7400),
+      agentListen = Flags.about("The port for the hub's agent").or(7401),
       hubPskFile = Flags.of("FILE", "The pre-shared key of the hub's peer"),
-      enrolmentHost = Flags.about("Where devices enrol, in public") |> Flags.or(anywhere),
-      enrolmentPort = Flags.about("The port for that") |> Flags.or(7443),
+      enrolmentHost = Flags.about("Where devices enrol, in public").or(anywhere),
+      enrolmentPort = Flags.about("The port for that").or(7443),
       noTls = Flags.about("Serve enrolment without TLS"),
       network = Flags.of("FILE", "The network, in the app's form, for devices with an invitation")
     ))
@@ -68,7 +68,7 @@ Unit unit = Unit(
 )
 
 run[Operator, Commands, Go, Fail<Trouble>](Installing installing) {
-  Install.install(unit, Json.encode(configuration(installing)), installing.server.runtime)
+  unit.install(Json.encode(installing.configuration()), installing.server.runtime)
 }
 
 /// The configuration that the options say, with what is missing asked of the operator.
@@ -76,7 +76,7 @@ Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
   server = installing.server
   secured = (String path) -> if installing.noTls { None } else { Some(path) }
   Written(
-    ...ServerOptions.settle(server),
+    ...server.settle(),
     hub = WrittenMachine(
       address = Install.needed("hub-address", server.hubAddress),
       publicKey = Install.needed("hub-key", installing.hubKey)
@@ -87,7 +87,7 @@ Written configuration[Operator, Go, Fail<Trouble>](Installing installing) {
     ),
     edgeHost = Install.needed("edge-host", installing.edgeHost),
     edgePort = installing.edgePort,
-    machines = Functor.map(server.machines, (one) -> WrittenMachine(...one)),
+    machines = server.machines.map((one) -> WrittenMachine(...one)),
     prefix = installing.prefix,
     dns = Install.needed("dns", installing.dns),
     listen = installing.listen,

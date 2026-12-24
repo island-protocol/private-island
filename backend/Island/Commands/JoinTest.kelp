@@ -18,7 +18,6 @@ import Island.Wire
 import Lib.Base64
 import Lib.Certificate (Certificate, Identity)
 import Lib.Ip (Endpoint)
-import Lib.MlKem
 import Lib.Rpc (Address, RpcError)
 import Lib.Rpc.Client (Connection, Options, Security, Target)
 import Lib.Rpc.Server as RpcServer (Listen)
@@ -39,40 +38,40 @@ import Std.UInt16
 anInvitationIsEnough[Test, Go, Async]() {
   with edge = withEdge(True)
   network = Some("${edge.folder}/network")
-  text = Some(invite(edge).text)
+  text = Some(edge.invite().text)
   first = joined(Joining(...device(11), invite = text, network))
   Test.assertEqual(
     Ok((TestKeys.ip(10), 24, "10.20.0.3:7400")),
-    Functor.map(first, (member) -> (member.address, member.prefix, member.coordinator))
+    first.map((member) -> (member.address, member.prefix, member.coordinator))
   )
   // The file is enough for the next one.
-  code = Some(secret(invite(edge).code))
+  code = Some(secret(edge.invite().code))
   second = joined(Joining(...device(12), code, network))
-  Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(second, (member) -> member.address))
+  Test.assertEqual(Ok(TestKeys.ip(11)), second.map((member) -> member.address))
 }
 
 anEdgeWithoutTlsIsFoundToo[Test, Go, Async]() {
   with edge = withEdge(False)
-  invitation = invite(edge)
+  invitation = edge.invite()
   member = joined(Joining(...device(11), invite = Some(invitation.text)))
   Test.assertEqual(
     Ok("203.0.113.10:51820"),
-    Functor.map(member, (one) -> "${TestKeys.found(one.edge.endpoint)}")
+    member.map((one) -> "${TestKeys.found(one.edge.endpoint)}")
   )
   Destination(host, port) = TestKeys.found(InviteLink.parse(invitation.text)).edge
-  edgeKem = Base64.encode(MlKem.toBytes(MlKem.publicOf(edge.settings.kem)))
+  edgeKem = Base64.encode(edge.settings.kem.publicOf().toBytes())
   byHand = Some(ByHand(host, port, edgeKem))
-  told = joined(Joining(...device(12), edge = byHand, pin = Some(secret(invite(edge).pin))))
-  Test.assertEqual(Ok(TestKeys.ip(11)), Functor.map(told, (one) -> one.address))
+  told = joined(Joining(...device(12), edge = byHand, pin = Some(secret(edge.invite().pin))))
+  Test.assertEqual(Ok(TestKeys.ip(11)), told.map((one) -> one.address))
 }
 
 whoeverIsRefusedIsTold[Test, Go, Async]() {
   with edge = withEdge(True)
-  link = TestKeys.found(InviteLink.parse(invite(edge).text))
+  link = TestKeys.found(InviteLink.parse(edge.invite().text))
   other = InviteLink.InviteLink(...link, code = TestKeys.found(Code.parse("other")))
   Test.assertEqual(
     Some("permission denied: enrolment refused"),
-    troubleOf(joined(Joining(...device(11), invite = Some(InviteLink.format(other)))))
+    troubleOf(joined(Joining(...device(11), invite = Some(other.format()))))
   )
 }
 
@@ -82,8 +81,8 @@ aNetworkThatWasNotNamedIsRefused[Test, Go]() {
     edge = Destination(host = "edge.example", port = 7443),
     network = Network.digestOf(Bytes.fromString("the real one"))
   )
-  joining = Joining(...device(11), invite = Some(InviteLink.format(link)))
-  refused = match try(() -> Join.join(joining)) {
+  joining = Joining(...device(11), invite = Some(link.format()))
+  refused = match try(() -> joining.join()) {
     Enrolment.network(_, _, _) -> Ok(Wire.NetworkResponse(network = Bytes.fromString("another"))),
     Enrolment.enrol(_, _, _) -> unreachable("it does not get so far"),
     else result -> result
@@ -109,10 +108,8 @@ scriptsReadTheMembership[Test]() {
     edge = peer(3),
     coordinator = "10.20.0.3:7400"
   )))
-  Test.assert(
-    String.startsWith(text, "{\"address\":\"10.20.0.10\",\"prefix\":24,\"dns\":\"10.20.0.1\",")
-  )
-  Test.assert(String.contains(text, "\"endpoint\":\":0\",\"allowedIps\":[\"10.20.0.0/24\"]}"))
+  Test.assert(text.startsWith("{\"address\":\"10.20.0.10\",\"prefix\":24,\"dns\":\"10.20.0.1\","))
+  Test.assert(text.contains("\"endpoint\":\":0\",\"allowedIps\":[\"10.20.0.0/24\"]}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -126,15 +123,15 @@ withEdge[Test, Go, Async](Bool hasTls, fn[Test, Go, Async](Running) action) {
     port = Random.run(() -> TestKeys.found(UInt16.fromInt(Random.between(20000, 60000))))
     Identity(certificate, privateKey) =
       Certificate.selfSigned("island", Time.runClock(() -> Clock.now()), Time.hours(1))
-    File.write("${folder}/edge.crt", Certificate.format(certificate))
-    File.writePrivate("${folder}/edge.key", Bytes.fromString(expose(privateKey)))
+    File.write("${folder}/edge.crt", certificate.format())
+    File.writePrivate("${folder}/edge.key", Bytes.fromString(privateKey.expose()))
     endpoint = Endpoint(ip = TestKeys.found(Ip.parse("127.0.0.1")), port)
     enrolment = if hasTls {
       Tls(endpoint, certificateFile = "${folder}/edge.crt", keyFile = "${folder}/edge.key")
     } else {
       Plain(endpoint)
     }
-    der = if hasTls { Certificate.toDer(certificate) } else { Empty.empty() }
+    der = if hasTls { certificate.toDer() } else { Empty.empty() }
     network = networkOf(settings, Destination(host = "127.0.0.1", port), der)
     Task.race(
       () -> {
@@ -153,7 +150,7 @@ withEdge[Test, Go, Async](Bool hasTls, fn[Test, Go, Async](Running) action) {
   }))
   match done {
     Ok(()) -> (),
-    Err(error) -> unreachable(File.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -178,7 +175,7 @@ serve[Go, Async](String folder, Settings settings, Listen enrolment, Network net
       Deployment.configured() -> Some(network),
       Secrets.code() -> Code.random(),
       Secrets.nonce() -> Sealing.random(),
-      Secrets.secretFor(key) -> MlKem.encapsulate(key),
+      Secrets.secretFor(key) -> key.encapsulate(),
       Log.write(_, _, _) -> ()
     })))
   })))
@@ -201,7 +198,7 @@ Network networkOf(Settings settings, Destination enrolment, Bytes.Bytes certific
       port = settings.port,
       enrolment,
       certificate,
-      kem = MlKem.toBytes(MlKem.publicOf(settings.kem))
+      kem = settings.kem.publicOf().toBytes()
     ),
     machines = [],
     subnet = TestKeys.found(Ip.parsePrefix("10.20.0.0/24")),
@@ -216,12 +213,12 @@ Network networkOf(Settings settings, Destination enrolment, Bytes.Bytes certific
 Wire.InviteResponse invite[Go, Async](Running edge) {
   target = Target(to = Client.At(Socket("${edge.folder}/admin.sock")), security = Plaintext)
   request = Wire.InviteRequest(pin = True, address = "", slot = "")
-  answer = try(() -> Client.connect(target, (connection) ->
-    Client.call(connection, Wire.islandInvite, request, ServerTest.options)
-  ))
+  answer = try(() ->
+    target.connect((connection) -> connection.call(Wire.islandInvite, request, ServerTest.options))
+  )
   match answer {
     Ok(invitation) -> invitation,
-    Err(error) -> unreachable(Rpc.errorMessage(error))
+    Err(error) -> unreachable(error.errorMessage())
   }
 }
 
@@ -240,7 +237,7 @@ Joining device(Int number) {
 }
 
 Result<Trouble, Membership<Peer>> joined[Go, Async](Joining joining) {
-  Join.run(() -> try(() -> Join.join(joining)))
+  Join.run(() -> try(() -> joining.join()))
 }
 
 Option<String> troubleOf(Result<Trouble, a> result) {

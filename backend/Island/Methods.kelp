@@ -66,14 +66,14 @@ Method<identity, standing, r> stream[Message<q>, Described<q>, Described<a>](
 
 /// Answers a call, or refuses it to who may not make it. Gives the refusal, for the log. What a call
 /// changed before it was refused stays.
-Option<RpcError> answer[Eq<standing>, Callers, r](
+Option<RpcError> serve[Eq<standing>, Callers, r](
   Method<identity, standing, r> method,
   Call<identity> call,
   standing caller,
   Bytes request
 ) {
   outcome = try(() -> {
-    if !Array.contains(method.callers, caller) {
+    if !method.callers.contains(caller) {
       Calls.refuse(PermissionDenied, "this call is for approved island members")
     }
     method.answer(call, request)
@@ -89,7 +89,7 @@ Option<RpcError> answer[Eq<standing>, Callers, r](
 
 /// What the protocol calls it, without its service: `History`.
 String nameOf(Method<identity, standing, r> method) {
-  getOr(Array.last(String.split(method.path, "/")), method.path)
+  method.path.split("/").last().getOr(method.path)
 }
 
 Method<identity, standing, r> _method[Message<q>](

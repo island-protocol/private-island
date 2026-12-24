@@ -49,15 +49,11 @@ check[Fail<RosterError>](Policy policy, Option<Roster> held, Roster roster) {
   if !_isNext(held, roster.version) || roster.version < policy.floor {
     fail(WrongVersion(version = roster.version))
   }
-  if !Foldable.any(roster.lockKeys, (key) -> key.role == Device) { fail(NoDeviceKey) }
-  Foldable.forEach(roster.members, (member) -> _checkMember(policy, member))
+  if !roster.lockKeys.any((key) -> key.role == Device) { fail(NoDeviceKey) }
+  roster.members.forEach((member) -> policy._checkMember(member))
   _checkDistinct(roster.members, (member) -> member.publicKey, (publicKey) -> SharedKey(publicKey))
   _checkDistinct(roster.members, (member) -> member.address, (address) -> SharedAddress(address))
-  _checkDistinct(
-    roster.members,
-    (member) -> Name.labelOf(member.name),
-    (label) -> SharedLabel(label)
-  )
+  _checkDistinct(roster.members, (member) -> member.name.labelOf(), (label) -> SharedLabel(label))
 }
 
 Bool _isNext(Option<Roster> held, UInt64 version) {
@@ -69,9 +65,9 @@ Bool _isNext(Option<Roster> held, UInt64 version) {
 
 _checkMember[Fail<RosterError>](Policy policy, Member member) {
   Member(name, publicKey, address, ...) = member
-  if !Pool.contains(policy.pool, address) { fail(OutsidePool(name, address)) }
-  if Set.contains(policy.reservedKeys, publicKey) { fail(Reserved(name)) }
-  if Set.contains(policy.reservedAddresses, address) { fail(Reserved(name)) }
+  if !policy.pool.contains(address) { fail(OutsidePool(name, address)) }
+  if policy.reservedKeys.contains(publicKey) { fail(Reserved(name)) }
+  if policy.reservedAddresses.contains(address) { fail(Reserved(name)) }
 }
 
 _checkDistinct[Hash<k>, Fail<RosterError>](
@@ -79,9 +75,9 @@ _checkDistinct[Hash<k>, Fail<RosterError>](
   k fn(Member) keyOf,
   RosterError fn(k) shared
 ) {
-  _ = Foldable.fold(members, Empty.empty(), (seen, member) -> {
+  _ = members.fold(Empty.empty(), (seen, member) -> {
     key = keyOf(member)
-    if Set.contains(seen, key) { fail(shared(key)) }
+    if seen.contains(key) { fail(shared(key)) }
     Set.insert(seen, key)
   })
 }

@@ -7,7 +7,6 @@ import Island.Pair
 import Island.PairMessage
 import Lib.Key (Key)
 import Lib.MlKem
-import Lib.Rpc
 import Lib.X25519 (PublicKey)
 import Std.Time (Instant)
 
@@ -17,20 +16,20 @@ Result<String, Key> with[Go, Outside](Settings settings, PublicKey peer, Route r
   Settings(privateKey, publicKey, hub, ...) = settings
   (own, kem) = MlKem.oneTime()
   with try()
-  proofKey = orFail(Pair.proofKey(privateKey, peer), "its WireGuard key is none")
+  proofKey = Pair.proofKey(privateKey, peer).orFail("its WireGuard key is none")
   offer = Pair.offer(proofKey, publicKey, peer, kem, now)
   response = match Outside.pair(offer, route) {
     Ok(given) -> given,
-    Err(error) -> fail(Rpc.errorMessage(error))
+    Err(error) -> fail(error.errorMessage())
   }
   (answer, signature) = PairMessage.fromResponse(response)
   isGenuine = if peer == hub.publicKey {
-    covered = Pair.answerBytes(offer, answer.ciphertext)
+    covered = offer.answerBytes(answer.ciphertext)
     HomeSignature.isSigned(hub.directoryKey, covered, signature)
   } else {
-    Pair.isAnswer(answer, offer, proofKey)
+    answer.isAnswer(offer, proofKey)
   }
   if !isGenuine { fail("the answer is somebody else's") }
-  secret = orFail(MlKem.open(own, answer.ciphertext), "the answer is no ciphertext")
+  secret = own.open(answer.ciphertext).orFail("the answer is no ciphertext")
   Pair.presharedKey(publicKey, peer, secret)
 }

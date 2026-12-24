@@ -10,7 +10,6 @@ import Island.Coordinator.Relay
 import Island.Coordinator.Rosters
 import Island.Coordinator.Shown
 import Island.Methods (Method)
-import Island.Streams
 import Island.Wire
 import Lib.Protobuf (Described, Message)
 import Lib.Rpc (Streaming)
@@ -64,7 +63,7 @@ EdgeMethod _stream[Message<q>, Described<q>, Described<a>](
   Audience fn(Call<Identity>) audienceOf
 ) {
   Methods.stream(method, callers, (call, _) -> {
-    streams = Streams.open(State.get().streams, audienceOf(call), call.ticket, call.now)
+    streams = State.get().streams.open(audienceOf(call), call.ticket, call.now)
     State.update((edge) -> Edge(...edge, streams))
   })
 }

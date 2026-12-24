@@ -1,10 +1,8 @@
 /// The links of a device as peers of its WireGuard.
 
-import Island.Ladder
 import Island.Member.Neighbours
 import Island.Member.Node (Node)
 import Island.WantedPeer (Aim, WantedPeer)
-import Lib.Ip
 import Lib.WireGuard (Peer, PeerChange)
 import Lib.X25519 (PublicKey)
 import Std.Array
@@ -23,14 +21,14 @@ Array<PeerChange> between(Node before, Node after, Array<Peer> present) {
 /// The peers that nobody wants: neighbours of an earlier run, whose sessions are over at their end
 /// too.
 Array<PeerChange> strangers(Node node) {
-  known = node.settings.fixed ++ Set.fromArray(Map.keys(_wanted(node)))
-  strange = Array.filter(node.peers, (peer) -> !Set.contains(known, peer.publicKey))
-  Functor.map(strange, (peer) -> RemovePeer(peer.publicKey))
+  known = node.settings.fixed ++ Set.fromArray(_wanted(node).keys())
+  strange = node.peers.filter((peer) -> !known.contains(peer.publicKey))
+  strange.map((peer) -> RemovePeer(peer.publicKey))
 }
 
 // The networks of home and the edge are the host's affair.
 Map<PublicKey, WantedPeer> _wanted(Node node) {
-  home = Functor.map(node.home, (link) -> (
+  home = node.home.map((link) -> (
     node.settings.hub.publicKey,
     WantedPeer(
       key = link.keys.key,
@@ -40,7 +38,7 @@ Map<PublicKey, WantedPeer> _wanted(Node node) {
       starts = link.restarts.count
     )
   ))
-  edge = Functor.map(node.edge, (side) -> (
+  edge = node.edge.map((side) -> (
     side.pins.publicKey,
     WantedPeer(
       key = side.keys.key,
@@ -50,16 +48,17 @@ Map<PublicKey, WantedPeer> _wanted(Node node) {
       starts = side.restarts.count
     )
   ))
-  neighbours = Functor.map(Map.values(node.neighbours), (one) -> Functor.map(one.keys, (keys) -> (
-    one.publicKey,
-    WantedPeer(
-      key = keys.key,
-      allowed = Some(if Neighbours.isDirect(node, one) { [Ip.alone(one.address)] } else { [] }),
-      keepalive = Some(keepalive),
-      aim =
-        Functor.map(one.trial, (trial) -> Aim(endpoint = Ladder.target(trial), count = one.starts)),
-      starts = one.starts
-    )
-  )))
+  neighbours = node.neighbours
+    .values()
+    .map((one) -> one.keys.map((keys) -> (
+      one.publicKey,
+      WantedPeer(
+        key = keys.key,
+        allowed = Some(if Neighbours.isDirect(node, one) { [one.address.alone()] } else { [] }),
+        keepalive = Some(keepalive),
+        aim = one.trial.map((trial) -> Aim(endpoint = trial.target(), count = one.starts)),
+        starts = one.starts
+      )
+    )))
   Map.fromArray(Array.filterMap([home, edge] ++ neighbours, (one) -> one))
 }

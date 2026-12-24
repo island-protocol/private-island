@@ -66,7 +66,7 @@ Signer phone = TestKeys.signer(102, "phone", Device)
 Instant start = Time.fromUnix(1795700000)
 
 Instant later(Int seconds) {
-  Time.add(start, Time.seconds(seconds))
+  start.add(Time.seconds(seconds))
 }
 
 /// The device whose key, address and link come from its number.
@@ -84,17 +84,14 @@ Enrolled device(Int number, String name) {
 
 /// An edge where these devices have joined, and no roster says yet who is a member.
 Edge joinedBy[Go](Array<Enrolled> devices) {
-  Edge(
-    ...Edge.empty(settings()),
-    enrolled = Map.fromArray(Functor.map(devices, (one) -> (one.publicKey, one)))
-  )
+  Edge(...settings().empty(), enrolled = Map.fromArray(devices.map((one) -> (one.publicKey, one))))
 }
 
 /// The first roster of the island, with these devices as its members.
 Roster firstRoster(Array<Enrolled> devices) {
   Roster(
     version = 1,
-    members = Functor.map(devices, admitted),
+    members = devices.map(admitted),
     lockKeys = trust.genesis,
     previous = None,
     network = None
@@ -106,14 +103,14 @@ Member admitted(Enrolled device) {
     name = device.name,
     publicKey = device.publicKey,
     address = device.address,
-    approvedBy = LockKey.fingerprintOf(laptop.key)
+    approvedBy = laptop.key.fingerprintOf()
   )
 }
 
 SignedRoster signed[Go](Roster roster, Array<Signer> signers) {
   bytes = RosterMessage.encode(roster)
   message = Approval.signedBytes(bytes)
-  match Functor.map(signers, (signer) -> LockKey.sign(signer.signing, message)) {
+  match signers.map((signer) -> signer.signing.sign(message)) {
     [signature, ...countersignatures] ->
       SignedRoster(bytes, roster, signature, countersignatures, carried = None),
     [] -> unreachable("a roster has a signature")
@@ -133,7 +130,7 @@ Array<Told> happens[State<Edge>, Go](Int second, Event<News, EdgeMethod> event) 
     Deployment.configured() -> None,
     Secrets.code() -> Code.random(),
     Secrets.nonce() -> Sealing.random(),
-    Secrets.secretFor(key) -> MlKem.encapsulate(key),
+    Secrets.secretFor(key) -> key.encapsulate(),
     Log.write(_, _, _) -> ()
   })
   State.update((_) -> after)
@@ -201,7 +198,7 @@ Option<Status> refusal(Array<Told> told, Int ticket) {
 
 /// Whether the call with this ticket was answered, and not refused.
 Bool isDone(Array<Told> told, Int ticket) {
-  Foldable.any(told, (one) -> match one {
+  told.any((one) -> match one {
     (Ticket(number), Answered(Ok(_))) -> number == ticket,
     else -> False
   })
@@ -209,7 +206,7 @@ Bool isDone(Array<Told> told, Int ticket) {
 
 /// What the stream with this ticket says.
 Array<Wire.WatchMembersResponse> shown(Array<Told> told, Int ticket) {
-  Array.filterMap(told, (one) -> match one {
+  told.filterMap((one) -> match one {
     (Ticket(number), More(bytes)) if number == ticket -> Some(_decoded(bytes)),
     else -> None
   })
@@ -217,7 +214,7 @@ Array<Wire.WatchMembersResponse> shown(Array<Told> told, Int ticket) {
 
 /// The interface with these peers, each last heard at that time.
 Event<News, EdgeMethod> looked(Array<(Enrolled, Option<Instant>)> peers) {
-  Happened(Looked(Functor.map(peers, ((device, handshake)) -> peer(device, handshake))))
+  Happened(Looked(peers.map(((device, handshake)) -> peer(device, handshake))))
 }
 
 Peer peer(Enrolled device, Option<Instant> handshake) {
@@ -228,7 +225,7 @@ Peer peer(Enrolled device, Option<Instant> handshake) {
     handshake,
     received = 0,
     sent = 0,
-    allowed = [Ip.alone(device.address)],
+    allowed = [device.address.alone()],
     keepalive = None
   )
 }
@@ -248,5 +245,5 @@ a _decoded[Message<a>](Bytes bytes) {
 }
 
 Option<b> _first(Array<a> items, Option<b> fn(a) choose) {
-  Array.get(Array.filterMap(items, choose), 0)
+  items.filterMap(choose).get(0)
 }

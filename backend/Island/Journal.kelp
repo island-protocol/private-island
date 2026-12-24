@@ -9,8 +9,8 @@ import Std.Process
 a run[Go, r](a fn[Log, r]() action) {
   match action() {
     Log.write(_, message, values) -> {
-      details = Functor.map(values, ((name, value)) -> " ${name}=${value}")
-      Process.printError(Foldable.fold(details, message, (line, detail) -> line ++ detail))
+      details = values.map(((name, value)) -> " ${name}=${value}")
+      Process.printError(details.fold(message, (line, detail) -> line ++ detail))
     }
   }
 }

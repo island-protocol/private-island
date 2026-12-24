@@ -34,8 +34,8 @@ type _Written(
 /// Where the chain starts for a device that goes by this descriptor.
 Trust trustOf(Network network) {
   Network(hub, edge, machines, ...) = network
-  machineKeys = Functor.map(machines, (machine) -> machine.publicKey)
-  machineAddresses = Functor.map(machines, (machine) -> machine.address)
+  machineKeys = machines.map((machine) -> machine.publicKey)
+  machineAddresses = machines.map((machine) -> machine.address)
   Trust(
     policy = Policy(
       pool = network.pool,
@@ -55,7 +55,7 @@ Pinned parse[Fail<JsonError>](String text) {
     pool = written.pool,
     reservedKeys = Set.fromArray(written.reservedKeys),
     reservedAddresses = Set.fromArray(written.reservedAddresses),
-    floor = getOr(written.minRosterVersion, 0)
+    floor = written.minRosterVersion.getOr(0)
   )
   Pinned(
     trust = Trust(policy, genesis = written.lockKeys, pinned = written.rosterDigest),
@@ -70,7 +70,7 @@ Approved take[Fail<NotTaken>](Trust trust, Option<Approved> held, Wire.SignedRos
     Some(approved) if approved.signed.bytes == message.roster -> approved,
     else -> {
       SignedRoster signed = mapError(Malformed, () -> RosterMessage.fromWire(message))
-      mapError(Refused, () -> Approval.approve(trust, held, signed))
+      mapError(Refused, () -> trust.approve(held, signed))
     }
   }
 }

@@ -22,12 +22,9 @@ type Question(Diversion diversion, Int client, Int clientPort, Bytes text)
 /// Reads the address of home's resolver and a list such as `192.0.2.53, fe80::1%wlan0`. `None`
 /// when something in it is no address, or when nobody is in the list.
 Option<Diversion> parse(String resolver, String servers) {
-  hosts = Array.filter(Functor.map(String.split(servers, ","), String.trim), (host) -> host != "")
-  match (
-    Ip.parse(String.trim(resolver)),
-    Traversable.traverse(hosts, (host) -> Udp.address(host, 53))
-  ) {
-    (Some(address), Some(asked)) if Ip.isV4(address) && address != _nowhere && asked != [] ->
+  hosts = servers.split(",").map(String.trim).filter((host) -> host != "")
+  match (Ip.parse(resolver.trim()), hosts.traverse((host) -> Udp.address(host, 53))) {
+    (Some(address), Some(asked)) if address.isV4() && address != _nowhere && asked != [] ->
       Some(Diversion(resolver = Packet.addressNumber(address), servers = asked)),
     else -> None
   }
@@ -35,24 +32,24 @@ Option<Diversion> parse(String resolver, String servers) {
 
 /// The question in a packet to home's resolver. `None` for any other packet, and for a fragment.
 Option<Question> question[Go](Packet packet, Diversion diversion) {
-  header = Packet.headerLength(packet)
-  size = Packet.pair(packet, header + 4)
+  header = packet.headerLength()
+  size = packet.pair(header + 4)
   isQuestion =
-    Packet.isV4(packet) &&
-    Packet.protocol(packet) == 17 &&
-    Packet.destination(packet) == diversion.resolver &&
-    Packet.isWhole(packet) &&
+    packet.isV4() &&
+    packet.protocol() == 17 &&
+    packet.destination() == diversion.resolver &&
+    packet.isWhole() &&
     header >= 20 &&
-    Packet.pair(packet, header + 2) == 53 &&
+    packet.pair(header + 2) == 53 &&
     size >= 8 + _shortestMessage &&
-    header + size <= Packet.statedLength(packet) &&
-    Packet.statedLength(packet) <= Packet.length(packet)
+    header + size <= packet.statedLength() &&
+    packet.statedLength() <= packet.length()
   if isQuestion {
     Some(Question(
       diversion,
-      client = Packet.source(packet),
-      clientPort = Packet.pair(packet, header),
-      text = Packet.bytes(packet, header + 8, header + size)
+      client = packet.source(),
+      clientPort = packet.pair(header),
+      text = packet.bytes(header + 8, header + size)
     ))
   } else {
     None
@@ -67,17 +64,16 @@ Option<Bytes> answer[Go, Async](Question question) {
 Option<Bytes> _firstAnswer[Go, Async](Array<Udp.Address> servers, Bytes text) {
   match servers {
     [] -> None,
-    [server, ...others] ->
-      match try(() -> Task.timeout(Time.seconds(3), () -> Udp.ask(server, text))) {
-        Ok(Some(message)) if _answers(message, text) -> Some(message),
-        else -> _firstAnswer(others, text)
-      }
+    [server, ...others] -> match try(() -> Task.timeout(Time.seconds(3), () -> server.ask(text))) {
+      Ok(Some(message)) if _answers(message, text) -> Some(message),
+      else -> _firstAnswer(others, text)
+    }
   }
 }
 
 /// The packet that brings the answer, as if from the resolver.
 Bytes reply(Question question, Bytes answer) {
-  size = 8 + Bytes.length(answer)
+  size = 8 + answer.length()
   addresses = _bytesOf(question.diversion.resolver, 4) ++ _bytesOf(question.client, 4)
   segment = (Int sum) ->
     _bytesOf(53, 2) ++
@@ -103,10 +99,13 @@ Bytes reply(Question question, Bytes answer) {
 
 /// The checksum of IP and UDP: 0 over bytes that hold their own.
 Int checksum(Bytes bytes) {
-  sum = Foldable.fold(Array.indexed(Bytes.toArray(bytes)), 0, (sum, entry) -> {
-    (index, byte) = entry
-    sum + Int.fromUInt8(byte) * (if index % 2 == 0 { 256 } else { 1 })
-  })
+  sum = bytes
+    .toArray()
+    .indexed()
+    .fold(0, (sum, entry) -> {
+      (index, byte) = entry
+      sum + Int.fromUInt8(byte) * (if index % 2 == 0 { 256 } else { 1 })
+    })
   0xFFFF - _folded(sum)
 }
 
@@ -116,7 +115,7 @@ Int _folded(Int sum) {
 
 // Both begin with the number of the question.
 Bool _answers(Bytes message, Bytes text) {
-  Bytes.length(message) >= _shortestMessage && Bytes.slice(message, 0, 2) == Bytes.slice(text, 0, 2)
+  message.length() >= _shortestMessage && message.slice(0, 2) == text.slice(0, 2)
 }
 
 // The header of a message of DNS.
@@ -128,7 +127,7 @@ Ip.Ip _nowhere = match Ip.fromBytes(_bytesOf(0, 4)) {
 }
 
 Bytes _bytesOf(Int number, Int size) {
-  Bytes.fromArray(Functor.map(Array.range(0, size), (index) ->
-    Num.fromInt(Bits.and(Bits.shiftRight(number, 8 * (size - 1 - index)), 0xFF))
+  Bytes.fromArray(Array.range(0, size).map((index) ->
+    Num.fromInt(number.shiftRight(8 * (size - 1 - index)).and(0xFF))
   ))
 }
