@@ -71,6 +71,9 @@ in
   // lib.optionalAttrs isLinux { inherit (built) trial-ship-logs; };
 
   # Some modules need Linux to compile.
+  # nix build .#check, .#test.<Module> and .#doc, as in every project of Kelp.
+  flake.output.legacyPackages = project.legacyPackages.${system};
+
   flake.output.checks = lib.mkIf isLinux {
     # Every test, the types of every module, and the layout.
     backend-check = pkgs.linkFarm "backend-check" (
