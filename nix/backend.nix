@@ -21,15 +21,33 @@ let
         island = "Island";
       };
 
-  project = kelp.lib.project {
-    src = ../backend;
-    systems = [ system ];
+  projectWith =
+    settings:
+    kelp.lib.project (
+      {
+        src = ../backend;
+        systems = [ system ];
+      }
+      // settings
+    );
+
+  project = projectWith {
     main = programs // lib.optionalAttrs isLinux { trial-ship-logs = "Trial.ShipLogs"; };
     testFiles = pkgs: {
       "vectors.json" = protocol.vectors;
       # Home certifies with it, and the tests do so for real.
       "ssh-keygen" = lib.getExe' pkgs.openssh "ssh-keygen";
     };
+  };
+
+  # The commands of a Mac, made on Linux.
+  mac = "aarch64-darwin";
+  forMac = projectWith {
+    systems = [
+      system
+      mac
+    ];
+    main.island = "IslandOnMac";
   };
 
   built = project.packages.${system};
@@ -58,7 +76,7 @@ let
 
   island = together (map alone (lib.attrNames programs));
 
-  # The same programs as `kelp build` makes them every day, module by module.
+  # The same programs as Kelp makes them every day, module by module.
   everyday = together (map (name: built.${name}) (lib.attrNames programs));
 in
 {
@@ -68,7 +86,10 @@ in
     island-cli = alone "island";
     default = island;
   }
-  // lib.optionalAttrs isLinux { inherit (built) trial-ship-logs; };
+  // lib.optionalAttrs isLinux {
+    inherit (built) trial-ship-logs;
+    island-cli-for-mac = forMac.legacyPackages.${system}.cross.${mac}.island;
+  };
 
   # Some modules need Linux to compile.
   # nix build .#check, .#test.<Module> and .#doc, as in every project of Kelp.

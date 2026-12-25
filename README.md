@@ -312,7 +312,8 @@ Everything goes through the flake:
 nix flake check        # the backend's tests, formatting, VM tests; on Linux
 nix run .#fmt          # format
 nix run .#codegen      # regenerate protobuf code
-nix develop .#backend  # a shell for backend/, with Kelp and Go: kelp test Island
+nix build -L .#check   # the errors of all of backend/; on Linux
+nix build -L .#test.Island.ChainTest   # the tests of one module
 nix run .#deps         # after an import in backend/ that needs a Go module
 (cd mobile && flutter test)
 ```
