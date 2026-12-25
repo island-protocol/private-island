@@ -9,7 +9,7 @@
     };
     # Its inputs stay its own: the programs are then what was tested here, whichever nixpkgs a host
     # has these follow. Kelp builds with one Go, and its core-flake brings that too.
-    kelp.url = "github:purplenoodlesoop/kelp/7040659e69151200a0258332a3c419c0111cd279";
+    kelp.url = "github:purplenoodlesoop/kelp/fafa7474c76cbfd5bcdbedcdcdffb54d7e7e016f";
   };
 
   outputs =

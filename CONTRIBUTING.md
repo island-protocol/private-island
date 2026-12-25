@@ -26,10 +26,12 @@ Thanks for taking an interest in island.
 
 ## Writing the backend
 
-`nix develop .#backend` gives a shell with `kelp`, Go and the files that the
-tests read; `cd backend` and use `kelp check`, `kelp test Island` and `kelp fmt .`
-as you write. Everything in `backend/Island/` compiles on a Mac as well;
-`backend/Linux/` and the programs there do not. How the code is written is in
+As you write, `nix build -L .#check` shows the errors of all modules, and
+`nix build -L .#test.Island.ChainTest` runs the tests of one. `nix run .#fmt`
+formats. Nix sees only what git knows, so `git add` a new file. Everything in `backend/Island/` compiles on a Mac as well;
+`backend/Linux/` and the programs there do not, so there `.#check` has errors
+about them. With a Linux machine as a builder, a Mac checks all with
+`nix build -L .#legacyPackages.x86_64-linux.check`. How the code is written is in
 [DESIGN.md](DESIGN.md#how-the-backend-is-written), and what Kelp made hard goes
 to [backend/FINDINGS.md](backend/FINDINGS.md).
 

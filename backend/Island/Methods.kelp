@@ -47,21 +47,26 @@ Method<identity, standing, r> unary[Message<q>, Described<q>, Message<a>, Descri
 }
 
 /// A method whose answer comes when something else happens. `begin` keeps the ticket.
-Method<identity, standing, r> later[Message<q>, Described<q>, Described<a>](
+Method<identity, standing, r> later[Message<q>, Described<q>, Message<a>, Described<a>](
   Unary<q, a> method,
   Array<standing> callers,
   fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
 ) {
-  _method(method.path, Once((serve) -> Server.unaryBytes(method, serve)), callers, begin)
+  once = (Bytes fn[Go, Async, Fail<RpcError>, Serving](Server.Call, Bytes) serve) ->
+    Server.unary(method, (call, request) -> _read(serve(call, Protobuf.encode(request))))
+  _method(method.path, Once(once), callers, begin)
 }
 
 /// A method that is answered with a stream. `open` keeps the ticket.
-Method<identity, standing, r> stream[Message<q>, Described<q>, Described<a>](
+Method<identity, standing, r> stream[Message<q>, Described<q>, Message<a>, Described<a>](
   Streaming<q, a> method,
   Array<standing> callers,
   fn[Callers, Fail<RpcError>, r](Call<identity>, q) open
 ) {
-  _method(method.path, InTurn((serve) -> Server.streamingBytes(method, serve)), callers, open)
+  inTurn = (ByTurns serve) -> Server.streaming(method, (call, request, send) ->
+    serve(call, Protobuf.encode(request), (bytes) -> send(_read(bytes)))
+  )
+  _method(method.path, InTurn(inTurn), callers, open)
 }
 
 /// Answers a call, or refuses it to who may not make it. Gives the refusal, for the log. What a call
@@ -98,16 +103,12 @@ Method<identity, standing, r> _method[Message<q>](
   Array<standing> callers,
   fn[Callers, Fail<RpcError>, r](Call<identity>, q) begin
 ) {
-  Method(
-    path,
-    kind,
-    callers,
-    answer = (call, bytes) -> begin(
-      call,
-      mapError(
-        (error) -> RpcError(status = InvalidArgument, message = Protobuf.errorMessage(error)),
-        () -> Protobuf.decode(bytes)
-      )
-    )
+  Method(path, kind, callers, answer = (call, bytes) -> begin(call, _read(bytes)))
+}
+
+a _read[Message<a>, Fail<RpcError>](Bytes bytes) {
+  mapError(
+    (error) -> RpcError(status = InvalidArgument, message = Protobuf.errorMessage(error)),
+    () -> Protobuf.decode(bytes)
   )
 }
