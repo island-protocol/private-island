@@ -41,6 +41,9 @@ jobs:
         include:
           - name: backend
             target: .#checks.x86_64-linux.backend-check
+          # The programs are installed as release builds. Each is of a whole program, so two at a time.
+          - name: release tests
+            target: --max-jobs 2 .#legacyPackages.x86_64-linux.test.release
           - name: fmt
             target: .#checks.x86_64-linux.fmt-check
           - name: proto
