@@ -24,6 +24,9 @@ let
   common = island: {
     imports = [ module ];
     networking.firewall.enable = false;
+    # The members' interface is made by hand here. Without this, which the module's helper sets too, a
+    # member that wakes loses the route to the island when the DHCP client reloads.
+    networking.dhcpcd.denyInterfaces = [ "island" ];
     environment.systemPackages = [
       pkgs.wireguard-tools
       pkgs.jq
