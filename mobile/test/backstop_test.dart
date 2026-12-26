@@ -179,13 +179,12 @@ void main() {
   Scope made({String own = _own, HomePairing? home}) {
     final scope = Scope(
       overrides: {
-        MappingStoreOverride(from: plan, to: _fixed<Plan?>(_plan)),
-        MappingStoreOverride(from: deployment, to: _fixed<Deployment?>(_at)),
-        MappingStoreOverride(from: ownKey, to: _fixed<String?>(own)),
-        MappingStoreOverride(from: approved, to: _fixed(true)),
-        MappingStoreOverride(from: held, to: _fixed<Held>(_member)),
-        if (home != null)
-          MappingStoreOverride(from: homePairing, to: _fixed(home)),
+        plan.overrideWith(_fixed<Plan?>(_plan)),
+        deployment.overrideWith(_fixed<Deployment?>(_at)),
+        ownKey.overrideWith(_fixed<String?>(own)),
+        approved.overrideWith(_fixed(true)),
+        held.overrideWith(_fixed<Held>(_member)),
+        if (home != null) homePairing.overrideWith(_fixed(home)),
       },
     )..read(linkSampler);
     addTearDown(scope.dispose);
@@ -469,11 +468,10 @@ void main() {
       final edge = _Unreachable();
       final scope = Scope(
         overrides: {
-          MappingStoreOverride(from: deployment, to: _fixed<Deployment?>(_at)),
-          MappingStoreOverride(from: held, to: _fixed<Held>(_member)),
-          MappingStoreOverride(
-            from: edgeChannel,
-            to: _fixed<ClientChannelBase Function(Deployment)>(
+          deployment.overrideWith(_fixed<Deployment?>(_at)),
+          held.overrideWith(_fixed<Held>(_member)),
+          edgeChannel.overrideWith(
+            _fixed<ClientChannelBase Function(Deployment)>(
               (_) => ClientTransportConnectorChannel(
                 edge,
                 options: const ChannelOptions(

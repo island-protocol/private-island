@@ -109,9 +109,9 @@ extension on StatusRunning {
     if (starting) {
       return "$appName is starting it again, attempt $attempt.";
     }
-    final wait = DateTime.fromMillisecondsSinceEpoch(
-      retryAt,
-    ).difference(DateTime.now()).inSeconds;
+    final wait = DateTime.fromMillisecondsSinceEpoch(retryAt)
+        .difference(DateTime.now())
+        .inSeconds;
     if (attempt > 0 && failure != null) {
       if (retryAt == 0) {
         return "$appName could not start it. It tries again when the network "

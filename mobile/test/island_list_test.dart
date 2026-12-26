@@ -81,27 +81,25 @@ final _roster = Roster(
 Store<T> _fixed<T>(T value) =>
     Store<T>.accum((_) => value, debugLabel: "fixed$T");
 
-Widget _list({required bool withRoster, required bool isApproved}) =>
-    Caffeine(
-      scopeFactory: (_) => Scope(
-        overrides: {
-          MappingStoreOverride(from: following, to: _fixed<Status>(_status)),
-          MappingStoreOverride(from: deployment, to: _fixed<Deployment?>(_at)),
-          MappingStoreOverride(from: ownKey, to: _fixed<String?>(_own)),
-          MappingStoreOverride(from: approved, to: _fixed(isApproved)),
-          MappingStoreOverride(
-            from: trusted,
-            to: _fixed<({SignedRoster signed, Roster roster})?>(
-              withRoster ? (signed: SignedRoster(), roster: _roster) : null,
-            ),
-          ),
-        },
+Widget _list({required bool withRoster, required bool isApproved}) => Caffeine(
+  scopeFactory: (_) => Scope(
+    overrides: {
+      following.overrideWith(_fixed<Status>(_status)),
+      deployment.overrideWith(_fixed<Deployment?>(_at)),
+      ownKey.overrideWith(_fixed<String?>(_own)),
+      approved.overrideWith(_fixed(isApproved)),
+      trusted.overrideWith(
+        _fixed<({SignedRoster signed, Roster roster})?>(
+          withRoster ? (signed: SignedRoster(), roster: _roster) : null,
+        ),
       ),
-      child: MaterialApp(
-        theme: lightTheme,
-        home: const Scaffold(body: SingleChildScrollView(child: IslandList())),
-      ),
-    );
+    },
+  ),
+  child: MaterialApp(
+    theme: lightTheme,
+    home: const Scaffold(body: SingleChildScrollView(child: IslandList())),
+  ),
+);
 
 extension on WidgetTester {
   List<String> get greyLines => [

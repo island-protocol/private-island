@@ -109,10 +109,10 @@ packages:
     dependency: "direct main"
     description:
       name: caffeine
-      sha256: "556c908aafa3a7d877e969017da7678e19ef888fd5d47b3073f6aa5997827c65"
+      sha256: f098d69adcc928356399f382b9d91cbe023eeb8fd34aeeb41660dca664afb75e
       url: "https://pub.dev"
     source: hosted
-    version: "3.0.0"
+    version: "6.0.0"
   characters:
     dependency: transitive
     description:
@@ -250,10 +250,10 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_caffeine
-      sha256: "7fe9c7abba7852484535f8334287ac3dbd45185ab67e9374b5094fcc2f5e786f"
+      sha256: ef17c364d8812c219fbea3cb1812239579c3ff961b13f76c8c67db37a3afb4a7
       url: "https://pub.dev"
     source: hosted
-    version: "3.0.0"
+    version: "6.0.0"
   flutter_foreground_task:
     dependency: "direct main"
     description:

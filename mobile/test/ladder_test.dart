@@ -448,28 +448,27 @@ void main() {
       final fixed = start();
       scope = Scope(
         overrides: {
-          MappingStoreOverride(
-            from: follow.wallClock,
-            to: Store<DateTime Function()>.accum(
+          follow.wallClock.overrideWith(
+            Store<DateTime Function()>.accum(
               (_) =>
                   () => now,
               debugLabel: "testClock",
             ),
           ),
-          MappingStoreOverride(
-            from: follow.plan,
-            to: Store<Plan?>.accum((ctx) {
+          follow.plan.overrideWith(
+            Store<Plan?>.accum((ctx) {
               ctx
-                ..on(follow.ladderDue, (due) async* {
-                  yield follow.routedWhenDue(
+                ..on(follow.ladderDue).set(
+                  (due) => follow.routedWhenDue(
                     ctx.current,
                     due,
                     ctx.read(follow.wallClock)(),
-                  );
-                })
-                ..on(follow.handshakesRead, (read) async* {
-                  yield ctx.current?.routed(read, ctx.read(follow.wallClock)());
-                });
+                  ),
+                )
+                ..on(follow.handshakesRead).set(
+                  (read) =>
+                      ctx.current?.routed(read, ctx.read(follow.wallClock)()),
+                );
               return fixed;
             }, debugLabel: "testPlan"),
           ),

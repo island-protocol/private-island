@@ -13,20 +13,19 @@ import "package:island/island/model/plan.dart";
 import "package:island/island/store/following.dart";
 import "package:island/join/model/joining.dart";
 
-const joinAsked = Event<JoinForm>(debugLabel: "joinAsked");
-const inviteUnreadable = Event<void>(debugLabel: "inviteUnreadable");
+final joinAsked = Event<JoinForm>();
+final inviteUnreadable = Event<void>();
 
 const _refused = "Couldn't join. Make a new code and try again.";
 
-final edge = Store<Edge>.accum((_) => const Edge(), debugLabel: "edge");
+final edge = Store<Edge>.accum((_) => const Edge());
 
 final joining = Store<Joining>.accum((ctx) {
   ctx
-    ..on(inviteUnreadable, (_) async* {
-      yield const Joining.failed(JoinRefused.unreadable);
-    })
-    ..on(joinAsked, (form) async* {
-      yield const Joining.working();
+    ..on(inviteUnreadable)
+        .set((_) => const Joining.failed(JoinRefused.unreadable))
+    ..on(joinAsked).drop((form) async* {
+      yield (_) => const Joining.working();
       try {
         final device = tunnel(ctx);
         final (:at, :fetched) = await edge(ctx).target(form.invitation);
@@ -52,7 +51,7 @@ final joining = Store<Joining>.accum((ctx) {
         }
         await keeper(ctx).keep(pair.private, membership, edgeKey);
         if (!await device.prepare()) {
-          yield Joining.failed(
+          yield (_) => Joining.failed(
             Platform.isMacOS
                 ? "macOS didn't add $appName's network extension. Try again."
                 : "Android didn't allow the VPN. Try again to allow it.",
@@ -61,7 +60,7 @@ final joining = Store<Joining>.accum((ctx) {
         }
         final planned = membership.plan(pair.private, at);
         if (planned == null) {
-          yield const Joining.failed(
+          yield (_) => const Joining.failed(
             "This app doesn't match your island. Install the latest one.",
           );
           return;
@@ -77,14 +76,15 @@ final joining = Store<Joining>.accum((ctx) {
         );
         deploymentAsked(ctx);
         followAsked(ctx);
-        yield const Joining.idle();
+        yield (_) => const Joining.idle();
       } on JoinRefused catch (refusal) {
-        yield Joining.failed(refusal.problem);
+        yield (_) => Joining.failed(refusal.problem);
       } on GrpcError catch (error) {
-        yield Joining.failed(_refused, detail: error.message ?? error.codeName);
+        yield (_) =>
+            Joining.failed(_refused, detail: error.message ?? error.codeName);
       } on Object catch (error) {
-        yield Joining.failed(_refused, detail: "$error");
+        yield (_) => Joining.failed(_refused, detail: "$error");
       }
-    }, concurrency: Concurrency.drop);
+    });
   return const Joining.idle();
-}, debugLabel: "joining");
+});

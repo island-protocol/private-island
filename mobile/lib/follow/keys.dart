@@ -17,11 +17,11 @@ import "package:island/island/model/held.dart";
 import "package:island/island/model/keys.dart";
 import "package:island/island/model/plan.dart";
 
-const pairsOffered = Event<IList<PairOffer>>(debugLabel: "pairsOffered");
-const rotationDue = Event<void>(debugLabel: "rotationDue");
-const pairingDue = Event<void>(debugLabel: "pairingDue");
-const fellowPairingDue = Event<String>(debugLabel: "fellowPairingDue");
-const homePairingDue = Event<void>(debugLabel: "homePairingDue");
+final pairsOffered = Event<IList<PairOffer>>();
+final rotationDue = Event<void>();
+final pairingDue = Event<void>();
+final fellowPairingDue = Event<String>();
+final homePairingDue = Event<void>();
 
 typedef HomePairing = Future<String> Function(
   Pairer made,
@@ -34,22 +34,21 @@ final homePairing = Store<HomePairing>.accum(
   (_) =>
       (made, hub, {required silent, required signing}) =>
           made.initiate(hub, silent: silent, hub: signing),
-  debugLabel: "homePairing",
 );
 
 final kept = Store<({String edge, String hub})?>.accum((ctx) {
-  ctx.on(plan, (next) async* {
+  ctx.on(plan).queue((next) async* {
     if (next == null) {
       return;
     }
     final keys = (edge: next.edge.presharedKey, hub: next.hub.presharedKey);
     if (keys != ctx.current) {
       await keeper(ctx).rekeyed(edge: keys.edge, hub: keys.hub);
-      yield keys;
+      yield (_) => keys;
     }
-  }, concurrency: Concurrency.queue);
+  });
   return null;
-}, debugLabel: "kept");
+});
 
 final rotation = Store<Rotation>.accum((ctx) {
   // Key freshness policy (docs/reactive.md, the clocks that stay): the edge
@@ -57,21 +56,19 @@ final rotation = Store<Rotation>.accum((ctx) {
   // the last fresh key. It never stands in for noticing anything.
   final timer = Timer.periodic(Rotation.every, (_) => rotationDue(ctx));
   ctx
-    ..on(ctx.dispose, (_) async* {
-      timer.cancel();
-    })
-    ..on(held, (kept) async* {
+    ..on(ctx.dispose).run((_) => timer.cancel())
+    ..on(held).parallel((kept) async* {
       if (kept is HeldMember) {
         if (await keeper(ctx).pendingEdge() case final String left) {
-          yield Rotation(fallback: left, switched: DateTime.now());
+          yield (_) => Rotation(fallback: left, switched: DateTime.now());
         }
       }
     })
-    ..on(edgeRejoined, (_) async* {
+    ..on(edgeRejoined).parallel((_) async* {
       await keeper(ctx).keepPendingEdge(null);
-      yield const Rotation();
+      yield (_) => const Rotation();
     })
-    ..on(rotationDue, (_) async* {
+    ..on(rotationDue).drop((_) async* {
       final current = ctx.read(plan);
       final at = ctx.read(deployment);
       if (!ctx.read(active) || current == null || at == null) {
@@ -85,7 +82,7 @@ final rotation = Store<Rotation>.accum((ctx) {
             case RotatedConfirmed(:final key):
               edgeRekeyed(ctx, key);
               await keeper(ctx).keepPendingEdge(null);
-              yield const Rotation();
+              yield (_) => const Rotation();
             case RotatedUnanswered(:final key):
               note(
                 ctx,
@@ -94,7 +91,7 @@ final rotation = Store<Rotation>.accum((ctx) {
                     "kept as a fallback",
               );
               edgeRekeyed(ctx, key);
-              yield Rotation(
+              yield (_) => Rotation(
                 fallback: current.edge.presharedKey,
                 switched: DateTime.now(),
               );
@@ -107,19 +104,19 @@ final rotation = Store<Rotation>.accum((ctx) {
           return;
         }
       }
-    }, concurrency: Concurrency.drop)
-    ..on(handshakesRead, (handshakes) async* {
+    })
+    ..on(handshakesRead).parallel((handshakes) async* {
       final current = ctx.read(plan);
       if (current == null || !ctx.read(active)) {
         return;
       }
       if (ctx.current.heard(handshakes[current.edge.publicKey] ?? 0)) {
         await keeper(ctx).keepPendingEdge(null);
-        yield const Rotation();
+        yield (_) => const Rotation();
       }
     });
   return const Rotation();
-}, debugLabel: "rotation");
+});
 
 final pairing = Store<String?>.accum((ctx) {
   final answered = <String>{};
@@ -303,20 +300,20 @@ final pairing = Store<String?>.accum((ctx) {
   }
 
   ctx
-    ..on(ctx.dispose, (_) async* {
+    ..on(ctx.dispose).run((_) {
       timer.cancel();
       homeRetry?.cancel();
       for (final retry in retries.values) {
         retry.cancel();
       }
     })
-    ..on(networkChanged, (_) async* {
+    ..on(networkChanged).run((_) {
       retryFailed((_) => true);
       if (homeFailures > 0) {
         homePairingDue(ctx);
       }
     })
-    ..on(active, (_) async* {
+    ..on(active).run((_) {
       // Switching off cancels a pending backstop; switching on starts afresh.
       for (final retry in retries.values) {
         retry.cancel();
@@ -325,12 +322,12 @@ final pairing = Store<String?>.accum((ctx) {
       spent.clear();
       homeSettled();
     })
-    ..on(approved, (yes) async* {
+    ..on(approved).run((yes) {
       if (yes) {
         pairingDue(ctx);
       }
     })
-    ..on(links, (alive) async* {
+    ..on(links).run((alive) {
       retryFailed(alive.contains);
       final current = ctx.read(plan);
       if (ctx.current != null &&
@@ -340,12 +337,11 @@ final pairing = Store<String?>.accum((ctx) {
         pairingDue(ctx);
       }
     })
-    ..on(handshakesRead, (read) async* {
+    ..on(handshakesRead).parallel((read) async* {
       handshakeTimes = read;
       if (unreachable case (:final hub, :final since)
-          when DateTime.fromMillisecondsSinceEpoch(
-            read[hub] ?? 0,
-          ).isAfter(since)) {
+          when DateTime.fromMillisecondsSinceEpoch(read[hub] ?? 0)
+              .isAfter(since)) {
         unreachable = null;
         note(ctx, "follow", "home answers again");
       }
@@ -403,10 +399,10 @@ final pairing = Store<String?>.accum((ctx) {
           home > 0 &&
           now.difference(DateTime.fromMillisecondsSinceEpoch(home)) <
               Plan.freshFor) {
-        yield null;
+        yield (_) => null;
       }
     })
-    ..on(pairingDue, (_) async* {
+    ..on(pairingDue).drop((_) async* {
       final current = ctx.read(plan);
       final made = pairer();
       final at = ctx.read(deployment);
@@ -417,7 +413,8 @@ final pairing = Store<String?>.accum((ctx) {
           at == null) {
         return;
       }
-      yield await pairHome(made, current.hub, at);
+      final awaited = await pairHome(made, current.hub, at);
+      yield (_) => awaited;
       for (final fellow in current.neighbours) {
         if ((fellow.machine || made.own.compareTo(fellow.publicKey) < 0) &&
             !refused.contains(fellow.publicKey) &&
@@ -425,8 +422,8 @@ final pairing = Store<String?>.accum((ctx) {
           await pairWith(made, fellow);
         }
       }
-    }, concurrency: Concurrency.drop)
-    ..on(homePairingDue, (_) async* {
+    })
+    ..on(homePairingDue).drop((_) async* {
       final current = ctx.read(plan);
       final made = pairer();
       final at = ctx.read(deployment);
@@ -437,9 +434,10 @@ final pairing = Store<String?>.accum((ctx) {
           at == null) {
         return;
       }
-      yield await pairHome(made, current.hub, at);
-    }, concurrency: Concurrency.drop)
-    ..on(fellowStartedAgain, (peer) async* {
+      final awaited = await pairHome(made, current.hub, at);
+      yield (_) => awaited;
+    })
+    ..on(fellowStartedAgain).run((peer) {
       final own = ctx.read(ownKey);
       final fellow = ctx
           .read(plan)
@@ -454,7 +452,7 @@ final pairing = Store<String?>.accum((ctx) {
         fellowPairingDue(ctx, peer);
       }
     })
-    ..on(fellowPairingDue, (peer) async* {
+    ..on(fellowPairingDue).queue((peer) async* {
       retries.remove(peer);
       final made = pairer();
       final fellow = ctx
@@ -470,13 +468,13 @@ final pairing = Store<String?>.accum((ctx) {
         return;
       }
       await pairWith(made, fellow);
-    }, concurrency: Concurrency.queue)
-    ..on(neighboursMet, (listed) async* {
+    })
+    ..on(neighboursMet).run((listed) {
       final named = listed.map((neighbour) => neighbour.publicKey).toSet();
       refused.removeAll(named);
       retryFailed(named.contains);
     })
-    ..on(pairsOffered, (offers) async* {
+    ..on(pairsOffered).queue((offers) async* {
       final known = ctx
           .read(plan)
           ?.neighbours
@@ -528,6 +526,6 @@ final pairing = Store<String?>.accum((ctx) {
           } on Object catch (_) {}
         }
       }
-    }, concurrency: Concurrency.queue);
+    });
   return null;
-}, debugLabel: "pairing");
+});

@@ -6,17 +6,15 @@ import "package:island/island/store/following.dart";
 import "package:island/island/store/sampler.dart";
 import "package:island_tunnel/island_tunnel.dart";
 
-const extensionRead = Event<({ExtensionState? state})>(
-  debugLabel: "extensionRead",
-);
-const extensionAsked = Event<void>(debugLabel: "extensionAsked");
+final extensionRead = Event<({ExtensionState? state})>();
+final extensionAsked = Event<void>();
 
 final systemExtension = Store<ExtensionState?>.accum((ctx) {
   if (!Platform.isMacOS) {
     return null;
   }
   ctx
-    ..on(extensionAsked, (_) async* {
+    ..on(extensionAsked).drop((_) async* {
       try {
         extensionRead(ctx, (state: await tunnel(ctx).extension()));
       } on Object catch (error) {
@@ -26,19 +24,11 @@ final systemExtension = Store<ExtensionState?>.accum((ctx) {
           "reading the network extension: ${described(error)}",
         );
       }
-    }, concurrency: Concurrency.drop)
-    ..on(statusAsked, (_) async* {
-      extensionAsked(ctx);
     })
-    ..on(systemRead, (_) async* {
-      extensionAsked(ctx);
-    })
-    ..on(deviceWoke, (_) async* {
-      extensionAsked(ctx);
-    })
-    ..on(extensionRead, (read) async* {
-      yield read.state;
-    });
+    ..on(statusAsked).run((_) => extensionAsked(ctx))
+    ..on(systemRead).run((_) => extensionAsked(ctx))
+    ..on(deviceWoke).run((_) => extensionAsked(ctx))
+    ..on(extensionRead).set((read) => read.state);
   extensionAsked(ctx);
   return null;
-}, debugLabel: "systemExtension");
+});

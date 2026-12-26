@@ -11,21 +11,17 @@ import "package:island/members/store/lock.dart";
 import "package:island/members/store/members.dart";
 import "package:island/members/store/recovery.dart";
 
-const recoverOpened = Event<void>(debugLabel: "recoverOpened");
+final recoverOpened = Event<void>();
 
 final phraseField = Store<TextEditingController>.accum((ctx) {
   final controller = TextEditingController();
-  ctx.on(ctx.dispose, (_) async* {
-    controller.dispose();
-  });
+  ctx.on(ctx.dispose).run((_) => controller.dispose());
   return controller;
-}, debugLabel: "phraseField");
-const phraseTyped = Event<({SignedRoster proposal, String typed})>(
-  debugLabel: "phraseTyped",
-);
+});
+final phraseTyped = Event<({SignedRoster proposal, String typed})>();
 
 final recovering = Store<Recovering>.accum((ctx) {
-  Stream<Recovering> countersigned(
+  Stream<Edit<Recovering>> countersigned(
     SignedRoster proposal,
     Uint8List seeds,
   ) async* {
@@ -34,7 +30,7 @@ final recovering = Store<Recovering>.accum((ctx) {
     final public = await tunnel(ctx).lockPublicFromSeeds(seeds);
     final key = LockKey(ed25519: public.ed25519, mlDsa: public.mlDsa);
     if (expected == null || !key.same(expected)) {
-      yield const Recovering.wrong(
+      yield (_) => const Recovering.wrong(
         "These words aren't your island's recovery phrase.",
       );
       return;
@@ -47,7 +43,7 @@ final recovering = Store<Recovering>.accum((ctx) {
             tunnel: tunnel(ctx),
           );
     if (checked == null || checked.valid.any((each) => each.same(key))) {
-      yield const Recovering.wrong(
+      yield (_) => const Recovering.wrong(
         "This change could not be checked, so it was not confirmed.",
       );
       return;
@@ -67,27 +63,27 @@ final recovering = Store<Recovering>.accum((ctx) {
         ),
     );
     ctx.read(phraseField).clear();
-    yield const Recovering.done();
+    yield (_) => const Recovering.done();
   }
 
   ctx
-    ..on(recoverOpened, (_) async* {
+    ..on(recoverOpened).parallel((_) async* {
       ctx.read(phraseField).clear();
-      yield const Recovering.idle();
+      yield (_) => const Recovering.idle();
     })
-    ..on(phraseTyped, (typed) async* {
-      yield const Recovering.working();
+    ..on(phraseTyped).drop((typed) async* {
+      yield (_) => const Recovering.working();
       switch ((await loadWordlist()).read(typed.typed)) {
         case PhraseCount(:final words):
-          yield Recovering.wrong(
+          yield (_) => Recovering.wrong(
             "A recovery phrase has 24 words. This has $words.",
           );
         case PhraseUnknown(:final word):
-          yield Recovering.wrong(
+          yield (_) => Recovering.wrong(
             "“$word” isn't one of the recovery words. Check the spelling.",
           );
         case PhraseChecksum():
-          yield const Recovering.wrong(
+          yield (_) => const Recovering.wrong(
             "These words don't fit together. Check them for a typo.",
           );
         case PhraseEntropy(:final entropy):
@@ -96,7 +92,7 @@ final recovering = Store<Recovering>.accum((ctx) {
           try {
             yield* countersigned(typed.proposal, seeds);
           } on Object catch (error) {
-            yield Recovering.wrong(
+            yield (_) => Recovering.wrong(
               "Couldn't confirm with these words.",
               detail: "$error",
             );
@@ -104,6 +100,6 @@ final recovering = Store<Recovering>.accum((ctx) {
             seeds.wipe();
           }
       }
-    }, concurrency: Concurrency.drop);
+    });
   return const Recovering.idle();
-}, debugLabel: "recovering");
+});

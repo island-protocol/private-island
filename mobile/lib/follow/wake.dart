@@ -11,9 +11,9 @@ import "package:island/island/store/sampler.dart";
 import "package:island/logs/store/shipping.dart";
 import "package:island_tunnel/island_tunnel.dart";
 
-const chainAsked = Event<String>(debugLabel: "chainAsked");
-const rejoinAsked = Event<String>(debugLabel: "rejoinAsked");
-const edgeRejoined = Event<String>(debugLabel: "edgeRejoined");
+final chainAsked = Event<String>();
+final rejoinAsked = Event<String>();
+final edgeRejoined = Event<String>();
 
 class Rejoiner {
   Rejoiner();
@@ -40,10 +40,7 @@ class Rejoiner {
   }
 }
 
-final rejoiner = Store<Rejoiner>.accum(
-  (_) => Rejoiner(),
-  debugLabel: "rejoiner",
-);
+final rejoiner = Store<Rejoiner>.accum((_) => Rejoiner());
 
 final wakeChain = Store<void>.accum((ctx) {
   final changes = tunnel(ctx)
@@ -67,19 +64,13 @@ final wakeChain = Store<void>.accum((ctx) {
   ISet<String> alive = const ISetConst({});
   TunnelState? state;
   ctx
-    ..on(ctx.dispose, (_) async* {
+    ..on(ctx.dispose).parallel((_) async* {
       await changes.cancel();
     })
-    ..on(networkChanged, (_) async* {
-      chainAsked(ctx, "the network changed");
-    })
-    ..on(deviceWoke, (_) async* {
-      chainAsked(ctx, "the device woke");
-    })
-    ..on(tunnelStarted, (_) async* {
-      chainAsked(ctx, "the tunnel started");
-    })
-    ..on(systemRead, (read) async* {
+    ..on(networkChanged).run((_) => chainAsked(ctx, "the network changed"))
+    ..on(deviceWoke).run((_) => chainAsked(ctx, "the device woke"))
+    ..on(tunnelStarted).run((_) => chainAsked(ctx, "the tunnel started"))
+    ..on(systemRead).run((read) {
       final before = state;
       state = read.state;
       // A tunnel the system started, not the app: one already connected when
@@ -91,7 +82,7 @@ final wakeChain = Store<void>.accum((ctx) {
         chainAsked(ctx, "the tunnel is connected");
       }
     })
-    ..on(chainAsked, (why) async* {
+    ..on(chainAsked).restart((why) async* {
       if (!ctx.read(active)) {
         return;
       }
@@ -99,13 +90,13 @@ final wakeChain = Store<void>.accum((ctx) {
       pairingDue(ctx);
       homeDirectoryDue(ctx);
       shippingDue(ctx);
-    }, concurrency: Concurrency.restart)
-    ..on(rejoinAsked, (why) async* {
+    })
+    ..on(rejoinAsked).drop((why) async* {
       if (ctx.read(active)) {
         await rejoin(why);
       }
-    }, concurrency: Concurrency.drop)
-    ..on(links, (now) async* {
+    })
+    ..on(links).run((now) {
       final before = alive;
       alive = now;
       final current = ctx.read(plan);
@@ -125,4 +116,4 @@ final wakeChain = Store<void>.accum((ctx) {
         homeDirectoryDue(ctx);
       }
     });
-}, debugLabel: "wakeChain");
+});

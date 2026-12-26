@@ -10,8 +10,8 @@ import "package:island/members/store/listing_steps.dart";
 import "package:island/members/store/lock.dart";
 
 extension ProposalSteps on StoreAcc<Listing> {
-  Stream<Listing> countersigned(SignedRoster proposal) async* {
-    yield busy("Checking the change…");
+  Stream<Edit<Listing>> countersigned(SignedRoster proposal) async* {
+    yield (_) => busy("Checking the change…");
     final mine = read(ownLock);
     final at = read(deployment);
     if (mine == null || at == null || !read(canSign)) {
@@ -27,7 +27,7 @@ extension ProposalSteps on StoreAcc<Listing> {
       yield* listed("This change could not be checked, so it was not made.");
       return;
     }
-    yield busy(listingWaiting);
+    yield (_) => busy(listingWaiting);
     try {
       final signature = await tunnel(this).lockSign(
         SignedRosterCheck.signedBytes(proposal.roster),
@@ -50,8 +50,8 @@ extension ProposalSteps on StoreAcc<Listing> {
     }
   }
 
-  Stream<Listing> networkTrusted(Deployment network) async* {
-    yield busy("Asking the edge for changes already waiting…");
+  Stream<Edit<Listing>> networkTrusted(Deployment network) async* {
+    yield (_) => busy("Asking the edge for changes already waiting…");
     final SignedRoster? waiting;
     try {
       final response = await island(

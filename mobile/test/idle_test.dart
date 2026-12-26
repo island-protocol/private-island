@@ -91,12 +91,10 @@ final _first = SignedRoster(
   mlDsaSignature: List.filled(3309, 4),
 );
 
-const _listed = Event<Listing>(debugLabel: "listed");
+final _listed = Event<Listing>(debugLabel: "listed");
 
 final _listing = Store<Listing>.accum((ctx) {
-  ctx.on(_listed, (next) async* {
-    yield next;
-  });
+  ctx.on(_listed).set((next) => next);
   return const Listing.loading();
 }, debugLabel: "fakeListing");
 
@@ -111,11 +109,10 @@ void main() {
   Scope made() {
     final scope = Scope(
       overrides: {
-        MappingStoreOverride(
-          from: deployment,
-          to: Store<Deployment?>.accum((_) => _at, debugLabel: "fixedAt"),
+        deployment.overrideWith(
+          Store<Deployment?>.accum((_) => _at, debugLabel: "fixedAt"),
         ),
-        MappingStoreOverride(from: listing, to: _listing),
+        listing.overrideWith(_listing),
       },
     );
     addTearDown(scope.dispose);

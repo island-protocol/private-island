@@ -17,7 +17,6 @@ import "package:island/island/model/held.dart";
 /// The channel the members stream opens to the edge; a test gives its own.
 final edgeChannel = Store<ClientChannelBase Function(Deployment)>.accum(
   (_) => Edge.island,
-  debugLabel: "edgeChannel",
 );
 
 final streams = Store<void>.accum((ctx) {
@@ -115,29 +114,17 @@ final streams = Store<void>.accum((ctx) {
   }
 
   ctx
-    ..on(deployment, (_) async* {
-      reopen();
-    })
-    ..on(held, (_) async* {
-      reopen();
-    })
-    ..on(active, (on) async* {
-      on ? reopen() : close();
-    })
-    ..on(networkChanged, (_) async* {
-      reopen();
-    })
-    ..on(edgeRejoined, (_) async* {
-      reopenBroken();
-    })
-    ..on(links, (alive) async* {
+    ..on(deployment).run((_) => reopen())
+    ..on(held).run((_) => reopen())
+    ..on(active).run((on) => on ? reopen() : close())
+    ..on(networkChanged).run((_) => reopen())
+    ..on(edgeRejoined).run((_) => reopenBroken())
+    ..on(links).run((alive) {
       if (ctx.read(plan) case final current?
           when alive.contains(current.edge.publicKey)) {
         reopenBroken();
       }
     })
-    ..on(ctx.dispose, (_) async* {
-      close();
-    });
+    ..on(ctx.dispose).run((_) => close());
   reopen();
-}, debugLabel: "streams");
+});

@@ -26,9 +26,9 @@ final _noDeployment = Store<Deployment?>.accum(
 );
 
 final _asked = Store<Inviting>.accum((ctx) {
-  ctx.on(inviteAsked, (named) async* {
-    yield Inviting.open(_code, slot: named.isEmpty ? null : named);
-  });
+  ctx
+      .on(inviteAsked)
+      .set((named) => Inviting.open(_code, slot: named.isEmpty ? null : named));
   return const Inviting.idle();
 }, debugLabel: "asked");
 
@@ -50,9 +50,9 @@ Widget _screen(Iterable<LimitedSlot> slots, {Store<Inviting>? asking}) =>
     Caffeine(
       scopeFactory: (_) => Scope(
         overrides: {
-          MappingStoreOverride(from: deployment, to: _noDeployment),
-          MappingStoreOverride(from: inviting, to: asking ?? _asked),
-          MappingStoreOverride(from: listing, to: _listed(slots)),
+          deployment.overrideWith(_noDeployment),
+          inviting.overrideWith(asking ?? _asked),
+          listing.overrideWith(_listed(slots)),
         },
       ),
       child: MaterialApp(theme: lightTheme, home: const InviteScreen()),

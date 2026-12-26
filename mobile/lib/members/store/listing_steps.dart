@@ -20,7 +20,7 @@ const listingSaved =
     "confirms it.";
 
 extension ListingSteps on StoreAcc<Listing> {
-  Stream<Listing> listed([String? problem, String? detail]) async* {
+  Stream<Edit<Listing>> listed([String? problem, String? detail]) async* {
     try {
       final response = await island(
         (client) => client.members(MembersRequest()),
@@ -46,7 +46,7 @@ extension ListingSteps on StoreAcc<Listing> {
       final proposal = response.hasProposal() ? response.proposal : null;
       final roster = read(trusted)?.roster;
       final checked = await checking(proposal);
-      yield Listing.listed(
+      yield (_) => Listing.listed(
         members: response.members.toIList(),
         offered: response.offeredLockKeys.toIList(),
         networks: [
@@ -61,9 +61,9 @@ extension ListingSteps on StoreAcc<Listing> {
         detail: detail,
       );
     } on GrpcError catch (error) {
-      yield Listing.failed(error.message ?? error.codeName);
+      yield (_) => Listing.failed(error.message ?? error.codeName);
     } on Object catch (error) {
-      yield Listing.failed("$error");
+      yield (_) => Listing.failed("$error");
     }
   }
 
@@ -92,8 +92,8 @@ extension ListingSteps on StoreAcc<Listing> {
     final other => other,
   };
 
-  Stream<Listing> submitted(SignedRoster signed) async* {
-    yield busy("Saving the change…");
+  Stream<Edit<Listing>> submitted(SignedRoster signed) async* {
+    yield (_) => busy("Saving the change…");
     final at = read(deployment);
     String? home;
     if (at != null) {
@@ -128,12 +128,12 @@ extension ListingSteps on StoreAcc<Listing> {
     });
   }
 
-  Stream<Listing> signing(
+  Stream<Edit<Listing>> signing(
     String reason,
     void Function(Roster next, LockKey mine) change, {
     Deployment? network,
   }) async* {
-    yield busy("Asking home for the current list…");
+    yield (_) => busy("Asking home for the current list…");
     final mine = read(ownLock);
     final at = read(deployment);
     if (mine == null || at == null || !read(canSign)) {
@@ -165,7 +165,7 @@ extension ListingSteps on StoreAcc<Listing> {
       yield* listed("Home would refuse this change, so it was not made.");
       return;
     }
-    yield busy(listingWaiting);
+    yield (_) => busy(listingWaiting);
     final bytes = next.writeToBuffer();
     try {
       final signature = await tunnel(this)

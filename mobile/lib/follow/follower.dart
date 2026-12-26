@@ -26,24 +26,20 @@ import "package:island/lock/model/roster_check.dart";
 import "package:island/logs/store/shipping.dart";
 import "package:island_tunnel/island_tunnel.dart";
 
-const followStarted = Event<void>(debugLabel: "followStarted");
-const edgeRekeyed = Event<String>(debugLabel: "edgeRekeyed");
-const hubRekeyed = Event<String>(debugLabel: "hubRekeyed");
-const fellowRekeyed = Event<({String publicKey, String key})>(
-  debugLabel: "fellowRekeyed",
-);
-const neighboursMet = Event<IList<Neighbour>>(debugLabel: "neighboursMet");
-const rosterHeard = Event<SignedRoster>(debugLabel: "rosterHeard");
-const directoryHeard = Event<SignedDirectory>(debugLabel: "directoryHeard");
-const edgeRosterHeard = Event<SignedRoster>(debugLabel: "edgeRosterHeard");
-const vouchedDigest = Event<List<int>>(debugLabel: "vouchedDigest");
+final followStarted = Event<void>();
+final edgeRekeyed = Event<String>();
+final hubRekeyed = Event<String>();
+final fellowRekeyed = Event<({String publicKey, String key})>();
+final neighboursMet = Event<IList<Neighbour>>();
+final rosterHeard = Event<SignedRoster>();
+final directoryHeard = Event<SignedDirectory>();
+final edgeRosterHeard = Event<SignedRoster>();
+final vouchedDigest = Event<List<int>>();
 
 final homeDigest = Store<List<int>?>.accum((ctx) {
   ctx
-    ..on(vouchedDigest, (digest) async* {
-      yield digest;
-    })
-    ..on(edgeRosterHeard, (signed) async* {
+    ..on(vouchedDigest).set((digest) => digest)
+    ..on(edgeRosterHeard).run((signed) {
       final vouched = ctx.current;
       if (vouched != null &&
           const ListEquality<int>().equals(
@@ -54,24 +50,21 @@ final homeDigest = Store<List<int>?>.accum((ctx) {
       } else {
         hubRosterAsked(ctx);
       }
-    }, concurrency: Concurrency.queue);
+    });
   return null;
-}, debugLabel: "homeDigest");
-const pairsAsked = Event<void>(debugLabel: "pairsAsked");
-const handshakesRead = Event<Map<String, int>>(debugLabel: "handshakesRead");
-const fellowUnconfirmed = Event<String>(debugLabel: "fellowUnconfirmed");
-const fellowStartedAgain = Event<String>(debugLabel: "fellowStartedAgain");
-const handshakesMissed = Event<void>(debugLabel: "handshakesMissed");
-const tunnelRead = Event<({String? digest})>(debugLabel: "tunnelRead");
-const heldChanged = Event<Held>(debugLabel: "heldChanged");
-const activeSet = Event<bool>(debugLabel: "activeSet");
+});
+final pairsAsked = Event<void>();
+final handshakesRead = Event<Map<String, int>>();
+final fellowUnconfirmed = Event<String>();
+final fellowStartedAgain = Event<String>();
+final handshakesMissed = Event<void>();
+final tunnelRead = Event<({String? digest})>();
+final heldChanged = Event<Held>();
+final activeSet = Event<bool>();
 
-final tunnel = Store<IslandTunnel>.accum(
-  (_) => const IslandTunnel(),
-  debugLabel: "tunnel",
-);
+final tunnel = Store<IslandTunnel>.accum((_) => const IslandTunnel());
 
-final keeper = Store<Keeper>.accum((_) => const Keeper(), debugLabel: "keeper");
+final keeper = Store<Keeper>.accum((_) => const Keeper());
 
 void note(
   StoreAcc<Object?> ctx,
@@ -98,45 +91,43 @@ String described(Object error) => switch (error) {
 };
 
 final active = Store<bool>.accum((ctx) {
-  ctx.on(activeSet, (on) async* {
-    yield on;
-  });
+  ctx.on(activeSet).set((on) => on);
   return false;
-}, debugLabel: "active");
+});
 
 final held = Store<Held>.accum((ctx) {
   ctx
-    ..on(followStarted, (_) async* {
-      yield await keeper(ctx).read();
-    }, concurrency: Concurrency.restart)
-    ..on(heldChanged, (next) async* {
-      yield next;
-    });
+    ..on(followStarted).restart((_) async* {
+      final awaited = await keeper(ctx).read();
+      yield (_) => awaited;
+    })
+    ..on(heldChanged).set((next) => next);
   return const Held.unread();
-}, debugLabel: "held");
+});
 
-const deploymentAsked = Event<void>(debugLabel: "deploymentAsked");
+final deploymentAsked = Event<void>();
 
 final deployment = Store<Deployment?>.accum((ctx) {
-  ctx.on(deploymentAsked, (_) async* {
-    yield await const Edge().deployment();
-  }, concurrency: Concurrency.drop);
+  ctx.on(deploymentAsked).drop((_) async* {
+    final awaited = await const Edge().deployment();
+    yield (_) => awaited;
+  });
   deploymentAsked(ctx);
   return null;
-}, debugLabel: "deployment");
+});
 
-const trustedAsked = Event<void>(debugLabel: "trustedAsked");
+final trustedAsked = Event<void>();
 
 final trusted = Store<({SignedRoster signed, Roster roster})?>.accum((ctx) {
   ctx
-    ..on(trustedAsked, (_) async* {
+    ..on(trustedAsked).drop((_) async* {
       if (await keeper(ctx).roster() case final SignedRoster signed) {
         final roster = Roster.fromBuffer(signed.roster);
-        yield (signed: signed, roster: roster);
+        yield (_) => (signed: signed, roster: roster);
         await followNetwork(ctx, roster);
       }
-    }, concurrency: Concurrency.drop)
-    ..on(rosterHeard, (signed) async* {
+    })
+    ..on(rosterHeard).queue((signed) async* {
       final at = ctx.read(deployment);
       final current = ctx.current;
       if (at == null ||
@@ -157,13 +148,13 @@ final trusted = Store<({SignedRoster signed, Roster roster})?>.accum((ctx) {
         );
         await keeper(ctx)
             .keepRoster(moved ? signed : (signed.deepCopy()..clearNetwork()));
-        yield (signed: signed, roster: accepted);
+        yield (_) => (signed: signed, roster: accepted);
         await followNetwork(ctx, accepted, moved ? signed.network : null);
       }
-    }, concurrency: Concurrency.queue);
+    });
   trustedAsked(ctx);
   return null;
-}, debugLabel: "trusted");
+});
 
 Future<void> followNetwork(
   StoreAcc<Object?> ctx,
@@ -217,22 +208,23 @@ Future<void> followNetwork(
 
 final pairKeys = Store<IMap<String, String>>.accum((ctx) {
   ctx
-    ..on(pairsAsked, (_) async* {
-      yield (await keeper(ctx).pairs()).lock;
-    }, concurrency: Concurrency.drop)
-    ..on(fellowRekeyed, (paired) async* {
+    ..on(pairsAsked).drop((_) async* {
+      final awaited = await keeper(ctx).pairs();
+      yield (_) => awaited.lock;
+    })
+    ..on(fellowRekeyed).queue((paired) async* {
       final next = ctx.current.add(paired.publicKey, paired.key);
       await keeper(ctx).keepPairs(next.unlock);
-      yield next;
-    }, concurrency: Concurrency.queue);
+      yield (_) => next;
+    });
   pairsAsked(ctx);
   return const IMapConst({});
-}, debugLabel: "pairKeys");
+});
 
-const hubRosterAsked = Event<void>(debugLabel: "hubRosterAsked");
+final hubRosterAsked = Event<void>();
 
 final hubRoster = Store<void>.accum((ctx) {
-  ctx.on(hubRosterAsked, (_) async* {
+  ctx.on(hubRosterAsked).drop((_) async* {
     final at = ctx.read(deployment);
     if (at == null || !ctx.read(active)) {
       return;
@@ -240,8 +232,8 @@ final hubRoster = Store<void>.accum((ctx) {
     try {
       await syncWithHome(ctx, at);
     } on Object catch (_) {}
-  }, concurrency: Concurrency.drop);
-}, debugLabel: "hubRoster");
+  });
+});
 
 Future<void> syncWithHome(StoreAcc<Object?> ctx, Deployment at) async {
   if (ctx.read(approved)) {
@@ -297,40 +289,41 @@ Future<void> _syncWithHub(StoreAcc<Object?> ctx, Deployment at) async {
   }
 }
 
-const hubEndpointAsked = Event<void>(debugLabel: "hubEndpointAsked");
+final hubEndpointAsked = Event<void>();
 
 final savedHub = Store<String?>.accum((ctx) {
-  ctx.on(hubEndpointAsked, (_) async* {
-    yield await keeper(ctx).hubEndpoint();
-  }, concurrency: Concurrency.drop);
+  ctx.on(hubEndpointAsked).drop((_) async* {
+    final awaited = await keeper(ctx).hubEndpoint();
+    yield (_) => awaited;
+  });
   hubEndpointAsked(ctx);
   return null;
-}, debugLabel: "savedHub");
+});
 
-const hubCandidatesAsked = Event<void>(debugLabel: "hubCandidatesAsked");
+final hubCandidatesAsked = Event<void>();
 
 final savedHubCandidates = Store<KeptHub?>.accum((ctx) {
   ctx
-    ..on(hubCandidatesAsked, (_) async* {
-      yield ctx.read(held) is HeldMember
+    ..on(hubCandidatesAsked).restart((_) async* {
+      final next = ctx.read(held) is HeldMember
           ? await keeper(ctx).hubCandidates()
           : null;
-    }, concurrency: Concurrency.restart)
-    ..on(held, (_) async* {
-      hubCandidatesAsked(ctx);
-    });
+      yield (_) => next;
+    })
+    ..on(held).run((_) => hubCandidatesAsked(ctx));
   hubCandidatesAsked(ctx);
   return null;
-}, debugLabel: "savedHubCandidates");
+});
 
-const ownKeyAsked = Event<String>(debugLabel: "ownKeyAsked");
+final ownKeyAsked = Event<String>();
 
 final ownKey = Store<String?>.accum((ctx) {
   ctx
-    ..on(ownKeyAsked, (private) async* {
-      yield await tunnel(ctx).publicKey(private);
-    }, concurrency: Concurrency.restart)
-    ..on(held, (kept) async* {
+    ..on(ownKeyAsked).restart((private) async* {
+      final awaited = await tunnel(ctx).publicKey(private);
+      yield (_) => awaited;
+    })
+    ..on(held).run((kept) {
       if (kept case HeldMember(:final privateKey)) {
         ownKeyAsked(ctx, privateKey);
       }
@@ -339,7 +332,7 @@ final ownKey = Store<String?>.accum((ctx) {
     ownKeyAsked(ctx, privateKey);
   }
   return null;
-}, debugLabel: "ownKey");
+});
 
 final approved = Store<bool>.derive((ctx) {
   final at = deployment(ctx);
@@ -348,7 +341,7 @@ final approved = Store<bool>.derive((ctx) {
   return at != null &&
       own != null &&
       (!at.lockdown || roster?.admitting(own) != null);
-}, debugLabel: "approved");
+});
 
 final plan = Store<Plan?>.accum((ctx) {
   Plan? fresh() =>
@@ -370,45 +363,37 @@ final plan = Store<Plan?>.accum((ctx) {
           .remembered(ctx.read(savedHubCandidates));
   IList<String>? reported;
   ctx
-    ..on(held, (_) async* {
-      yield fresh();
-    })
-    ..on(deployment, (at) async* {
-      yield switch ((ctx.current, at)) {
+    ..on(held).set((_) => fresh())
+    ..on(deployment).set(
+      (at) => switch ((ctx.current, at)) {
         (final Plan current, final Deployment pinned) => current.repinned(
           pinned,
         ),
         _ => fresh(),
-      };
-    })
-    ..on(savedHub, (endpoint) async* {
+      },
+    )
+    ..on(savedHub).parallel((endpoint) async* {
       if (ctx.current case final Plan current
           when endpoint != null && current.hub.endpoint == null) {
-        yield current.movedHub(endpoint);
+        yield (_) => current.movedHub(endpoint);
       }
     })
-    ..on(savedHubCandidates, (kept) async* {
+    ..on(savedHubCandidates).parallel((kept) async* {
       if (ctx.current case final Plan current when kept != null) {
-        yield current.remembered(kept).hubChosen(DateTime.now());
+        yield (_) => current.remembered(kept).hubChosen(DateTime.now());
       }
     })
-    ..on(tunnelStarted, (_) async* {
-      yield ctx.current?.cameUp(DateTime.now());
-    })
-    ..on(edgeRekeyed, (key) async* {
-      yield ctx.current?.rekeyedEdge(key);
-    })
-    ..on(hubRekeyed, (key) async* {
-      yield ctx.current?.rekeyedHub(key);
-    })
-    ..on(fellowRekeyed, (paired) async* {
-      yield ctx.current?.rekeyedFellow(paired.publicKey, paired.key);
-    })
-    ..on(neighboursMet, (listed) async* {
+    ..on(tunnelStarted).set((_) => ctx.current?.cameUp(DateTime.now()))
+    ..on(edgeRekeyed).set((key) => ctx.current?.rekeyedEdge(key))
+    ..on(hubRekeyed).set((key) => ctx.current?.rekeyedHub(key))
+    ..on(
+      fellowRekeyed,
+    ).set((paired) => ctx.current?.rekeyedFellow(paired.publicKey, paired.key))
+    ..on(neighboursMet).parallel((listed) async* {
       final at = ctx.read(deployment);
       if (ctx.current case final Plan current when at != null) {
         final roster = ctx.read(trusted)?.roster;
-        yield current.met(
+        yield (_) => current.met(
           listed
               .map((neighbour) => neighbour.fellow(roster, at))
               .nonNulls
@@ -417,7 +402,7 @@ final plan = Store<Plan?>.accum((ctx) {
         );
       }
     })
-    ..on(directoryHeard, (signed) async* {
+    ..on(directoryHeard).queue((signed) async* {
       final at = ctx.read(deployment);
       if (at == null) {
         return;
@@ -444,10 +429,10 @@ final plan = Store<Plan?>.accum((ctx) {
           await keeper(ctx).keepHubEndpoint(hub);
           hubEndpointAsked(ctx);
         }
-        yield ctx.current?.located(endpoints, own: ctx.read(ownKey));
+        yield (state) => state?.located(endpoints, own: ctx.read(ownKey));
       }
-    }, concurrency: Concurrency.queue)
-    ..on(homeDirectoryHeard, (signed) async* {
+    })
+    ..on(homeDirectoryHeard).queue((signed) async* {
       final at = ctx.read(deployment);
       if (at == null) {
         return;
@@ -494,13 +479,13 @@ final plan = Store<Plan?>.accum((ctx) {
                       "new path",
           );
         }
-        yield next;
+        yield (_) => next;
         for (final key in again.union(first)) {
           fellowStartedAgain(ctx, key);
         }
       }
-    }, concurrency: Concurrency.queue)
-    ..on(fellowUnconfirmed, (key) async* {
+    })
+    ..on(fellowUnconfirmed).parallel((key) async* {
       if (ctx.current case final Plan current
           when current.direct.contains(key)) {
         final name = current.neighbours
@@ -513,13 +498,11 @@ final plan = Store<Plan?>.accum((ctx) {
           "pairing with $name failed while direct: through home until it "
               "answers again",
         );
-        yield current.unconfirmed(key, DateTime.now());
+        yield (_) => current.unconfirmed(key, DateTime.now());
       }
     })
-    ..on(localsRead, (own) async* {
-      yield ctx.current?.sited(reported ?? own);
-    })
-    ..on(networkChanged, (own) async* {
+    ..on(localsRead).set((own) => ctx.current?.sited(reported ?? own))
+    ..on(networkChanged).parallel((own) async* {
       final before = reported;
       reported = own;
       if ((before, ctx.current) case (
@@ -528,26 +511,25 @@ final plan = Store<Plan?>.accum((ctx) {
       )) {
         final moved = current.moved(was, own, DateTime.now());
         note(ctx, "follow", moved.said);
-        yield moved.plan;
+        yield (_) => moved.plan;
       }
     })
-    ..on(handshakesRead, (handshakes) async* {
+    ..on(handshakesRead).parallel((handshakes) async* {
       final current = ctx.current;
       final next = current?.routed(handshakes, DateTime.now());
       noteHubBack(ctx, current, next);
-      yield next;
+      yield (_) => next;
     })
-    ..on(ladderDue, (due) async* {
-      yield routedWhenDue(ctx.current, due, ctx.read(wallClock)());
-    })
-    ..on(handshakesMissed, (_) async* {
+    ..on(ladderDue)
+        .set((due) => routedWhenDue(ctx.current, due, ctx.read(wallClock)()))
+    ..on(handshakesMissed).parallel((_) async* {
       final current = ctx.current;
       final next = current?.unheard(DateTime.now());
       noteHubBack(ctx, current, next);
-      yield next;
+      yield (_) => next;
     });
   return fresh();
-}, debugLabel: "plan");
+});
 
 void noteHubBack(StoreAcc<Object?> ctx, Plan? before, Plan? after) {
   if ((before?.hubLocal, after) case (final String local, final Plan next)
@@ -561,22 +543,17 @@ void noteHubBack(StoreAcc<Object?> ctx, Plan? before, Plan? after) {
   }
 }
 
-const applyAsked = Event<void>(debugLabel: "applyAsked");
-const restartSet = Event<Restart>(debugLabel: "restartSet");
+final applyAsked = Event<void>();
+final restartSet = Event<Restart>();
 
 final restart = Store<Restart>.accum((ctx) {
-  ctx.on(restartSet, (next) async* {
-    yield next;
-  });
+  ctx.on(restartSet).set((next) => next);
   return noRestart;
-}, debugLabel: "restart");
+});
 
-final wallClock = Store<DateTime Function()>.accum(
-  (_) => DateTime.now,
-  debugLabel: "wallClock",
-);
+final wallClock = Store<DateTime Function()>.accum((_) => DateTime.now);
 
-const ladderDue = Event<DateTime>(debugLabel: "ladderDue");
+final ladderDue = Event<DateTime>();
 
 // A timer can fire a little before the wall clock reaches the deadline it
 // was set for; the ladder is moved as of that deadline, so an early fire
@@ -606,27 +583,19 @@ final ladderClock = Store<void>.accum((ctx) {
   }
 
   ctx
-    ..on(ctx.dispose, (_) async* {
-      next?.cancel();
-    })
-    ..on(plan, (current) async* {
-      scheduled(current);
-    })
-    ..on(active, (_) async* {
-      scheduled(ctx.read(plan));
-    });
+    ..on(ctx.dispose).run((_) => next?.cancel())
+    ..on(plan).run(scheduled)
+    ..on(active).run((_) => scheduled(ctx.read(plan)));
   scheduled(ctx.read(plan));
-}, debugLabel: "ladderClock");
+});
 
 final links = Store<ISet<String>>.accum((ctx) {
-  ctx.on(handshakesRead, (read) async* {
-    yield Plan.alive(read, DateTime.now());
-  });
+  ctx.on(handshakesRead).set((read) => Plan.alive(read, DateTime.now()));
   return const ISetConst({});
-}, debugLabel: "links");
+});
 
-const tunnelStarted = Event<void>(debugLabel: "tunnelStarted");
-const restartDue = Event<String>(debugLabel: "restartDue");
+final tunnelStarted = Event<void>();
+final restartDue = Event<String>();
 
 final applied = Store<Applied>.accum((ctx) {
   ctx
@@ -706,7 +675,7 @@ final applied = Store<Applied>.accum((ctx) {
   }
 
   Plan? last;
-  Stream<Applied> apply(Plan? next) async* {
+  Stream<Edit<Applied>> apply(Plan? next) async* {
     final config = next?.config;
     if (!ctx.read(active) ||
         next == null ||
@@ -724,14 +693,14 @@ final applied = Store<Applied>.accum((ctx) {
           "follow",
           "not applied: island is off (the saved choice says off)",
         );
-        yield const Applied();
+        yield (_) => const Applied();
         return;
       }
       last = next;
       settled();
       spent = false;
       note(ctx, "follow", "applied: $changes");
-      yield Applied(config: config);
+      yield (_) => Applied(config: config);
       watched(ctx.read(links));
       if (!started) {
         started = true;
@@ -744,24 +713,24 @@ final applied = Store<Applied>.accum((ctx) {
         "applying failed, again on the next event: ${described(error)}",
         error: true,
       );
-      yield Applied(config: ctx.current.config, failure: described(error));
+      yield (now) => Applied(config: now.config, failure: described(error));
       retryLater("applying failed");
     }
   }
 
-  Stream<Applied> restartNow(String reason) async* {
+  Stream<Edit<Applied>> restartNow(String reason) async* {
     note(ctx, "watchdog", "restarting the tunnel: $reason");
     await tunnel(ctx).down();
     if (!ctx.read(active)) {
       note(ctx, "watchdog", "island was turned off meanwhile: not starting");
-      yield const Applied();
+      yield (_) => const Applied();
       return;
     }
-    yield const Applied();
+    yield (_) => const Applied();
     applyAsked(ctx);
   }
 
-  Stream<Applied> attempt() async* {
+  Stream<Edit<Applied>> attempt() async* {
     if (starting) {
       final why =
           await tunnel(ctx).lastError() ??
@@ -774,7 +743,7 @@ final applied = Store<Applied>.accum((ctx) {
             "next event",
         error: true,
       );
-      yield Applied(failure: why);
+      yield (_) => Applied(failure: why);
     } else if (attempts == 0) {
       final shows = (await tunnel(ctx).state())?.name ?? "unknown";
       note(
@@ -789,11 +758,11 @@ final applied = Store<Applied>.accum((ctx) {
     settled();
     retryLater("the tunnel is still down");
     restarting();
-    yield Applied(failure: ctx.current.failure);
+    yield (now) => Applied(failure: now.failure);
     applyAsked(ctx);
   }
 
-  Stream<Applied> retried(Object? _) async* {
+  Stream<Edit<Applied>> retried(Object? _) async* {
     spent = false;
     final config = ctx.read(plan)?.config;
     if (!ctx.read(active) || config == null) {
@@ -810,17 +779,13 @@ final applied = Store<Applied>.accum((ctx) {
   }
 
   ctx
-    ..on(ctx.dispose, (_) async* {
+    ..on(ctx.dispose).run((_) {
       backstop?.cancel();
       silence?.cancel();
     })
-    ..on(plan, apply, concurrency: Concurrency.queue)
-    ..on(
-      applyAsked,
-      (_) => apply(ctx.read(plan)),
-      concurrency: Concurrency.queue,
-    )
-    ..on(active, (on) async* {
+    ..on(plan).queue(apply)
+    ..on(applyAsked).queue((_) => apply(ctx.read(plan)))
+    ..on(active).parallel((on) async* {
       settled();
       spent = false;
       silence?.cancel();
@@ -829,15 +794,13 @@ final applied = Store<Applied>.accum((ctx) {
       starting = false;
       started = false;
       restarting();
-      yield const Applied();
+      yield (_) => const Applied();
       if (on) {
         applyAsked(ctx);
       }
     })
-    ..on(links, (alive) async* {
-      watched(alive);
-    })
-    ..on(restartDue, (reason) async* {
+    ..on(links).run(watched)
+    ..on(restartDue).drop((reason) async* {
       final config = ctx.read(plan)?.config;
       if (!ctx.read(active) || config == null) {
         return;
@@ -851,11 +814,11 @@ final applied = Store<Applied>.accum((ctx) {
         return;
       }
       yield* restartNow(reason);
-    }, concurrency: Concurrency.drop)
-    ..on(networkChanged, retried, concurrency: Concurrency.drop)
-    ..on(systemRead, retried, concurrency: Concurrency.drop)
-    ..on(deviceWoke, retried, concurrency: Concurrency.drop)
-    ..on(tunnelRead, (running) async* {
+    })
+    ..on(networkChanged).drop(retried)
+    ..on(systemRead).drop(retried)
+    ..on(deviceWoke).drop(retried)
+    ..on(tunnelRead).drop((running) async* {
       spent = false;
       final config = ctx.read(plan)?.config;
       if (!ctx.read(active) || config == null) {
@@ -884,7 +847,7 @@ final applied = Store<Applied>.accum((ctx) {
             "follow",
             "the tunnel runs another configuration: applying again",
           );
-          yield const Applied();
+          yield (_) => const Applied();
           applyAsked(ctx);
         }
         return;
@@ -893,10 +856,10 @@ final applied = Store<Applied>.accum((ctx) {
         return;
       }
       yield* attempt();
-    }, concurrency: Concurrency.drop);
+    });
   applyAsked(ctx);
   return const Applied();
-}, debugLabel: "applied");
+});
 
 extension ConfigDigest on String {
   String get digest => sha256.convert(utf8.encode(this)).toString();
