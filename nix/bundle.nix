@@ -68,7 +68,7 @@ let
 
   # The program is one file as it is. Whatever else it needed would be missing elsewhere.
   bundle =
-    program:
+    island: program:
     pkgs.runCommandLocal "${program}-bundle"
       {
         nativeBuildInputs = [ (if isDarwin then pkgs.darwin.cctools else pkgs.patchelf) ];
@@ -76,7 +76,7 @@ let
       }
       ''
         mkdir -p "$out/bin"
-        cp -L ${config.flake.packages.island}/bin/${program} "$out/bin/${program}"
+        cp -L ${island}/bin/${program} "$out/bin/${program}"
         needed=$(${
           if isDarwin then
             "otool -L \"$out/bin/${program}\" | tail -n +2 | grep -v -e ' /usr/lib/' -e '\t/usr/lib/' -e /System/Library/"
@@ -89,7 +89,8 @@ let
         fi
       '';
 
-  bundles = lib.genAttrs programs bundle;
+  bundlesOf = island: lib.genAttrs programs (bundle island);
+  bundles = bundlesOf config.flake.packages.island;
 
   glvnd = [
     "libEGL.so.1"
@@ -109,8 +110,9 @@ let
     "${pkgs.gst_all_1.gst-plugins-good}/lib/gstreamer-1.0/libgstimagefreeze.so"
   ];
 
+  # Its payload takes a minute to pack well, which a test has no need of.
   appBundle =
-    app:
+    level: bundles: app:
     pkgs.runCommand "island-linux-bundle"
       {
         nativeBuildInputs = [
@@ -149,7 +151,7 @@ let
         for object in "$root/app/island" "$root"/app/lib/* "$root"/app/gst/*; do
           patchelf --remove-rpath "$object" 2>/dev/null || true
         done
-        tar --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner -C "$root" -cf - . | xz -9 -T0 > payload.tar.xz
+        tar --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner -C "$root" -cf - . | xz -${toString level} -T0 > payload.tar.xz
         hash=$(sha256sum payload.tar.xz | cut -c1-32)
         fill() {
           substitute ${./bundle-app-launcher.sh} launcher \
@@ -166,6 +168,16 @@ let
         chmod 755 "$out/bin/island-linux"
         ls "$root/app/lib" > "$out/libraries"
       '';
+
+  # What the machine test of the bundles copies to its machines.
+  together =
+    level: bundles:
+    pkgs.runCommandLocal "island-bundles" { } ''
+      mkdir -p "$out"
+      cp ${bundles.island}/bin/island ${bundles.island-agent}/bin/island-agent ${bundles.island-coordinator}/bin/island-coordinator ${
+        appBundle level bundles config.flake.packages.linux-app
+      }/bin/island-linux "$out/"
+    '';
 
   release = pkgs.runCommandLocal "island-release-${system}" { } ''
     mkdir -p "$out"
@@ -184,6 +196,11 @@ in
   // lib.optionalAttrs (!isDarwin) {
     island-agent-bundle = bundles.island-agent;
     island-coordinator-bundle = bundles.island-coordinator;
-    linux-app-bundle = appBundle config.flake.packages.linux-app;
+    linux-app-bundle = appBundle 9 bundles config.flake.packages.linux-app;
+    bundles = together 9 bundles;
+    everyday-bundles = together 0 (bundlesOf config.flake.packages.island-everyday);
   };
+
+  # What a release has is built as it will be, on the other systems by the CI's job `bundles`.
+  flake.output.checks = lib.optionalAttrs (!isDarwin) { release-files = release; };
 }

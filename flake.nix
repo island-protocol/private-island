@@ -1,10 +1,18 @@
 {
   description = "island: a private, post-quantum WireGuard network that its owner runs, with its protocol";
 
+  # Kelp and Go's standard library come compiled from here.
+  nixConfig = {
+    extra-substituters = [ "https://kelp.cachix.org" ];
+    extra-trusted-public-keys = [
+      "kelp.cachix.org-1:GgImd5oMm+wrKKQp8CZoYwxRtiYiahs4z9EBu0Wxf9M="
+    ];
+  };
+
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     core-flake = {
-      url = "github:purplenoodlesoop/core-flake";
+      url = "github:purplenoodlesoop/core-flake/3e5c912f41d931113b1e507e54f2029582bdcd0c";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Its inputs stay its own: the programs are then what was tested here, whichever nixpkgs a host
@@ -39,11 +47,11 @@
 
       perSystem.imports = [
         core-flake.nixosModules.tasks
+        core-flake.nixosModules.ci
         ./nix/protocol.nix
         ./nix/proto.nix
         ./nix/backend.nix
         ./nix/bundle.nix
-        ./nix/bundle-vm-test.nix
         ./nix/fmt.nix
         ./nix/machine-tests.nix
         ./nix/android.nix

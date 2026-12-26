@@ -1,4 +1,5 @@
 {
+  clock,
   lib,
   module,
   pkgs,
@@ -273,7 +274,10 @@ let
     ];
   };
 
+  fast = import ./fast-clock.nix { inherit lib pkgs; };
+
   setup = ''
+    ${fast clock}
     import json
     import shlex
 
@@ -346,17 +350,20 @@ let
         machine.wait_until_succeeds(f"! wg show island allowed-ips | grep -F '{key}' | grep -q '{address}/32'", timeout=300)
   '';
 
-  enrolled = ''
+  enrolled = members: ''
     with subtest("the hub sees every LAN device at the router's address, which leads nowhere"):
         server.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=60)
-        for machine in [alpha, beta]:
+        members = [${lib.concatStringsSep ", " members}]
+        for machine in members:
             machine.succeed("ip link add bridge0 type dummy && ip addr add 172.17.0.1/16 dev bridge0 && ip link set bridge0 up")
-        alpha_key, alpha_address = enrol(alpha, "alpha")
-        beta_key, beta_address = enrol(beta, "beta")
-        for machine in [alpha, beta]:
+        joined = {machine.name: enrol(machine, machine.name) for machine in members}
+        for machine in members:
             machine.wait_until_succeeds("ping -c1 -W1 10.20.0.1", timeout=150)
-        hub.wait_until_succeeds(f"wg show island endpoints | grep -F '{alpha_key}' | grep -q '203.0.113.9:'", timeout=60)
-        hub.wait_until_succeeds(f"wg show island endpoints | grep -F '{beta_key}' | grep -q '203.0.113.9:'", timeout=60)
+        for key, _ in joined.values():
+            hub.wait_until_succeeds(f"wg show island endpoints | grep -F '{key}' | grep -q '203.0.113.9:'", timeout=60)
+    ${lib.concatMapStringsSep "\n" (
+      member: ''${member}_key, ${member}_address = joined["${member}"]''
+    ) members}
   '';
 
   linked = ''
@@ -576,16 +583,28 @@ in
 {
   island-lan-direct-vm = pkgs.testers.runNixOSTest {
     name = "island-lan-direct";
-    nodes = nodes // {
-      gamma = lanMember "192.168.7.23";
-    };
+    inherit nodes;
     testScript = lib.concatStringsSep "\n" [
       setup
-      enrolled
+      (enrolled [
+        "alpha"
+        "beta"
+      ])
       linked
       hairpin
       fallback
       startedAgain
+    ];
+  };
+
+  island-lan-dialled-vm = pkgs.testers.runNixOSTest {
+    name = "island-lan-dialled";
+    nodes = removeAttrs nodes [ "beta" ] // {
+      gamma = lanMember "192.168.7.23";
+    };
+    testScript = lib.concatStringsSep "\n" [
+      setup
+      (enrolled [ "alpha" ])
       chain
       dialled
     ];
@@ -593,7 +612,7 @@ in
 
   island-nat-direct-vm = pkgs.testers.runNixOSTest {
     name = "island-nat-direct";
-    nodes = nodes // {
+    nodes = removeAttrs nodes [ "beta" ] // {
       router = {
         imports = [ nodes.router ];
         networking.firewall.enable = lib.mkForce true;
@@ -603,7 +622,7 @@ in
     };
     testScript = lib.concatStringsSep "\n" [
       setup
-      enrolled
+      (enrolled [ "alpha" ])
       natLinked
     ];
   };
@@ -613,7 +632,10 @@ in
     inherit nodes;
     testScript = lib.concatStringsSep "\n" [
       setup
-      enrolled
+      (enrolled [
+        "alpha"
+        "beta"
+      ])
       descriptor
       machineLinked
       machineStartedAgain

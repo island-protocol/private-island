@@ -1,16 +1,16 @@
 name: Machines
 
-# Machine tests besides those of the CI: with the everyday build of the programs, or one
-# test many times over. They
-# measure times, so one run does not tell a fault from chance.
+# The machine tests with the programs that a host gets, on the real clock, every night. The CI has the
+# everyday build and a clock that runs fast. Or one test many times over: they measure times, so one
+# run does not tell a fault from chance.
 on:
-  push:
-    branches: ["proof-*"]
+  schedule:
+    - cron: "17 1 * * *"
   workflow_dispatch:
     inputs:
       sets:
-        description: Which programs, as a JSON list. `checks` are those that a host gets.
-        default: '["everyday"]'
+        description: Which tests, as a JSON list, `installed` or those of the `checks`
+        default: '["installed"]'
       tests:
         description: The tests, as a pattern for their names
         default: ".*"
@@ -31,7 +31,7 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
       - id: list
         env:
-          SETS: ${{ inputs.sets || '["everyday"]' }}
+          SETS: ${{ inputs.sets || '["installed"]' }}
           TESTS: ${{ inputs.tests || '.*' }}
         run: |
           for set in $(jq -r '.[]' <<< "$SETS"); do
@@ -47,6 +47,7 @@ jobs:
     name: ${{ matrix.test }} ${{ matrix.run }}
     needs: list
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -55,8 +56,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
-        with:
-          name: island-vpn
-          skipPush: true
-      - run: nix build -L --no-link .#${{ matrix.test }}
+      - run: nix build --accept-flake-config -L --no-link .#${{ matrix.test }}

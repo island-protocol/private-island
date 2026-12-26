@@ -40,6 +40,53 @@ let
     };
   };
 
+  # The programs are installed as release builds.
+  releaseParts = 8;
+  # The first two take as long as a part may, and have one to themselves. Each of the others begins one.
+  largeTests = map (module: "release-Island.${module}") [
+    "Member.NeighboursTest"
+    "Member.StepTest"
+    "Commands.EdgeCommandsTest"
+    "Commands.JoinTest"
+    "Commands.SigningTest"
+    "Coordinator.ServerTest"
+    "Coordinator.StepTest"
+    "Home.StepTest"
+  ];
+  releasePart =
+    part:
+    let
+      others = lib.subtractLists largeTests (lib.attrNames releaseTests);
+      shared = lib.drop 2 largeTests ++ others;
+    in
+    if part <= 2 then
+      [ (lib.elemAt largeTests (part - 1)) ]
+    else
+      lib.concatLists (
+        lib.imap0 (at: name: lib.optional (lib.mod at (releaseParts - 2) == part - 3) name) shared
+      );
+  releaseTests = lib.listToAttrs (
+    map
+      (
+        module:
+        lib.nameValuePair "release-${module}" (
+          lib.getAttrFromPath (lib.splitString "." module) project.legacyPackages.${system}.test.release
+        )
+      )
+      (
+        lib.unique (
+          map (
+            name:
+            lib.concatStringsSep "." (
+              lib.filter (word: lib.match "[A-Z].*" word != null) (
+                lib.splitString "." (lib.removeSuffix "-other" name)
+              )
+            )
+          ) (lib.filter (name: lib.match "[A-Z].*" name != null) (lib.attrNames project.checks.${system}))
+        )
+      )
+  );
+
   # The commands of a Mac, made on Linux.
   mac = "aarch64-darwin";
   forMac = projectWith {
@@ -95,13 +142,32 @@ in
   # nix build .#check, .#test.<Module> and .#doc, as in every project of Kelp.
   flake.output.legacyPackages = project.legacyPackages.${system};
 
-  flake.output.checks = lib.mkIf isLinux {
-    # Every test, the types of every module, and the layout.
-    backend-check = pkgs.linkFarm "backend-check" (
-      lib.filterAttrs (name: _: !lib.hasPrefix "program-" name) project.checks.${system}
-    );
-    vectors-check = project.checks.${system}."Island.VectorsTest-other";
-  };
+  # Each release test is a build of a whole program, so they are spread over several jobs.
+  ci.parts = lib.mkIf isLinux (
+    lib.listToAttrs (
+      map (part: lib.nameValuePair "release-${toString part}" (releasePart part)) (
+        lib.range 1 releaseParts
+      )
+    )
+  );
+
+  flake.output.checks = lib.mkIf isLinux (
+    releaseTests
+    // {
+      # Every test, the types of every module, and the layout.
+      backend-check = pkgs.linkFarm "backend-check" (
+        lib.filterAttrs (name: _: !lib.hasPrefix "program-" name) project.checks.${system}
+      );
+      vectors-check = project.checks.${system}."Island.VectorsTest-other";
+      # Go builds for a Mac anywhere. The release builds and packs the program on a Mac.
+      island-cli-for-mac =
+        pkgs.runCommandLocal "island-cli-for-mac" { nativeBuildInputs = [ pkgs.file ]; }
+          ''
+            file ${config.flake.packages.island-cli-for-mac}/bin/island | grep 'Mach-O 64-bit arm64'
+            touch $out
+          '';
+    }
+  );
 
   flake.devShells.backend = project.devShells.${system}.default;
 

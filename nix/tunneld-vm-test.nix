@@ -1,4 +1,5 @@
 {
+  clock,
   lib,
   module,
   pkgs,
@@ -72,6 +73,7 @@ in
         edgeIp = nodes.edge.networking.primaryIPAddress;
       in
       ''
+        ${import ./fast-clock.nix { inherit lib pkgs; } clock}
         import base64
         import hashlib
         import json

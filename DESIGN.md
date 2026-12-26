@@ -1164,8 +1164,12 @@ apps not allowed, or OpenSSH not installed.
 - **The bundles' VM test** (`island-bundle-vm`): the released files bring up an
   edge, home, a member and the desktop helper on machines without the module.
 - **Many times over.** The machine tests measure times: a test that passed once is not yet a
-  test that passes. The workflow `Machines` runs them with the everyday build, and repeats one
-  as often as asked.
+  test that passes. The workflow `Machines` runs them every night with the programs that a host
+  gets, on the real clock, and repeats one as often as asked.
+- **A clock that runs fast** (`nix/fast-clock.nix`): WireGuard gives a silent link up after three
+  minutes, in the kernel. In the checks of a push the tests that wait for it have machines that are
+  told that their processor counts slower than it does, so minutes pass in seconds, for the kernel
+  and the programs alike. What a test holds to seconds is held to them strictly at night.
 
 ## Behaviour settled here
 

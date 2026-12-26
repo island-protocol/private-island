@@ -5,6 +5,7 @@ on:
     branches: [main, "ticket-*", "proof-*"]
     paths:
       - backend/**
+      - protocol/**
       - nix/**
       - nixos/**
       - flake.nix
@@ -14,113 +15,38 @@ on:
   pull_request:
     paths:
       - backend/**
+      - protocol/**
       - nix/**
       - nixos/**
       - flake.nix
       - flake.lock
       - mobile/**
       - .github/workflows/ci.yml
+  workflow_dispatch:
 
+# A newer push ends the run of a branch. Each commit of main has a run of its own, and waits for none.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
-# island-vpn gets what other jobs and later runs use again. pushFilter leaves out what changes with
-# the sources: this repository's modules in Kelp and their tests (-kelp-Island…), bundles, machines.
-# Kelp's compiler, Go's standard library and Std's modules change with the pin of kelp only.
 jobs:
   check:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: backend
-            target: .#checks.x86_64-linux.backend-check
-          # The programs are installed as release builds. Each is of a whole program, so two at a time.
-          - name: release tests
-            target: --max-jobs 2 .#legacyPackages.x86_64-linux.test.release
-          - name: fmt
-            target: .#checks.x86_64-linux.fmt-check
-          - name: proto
-            target: .#checks.x86_64-linux.proto-check
-          - name: vectors
-            target: .#checks.x86_64-linux.vectors-check
-          - name: messages
-            target: .#checks.x86_64-linux.messages-check
-          - name: vm island
-            target: .#checks.x86_64-linux.island-vm
-          - name: vm lan direct
-            target: .#checks.x86_64-linux.island-lan-direct-vm
-          - name: vm lan machine
-            target: .#checks.x86_64-linux.island-lan-machine-vm
-          - name: vm nat direct
-            target: .#checks.x86_64-linux.island-nat-direct-vm
-          - name: vm bundle
-            target: .#checks.x86_64-linux.island-bundle-vm
-          - name: vm tunneld
-            target: .#checks.x86_64-linux.island-tunneld-vm
-          - name: vm ssh
-            target: .#checks.x86_64-linux.island-ssh-vm
-          - name: vm drain
-            target: .#checks.x86_64-linux.island-drain-vm
-          - name: scanner
-            target: .#checks.x86_64-linux.scanner-check
-          - name: pubspec lock
-            target: .#checks.x86_64-linux.pubspec-lock-check
-          - name: linux app
-            target: .#linux-app-bundle
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
-        with:
-          name: island-vpn
-          # Kelp and Go's standard library come from Kelp's own cache. Nothing is pushed: the size limit
-          # of island-vpn is for libwg-go (android.yml).
-          extraPullNames: kelp
-          skipPush: true
-      - run: nix build -L --no-link ${{ matrix.target }}
+    uses: purplenoodlesoop/core-flake/.github/workflows/check.yml@3e5c912f41d931113b1e507e54f2029582bdcd0c
+    with:
+      parts: >-
+        ["rest", "release-1", "release-2", "release-3", "release-4", "release-5", "release-6",
+        "release-7", "release-8", "island-vm", "island-changes-vm", "island-lan-direct-vm", "island-lan-dialled-vm",
+        "island-lan-machine-vm", "island-nat-direct-vm", "island-tunneld-vm", "island-ssh-vm",
+        "island-drain-vm", "island-bundle-vm"]
 
   bundles:
-    name: bundles ${{ matrix.system }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - system: x86_64-linux
-            runner: ubuntu-24.04
-          - system: aarch64-linux
-            runner: ubuntu-24.04-arm
+    name: bundles aarch64-linux
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
-        with:
-          name: island-vpn
-          # Kelp and Go's standard library come from Kelp's own cache. Nothing is pushed: the size limit
-          # of island-vpn is for libwg-go (android.yml).
-          extraPullNames: kelp
-          skipPush: true
-      - run: nix build -L --no-link .#packages.${{ matrix.system }}.release
-
-  # GitHub often has no Mac within its 15 minutes. Go builds for one anywhere; the release builds and
-  # packs the program on a Mac.
-  cli-macos:
-    name: island cli aarch64-darwin
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
-        with:
-          name: island-vpn
-          extraPullNames: kelp
-          skipPush: true
-      - run: nix build -L .#island-cli-for-mac
-      - run: file result/bin/island | grep 'Mach-O 64-bit arm64'
+      - run: nix build --accept-flake-config -L --no-link .#packages.aarch64-linux.release
