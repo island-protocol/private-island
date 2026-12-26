@@ -12,33 +12,28 @@ import "package:island/members/store/listing_steps.dart";
 import "package:island/members/store/lock.dart";
 import "package:island/members/store/proposal_steps.dart";
 
-const rosterAsked = Event<void>(debugLabel: "rosterAsked");
-const approveAsked = Event<Member>(debugLabel: "approveAsked");
-const removeAsked = Event<Admitted>(debugLabel: "removeAsked");
-const renameAsked = Event<({Admitted member, String name})>(
-  debugLabel: "renameAsked",
-);
-const dismissAsked = Event<Member>(debugLabel: "dismissAsked");
-const trustAsked = Event<LockKey>(debugLabel: "trustAsked");
-const networkTrustAsked = Event<Deployment>(debugLabel: "networkTrustAsked");
-const lockOfferAsked = Event<String>(debugLabel: "lockOfferAsked");
-const countersignAsked = Event<SignedRoster>(debugLabel: "countersignAsked");
-const rosterSigned = Event<SignedRoster>(debugLabel: "rosterSigned");
+final rosterAsked = Event<void>();
+final approveAsked = Event<Member>();
+final removeAsked = Event<Admitted>();
+final renameAsked = Event<({Admitted member, String name})>();
+final dismissAsked = Event<Member>();
+final trustAsked = Event<LockKey>();
+final networkTrustAsked = Event<Deployment>();
+final lockOfferAsked = Event<String>();
+final countersignAsked = Event<SignedRoster>();
+final rosterSigned = Event<SignedRoster>();
 
 final renameField = Store<TextEditingController>.accum((ctx) {
   final controller = TextEditingController();
-  ctx.on(ctx.dispose, (_) async* {
-    controller.dispose();
-  });
+  ctx.on(ctx.dispose).run((_) => controller.dispose());
   return controller;
-}, debugLabel: "renameField");
+});
 
 final listing = Store<Listing>.accum((ctx) {
   ctx
-    ..on(rosterAsked, (_) => ctx.listed(), concurrency: Concurrency.restart)
-    ..on(trusted, (_) => ctx.listed(), concurrency: Concurrency.restart)
-    ..on(
-      approveAsked,
+    ..on(rosterAsked).restart((_) => ctx.listed())
+    ..on(trusted).restart((_) => ctx.listed())
+    ..on(approveAsked).queue(
       (member) =>
           ctx.signing("Let ${member.name} join your island", (next, mine) {
             next.members.add(
@@ -50,41 +45,34 @@ final listing = Store<Listing>.accum((ctx) {
               ),
             );
           }),
-      concurrency: Concurrency.queue,
     )
-    ..on(
-      removeAsked,
+    ..on(removeAsked).queue(
       (member) => ctx.signing("Remove ${member.name} from your island", (
         next,
         _,
       ) {
         next.members.removeWhere((each) => each.publicKey == member.publicKey);
       }),
-      concurrency: Concurrency.queue,
     )
-    ..on(
-      renameAsked,
+    ..on(renameAsked).queue(
       (asked) => ctx.signing(
         "Rename ${asked.member.name} to ${asked.name}",
         (next, _) => next.rename(asked.member.publicKey, asked.name),
       ),
-      concurrency: Concurrency.queue,
     )
-    ..on(
-      trustAsked,
+    ..on(trustAsked).queue(
       (key) => ctx.signing("Let ${key.named} approve devices", (next, _) {
         if (key.recovery) {
           next.lockKeys.removeWhere((each) => each.recovery);
         }
         next.lockKeys.add(key);
       }),
-      concurrency: Concurrency.queue,
     )
-    ..on(networkTrustAsked, ctx.networkTrusted, concurrency: Concurrency.queue)
-    ..on(rosterSigned, ctx.submitted, concurrency: Concurrency.queue)
-    ..on(countersignAsked, ctx.countersigned, concurrency: Concurrency.queue)
-    ..on(dismissAsked, (member) async* {
-      yield ctx.busy("Turning ${member.name} away…");
+    ..on(networkTrustAsked).queue(ctx.networkTrusted)
+    ..on(rosterSigned).queue(ctx.submitted)
+    ..on(countersignAsked).queue(ctx.countersigned)
+    ..on(dismissAsked).queue((member) async* {
+      yield (_) => ctx.busy("Turning ${member.name} away…");
       try {
         await ctx.island(
           (client) =>
@@ -95,9 +83,9 @@ final listing = Store<Listing>.accum((ctx) {
         return;
       }
       yield* ctx.listed();
-    }, concurrency: Concurrency.queue)
-    ..on(lockOfferAsked, (name) async* {
-      yield ctx.busy("Getting this device ready to approve…");
+    })
+    ..on(lockOfferAsked).drop((name) async* {
+      yield (_) => ctx.busy("Getting this device ready to approve…");
       try {
         final made = await tunnel(ctx).lockCreate();
         ownLockAsked(ctx);
@@ -126,7 +114,7 @@ final listing = Store<Listing>.accum((ctx) {
         return;
       }
       yield* ctx.listed();
-    }, concurrency: Concurrency.drop);
+    });
   rosterAsked(ctx);
   return const Listing.loading();
-}, debugLabel: "listing");
+});

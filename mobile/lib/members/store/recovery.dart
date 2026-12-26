@@ -10,10 +10,10 @@ import "package:island/members/store/calls.dart";
 import "package:island/members/store/lock.dart";
 import "package:island/members/store/members.dart";
 
-const recoveryStarted = Event<void>(debugLabel: "recoveryStarted");
-const recoveryCopied = Event<void>(debugLabel: "recoveryCopied");
-const recoverySaved = Event<void>(debugLabel: "recoverySaved");
-const recoveryClosed = Event<void>(debugLabel: "recoveryClosed");
+final recoveryStarted = Event<void>();
+final recoveryCopied = Event<void>();
+final recoverySaved = Event<void>();
+final recoveryClosed = Event<void>();
 
 const recoveryName = "recovery phrase";
 
@@ -26,19 +26,19 @@ Future<IList<String>> loadWordlist() async =>
 
 final recovery = Store<Recovery>.accum((ctx) {
   ctx
-    ..on(recoveryStarted, (_) async* {
+    ..on(recoveryStarted).drop((_) async* {
       final entropy = Bip39.fresh();
       final words = (await loadWordlist()).phrase(entropy);
       entropy.wipe();
-      yield Recovery.shown(words);
-    }, concurrency: Concurrency.drop)
-    ..on(recoveryCopied, (_) async* {
+      yield (_) => Recovery.shown(words);
+    })
+    ..on(recoveryCopied).drop((_) async* {
       if (ctx.current case RecoveryShown(:final words)) {
         await tunnel(ctx)
             .copySecret(words.join(" "), const Duration(seconds: 60));
       }
-    }, concurrency: Concurrency.drop)
-    ..on(recoverySaved, (_) async* {
+    })
+    ..on(recoverySaved).drop((_) async* {
       final words = switch (ctx.current) {
         RecoveryShown(:final words) || RecoveryFailed(:final words) => words,
         _ => null,
@@ -46,7 +46,7 @@ final recovery = Store<Recovery>.accum((ctx) {
       if (words == null) {
         return;
       }
-      yield Recovery.saving(words);
+      yield (_) => Recovery.saving(words);
       if ((await loadWordlist()).read(words.join(" ")) case PhraseEntropy(
         :final entropy,
       )) {
@@ -67,16 +67,14 @@ final recovery = Store<Recovery>.accum((ctx) {
           if (trusting) {
             trustAsked(ctx, key);
           }
-          yield Recovery.done(trusting: trusting, check: key.shown);
+          yield (_) => Recovery.done(trusting: trusting, check: key.shown);
         } on Object catch (error) {
-          yield Recovery.failed(words: words, detail: "$error");
+          yield (_) => Recovery.failed(words: words, detail: "$error");
         } finally {
           seeds.wipe();
         }
       }
-    }, concurrency: Concurrency.drop)
-    ..on(recoveryClosed, (_) async* {
-      yield const Recovery.idle();
-    });
+    })
+    ..on(recoveryClosed).set((_) => const Recovery.idle());
   return const Recovery.idle();
-}, debugLabel: "recovery");
+});

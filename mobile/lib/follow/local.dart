@@ -9,16 +9,12 @@ import "package:island/island/edge.dart";
 import "package:island/island/model/ladder.dart";
 import "package:island/island/model/plan.dart";
 
-const localsRead = Event<IList<String>>(debugLabel: "localsRead");
-const networkChanged = Event<IList<String>>(debugLabel: "networkChanged");
-const homeDirectoryHeard = Event<SignedDirectory>(
-  debugLabel: "homeDirectoryHeard",
-);
-const homeDirectoryDue = Event<void>(debugLabel: "homeDirectoryDue");
-const homeDirectoryOutcome = Event<String?>(debugLabel: "homeDirectoryOutcome");
-const homeDirectoryStreamless = Event<void>(
-  debugLabel: "homeDirectoryStreamless",
-);
+final localsRead = Event<IList<String>>();
+final networkChanged = Event<IList<String>>();
+final homeDirectoryHeard = Event<SignedDirectory>();
+final homeDirectoryDue = Event<void>();
+final homeDirectoryOutcome = Event<String?>();
+final homeDirectoryStreamless = Event<void>();
 
 final homeDirectory = Store<String?>.accum((ctx) {
   StreamSubscription<SignedDirectory>? listening;
@@ -40,24 +36,20 @@ final homeDirectory = Store<String?>.accum((ctx) {
   }
 
   ctx
-    ..on(ctx.dispose, (_) async* {
-      close();
-    })
-    ..on(active, (on) async* {
+    ..on(ctx.dispose).run((_) => close())
+    ..on(active).run((on) {
       if (!on) {
         close();
         streamless = false;
       }
     })
-    ..on(approved, (yes) async* {
+    ..on(approved).run((yes) {
       if (yes && listening == null) {
         homeDirectoryDue(ctx);
       }
     })
-    ..on(homeDirectoryOutcome, (outcome) async* {
-      yield outcome;
-    })
-    ..on(homeDirectoryStreamless, (_) async* {
+    ..on(homeDirectoryOutcome).set((outcome) => outcome)
+    ..on(homeDirectoryStreamless).run((_) {
       if (!streamless) {
         streamless = true;
         note(
@@ -69,7 +61,7 @@ final homeDirectory = Store<String?>.accum((ctx) {
         homeDirectoryDue(ctx);
       }
     })
-    ..on(homeDirectoryDue, (_) async* {
+    ..on(homeDirectoryDue).restart((_) async* {
       final at = ctx.read(deployment);
       final current = ctx.read(plan);
       if (!ctx.read(active) ||
@@ -92,7 +84,7 @@ final homeDirectory = Store<String?>.accum((ctx) {
           for (final address in own) ?Plan.endpointFrom(address, port),
         ]);
       } on Object catch (error) {
-        yield described(error);
+        yield (_) => described(error);
         return;
       }
       if (streamless) {
@@ -101,9 +93,9 @@ final homeDirectory = Store<String?>.accum((ctx) {
             ctx,
             await Edge.hubDirectory(at, offered, current.start),
           );
-          yield null;
+          yield (_) => null;
         } on Object catch (error) {
-          yield described(error);
+          yield (_) => described(error);
         }
         return;
       }
@@ -118,6 +110,6 @@ final homeDirectory = Store<String?>.accum((ctx) {
             : ctx.fire(homeDirectoryOutcome, described(error)),
         cancelOnError: true,
       );
-    }, concurrency: Concurrency.restart);
+    });
   return null;
-}, debugLabel: "homeDirectory");
+});

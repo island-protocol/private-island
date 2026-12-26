@@ -4,11 +4,11 @@ import "package:caffeine/caffeine.dart";
 import "package:island/follow/follower.dart";
 import "package:island_tunnel/island_tunnel.dart";
 
-const deviceWoke = Event<void>(debugLabel: "deviceWoke");
-const logWritten = Event<void>(debugLabel: "logWritten");
-const systemRead = Event<({TunnelState? state})>(debugLabel: "systemRead");
-const sampleAsked = Event<void>(debugLabel: "sampleAsked");
-const pushesRead = Event<bool>(debugLabel: "pushesRead");
+final deviceWoke = Event<void>();
+final logWritten = Event<void>();
+final systemRead = Event<({TunnelState? state})>();
+final sampleAsked = Event<void>();
+final pushesRead = Event<bool>();
 
 final linkSampler = Store<bool>.accum((ctx) {
   var heard = <String, int>{};
@@ -73,15 +73,15 @@ final linkSampler = Store<bool>.accum((ctx) {
   var rewatch = false;
   StreamSubscription<TunnelEvent>? events;
   ctx
-    ..on(ctx.dispose, (_) async* {
+    ..on(ctx.dispose).parallel((_) async* {
       sampling?.cancel();
       await events?.cancel();
     })
-    ..on(active, (_) async* {
+    ..on(active).run((_) {
       first = true;
       sampleAsked(ctx);
     })
-    ..on(sampleAsked, (_) async* {
+    ..on(sampleAsked).drop((_) async* {
       try {
         await sample();
         failed = null;
@@ -95,8 +95,8 @@ final linkSampler = Store<bool>.accum((ctx) {
         rewatch = false;
         pushesRead(ctx, true);
       }
-    }, concurrency: Concurrency.drop)
-    ..on(pushesRead, (pushes) async* {
+    })
+    ..on(pushesRead).parallel((pushes) async* {
       if (pushes) {
         sampling?.cancel();
         sampling = null;
@@ -114,8 +114,8 @@ final linkSampler = Store<bool>.accum((ctx) {
           },
         );
       }
-      yield pushes;
+      yield (_) => pushes;
     });
   unawaited(tunnel(ctx).pushes().then((pushes) => pushesRead(ctx, pushes)));
   return false;
-}, debugLabel: "linkSampler");
+});

@@ -16,35 +16,29 @@ import "package:island/logs/store/shipping.dart";
 import "package:island/ssh/store/ssh_store.dart";
 import "package:island_tunnel/island_tunnel.dart";
 
-const followAsked = Event<void>(debugLabel: "followAsked");
-const followStopped = Event<void>(debugLabel: "followStopped");
-const leaveAsked = Event<void>(debugLabel: "leaveAsked");
-const statusReceived = Event<Object>(debugLabel: "statusReceived");
-const statusAsked = Event<void>(debugLabel: "statusAsked");
-const systemAsked = Event<void>(debugLabel: "systemAsked");
+final followAsked = Event<void>();
+final followStopped = Event<void>();
+final leaveAsked = Event<void>();
+final statusReceived = Event<Object>();
+final statusAsked = Event<void>();
+final systemAsked = Event<void>();
 
 final system = Store<TunnelState?>.accum((ctx) {
   ctx
     ..read(linkSampler)
-    ..on(systemAsked, (_) async* {
+    ..on(systemAsked).drop((_) async* {
       try {
         systemRead(ctx, (state: await tunnel(ctx).state()));
       } on Object catch (error) {
         note(ctx, "follow", "reading the system's tunnel: ${described(error)}");
       }
-    }, concurrency: Concurrency.drop)
-    ..on(statusAsked, (_) async* {
-      systemAsked(ctx);
     })
-    ..on(deviceWoke, (_) async* {
-      systemAsked(ctx);
-    })
-    ..on(tunnelRead, (_) async* {
-      systemAsked(ctx);
-    })
-    ..on(systemRead, (read) async* {
+    ..on(statusAsked).run((_) => systemAsked(ctx))
+    ..on(deviceWoke).run((_) => systemAsked(ctx))
+    ..on(tunnelRead).run((_) => systemAsked(ctx))
+    ..on(systemRead).queue((read) async* {
       final state = read.state;
-      yield state;
+      yield (_) => state;
       try {
         if (state != null && state.up && !await tunnel(ctx).wanted()) {
           note(
@@ -59,10 +53,10 @@ final system = Store<TunnelState?>.accum((ctx) {
       } on Object catch (error) {
         note(ctx, "follow", "reading the system's tunnel: ${described(error)}");
       }
-    }, concurrency: Concurrency.queue);
+    });
   systemAsked(ctx);
   return null;
-}, debugLabel: "system");
+});
 
 final following = Store<Status>.accum((ctx) {
   void received(Object data) => statusReceived(ctx, data);
@@ -88,24 +82,16 @@ final following = Store<Status>.accum((ctx) {
   }
 
   ctx
-    ..on(ctx.dispose, (_) async* {
+    ..on(ctx.dispose).run((_) {
       if (!inProcess) {
         FlutterForegroundTask.removeTaskDataCallback(received);
       }
     })
-    ..on(plan, (_) async* {
-      shown();
-    })
-    ..on(applied, (_) async* {
-      shown();
-    })
-    ..on(pairing, (_) async* {
-      shown();
-    })
-    ..on(restart, (_) async* {
-      shown();
-    })
-    ..on(held, (kept) async* {
+    ..on(plan).run((_) => shown())
+    ..on(applied).run((_) => shown())
+    ..on(pairing).run((_) => shown())
+    ..on(restart).run((_) => shown())
+    ..on(held).parallel((kept) async* {
       if (kept is! HeldMember) {
         none = none || kept is HeldNone;
         return;
@@ -118,7 +104,7 @@ final following = Store<Status>.accum((ctx) {
         note(ctx, "follow", "island starts off, as the owner left it");
       }
     })
-    ..on(statusAsked, (_) async* {
+    ..on(statusAsked).run((_) {
       if (!on) {
         return;
       }
@@ -128,22 +114,22 @@ final following = Store<Status>.accum((ctx) {
       } else {
         FlutterForegroundTask.sendDataToTask(Status.asked);
       }
-    }, concurrency: Concurrency.drop)
-    ..on(statusReceived, (data) async* {
+    })
+    ..on(statusReceived).parallel((data) async* {
       if (on) {
-        yield Status.fromMessage(data);
+        yield (_) => Status.fromMessage(data);
       }
     })
-    ..on(followAsked, (_) async* {
+    ..on(followAsked).drop((_) async* {
       if (ctx.current is! StatusRunning) {
-        yield const Status.working("Connecting…");
+        yield (_) => const Status.working("Connecting…");
       }
       if (!inProcess) {
         await FlutterForegroundTask.requestNotificationPermission();
       }
       if (!await tunnel(ctx).prepare()) {
         note(ctx, "follow", "the system did not allow the VPN");
-        yield const Status.stopped();
+        yield (_) => const Status.stopped();
         return;
       }
       await tunnel(ctx).setWanted(on: true);
@@ -172,7 +158,7 @@ final following = Store<Status>.accum((ctx) {
           key: Status.savedAs,
         );
         if (saved != null && ctx.current is! StatusRunning) {
-          yield Status.saved(saved);
+          yield (_) => Status.saved(saved);
         }
         await FlutterForegroundTask.updateService(callback: followTask);
         FlutterForegroundTask.sendDataToTask(Status.asked);
@@ -185,9 +171,9 @@ final following = Store<Status>.accum((ctx) {
         );
       }
       sampleAsked(ctx);
-    }, concurrency: Concurrency.drop)
-    ..on(followStopped, (_) async* {
-      yield const Status.working("Disconnecting…");
+    })
+    ..on(followStopped).drop((_) async* {
+      yield (_) => const Status.working("Disconnecting…");
       on = false;
       await tunnel(ctx).setWanted(on: false);
       activeSet(ctx, false);
@@ -196,10 +182,10 @@ final following = Store<Status>.accum((ctx) {
       }
       await tunnel(ctx).down();
       sampleAsked(ctx);
-      yield const Status.stopped();
-    }, concurrency: Concurrency.drop);
-  ctx.on(leaveAsked, (_) async* {
-    yield const Status.working("Leaving the island…");
+      yield (_) => const Status.stopped();
+    });
+  ctx.on(leaveAsked).drop((_) async* {
+    yield (_) => const Status.working("Leaving the island…");
     on = false;
     await tunnel(ctx).setWanted(on: false);
     activeSet(ctx, false);
@@ -210,7 +196,7 @@ final following = Store<Status>.accum((ctx) {
     sampleAsked(ctx);
     await keeper(ctx).forget();
     heldChanged(ctx, const Held.none());
-    yield const Status.stopped();
-  }, concurrency: Concurrency.drop);
+    yield (_) => const Status.stopped();
+  });
   return const Status.stopped();
-}, debugLabel: "following");
+});

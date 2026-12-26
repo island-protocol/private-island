@@ -42,26 +42,23 @@ void main() {
       (_) => _Rejoining(steps),
       debugLabel: "fakeRejoiner",
     );
-    final scope =
-        Scope(
-            overrides: {MappingStoreOverride(from: rejoiner, to: fake)},
-          )
-          ..listen(pairingDue, (_) => steps.add("pair"))
-          ..listen(homeDirectoryDue, (_) => steps.add("directory"))
-          ..listen(shippingDue, (_) => steps.add("logs"))
-          ..read(active)
-          ..read(wakeChain);
+    final scope = Scope(overrides: {rejoiner.overrideWith(fake)})
+      ..listen(pairingDue, (_) => steps.add("pair"))
+      ..listen(homeDirectoryDue, (_) => steps.add("directory"))
+      ..listen(shippingDue, (_) => steps.add("logs"))
+      ..read(active)
+      ..read(wakeChain);
     activeSet(scope, true);
     return (scope: scope, steps: steps);
   }
 
   for (final (name, fire) in [
-    ("a wake", (Scope scope) => deviceWoke(scope)),
+    ("a wake", (Scope scope) => scope.fire(deviceWoke, null)),
     (
       "a network change",
       (Scope scope) => networkChanged(scope, const IListConst(["10.0.0.2"])),
     ),
-    ("the tunnel starting", (Scope scope) => tunnelStarted(scope)),
+    ("the tunnel starting", (Scope scope) => scope.fire(tunnelStarted, null)),
     (
       "the system saying the tunnel is connected",
       (Scope scope) => systemRead(scope, (state: TunnelState.connected)),

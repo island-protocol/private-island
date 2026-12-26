@@ -25,14 +25,14 @@ final checkedProposal = Store<CheckedProposal?>.accum((ctx) {
   })?
   checked;
 
-  Stream<CheckedProposal?> check(Listing listed) async* {
+  Stream<Edit<CheckedProposal?>> check(Listing listed) async* {
     final at = ctx.read(deployment);
     if (listed case ListingListed(:final SignedRoster proposal)
         when at != null) {
       final current = ctx.read(trusted)?.signed;
       final asked = (proposal: proposal, current: current, at: at);
       if (checked case (asked: final held, :final answer) when held == asked) {
-        yield answer;
+        yield (_) => answer;
         return;
       }
       final verified = await proposal.proposed(
@@ -50,26 +50,21 @@ final checkedProposal = Store<CheckedProposal?>.accum((ctx) {
               network: verified.network,
             );
       checked = (asked: asked, answer: answer);
-      yield answer;
+      yield (_) => answer;
     } else {
-      yield null;
+      yield (_) => null;
     }
   }
 
   ctx
-    ..on(listing, check, concurrency: Concurrency.restart)
-    ..on(
-      trusted,
-      (_) => check(ctx.read(listing)),
-      concurrency: Concurrency.restart,
-    );
+    ..on(listing).restart(check)
+    ..on(trusted).restart((_) => check(ctx.read(listing)));
   return null;
-}, debugLabel: "checkedProposal");
+});
 
 final actionRunning = Store<bool>.derive(
   (ctx) => switch (listing(ctx)) {
     ListingListed(:final working) => working != null,
     _ => false,
   },
-  debugLabel: "actionRunning",
 );

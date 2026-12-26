@@ -8,24 +8,25 @@ import "package:island/island/store/sampler.dart";
 import "package:island/logs/model/shipped.dart";
 import "package:island/logs/shipper.dart";
 
-const logDrainHeard = Event<LogDrain>(debugLabel: "logDrainHeard");
-const logDrainAsked = Event<void>(debugLabel: "logDrainAsked");
-const shippingDue = Event<void>(debugLabel: "shippingDue");
+final logDrainHeard = Event<LogDrain>();
+final logDrainAsked = Event<void>();
+final shippingDue = Event<void>();
 
 final logDrain = Store<LogDrain?>.accum((ctx) {
   ctx
-    ..on(logDrainAsked, (_) async* {
-      yield await keeper(ctx).logDrain();
-    }, concurrency: Concurrency.drop)
-    ..on(logDrainHeard, (heard) async* {
+    ..on(logDrainAsked).drop((_) async* {
+      final awaited = await keeper(ctx).logDrain();
+      yield (_) => awaited;
+    })
+    ..on(logDrainHeard).queue((heard) async* {
       if (heard != ctx.current) {
         await keeper(ctx).keepLogDrain(heard);
-        yield heard;
+        yield (_) => heard;
       }
-    }, concurrency: Concurrency.queue);
+    });
   logDrainAsked(ctx);
   return null;
-}, debugLabel: "logDrain");
+});
 
 final logShipping = Store<String?>.accum((ctx) {
   Timer? burst;
@@ -61,21 +62,21 @@ final logShipping = Store<String?>.accum((ctx) {
     ..read(held)
     ..read(ownKey)
     ..read(logDrain)
-    ..on(ctx.dispose, (_) async* {
+    ..on(ctx.dispose).run((_) {
       burst?.cancel();
       backstop?.cancel();
     })
-    ..on(logWritten, (_) async* {
+    ..on(logWritten).run((_) {
       burst?.cancel();
       // A burst of lines goes in one send, a moment after its last line.
       burst = Timer(Shipped.burstFor, due);
     })
-    ..on(logDrain, (drain) async* {
+    ..on(logDrain).run((drain) {
       if (drain != null) {
         due();
       }
     })
-    ..on(shippingDue, (_) async* {
+    ..on(shippingDue).drop((_) async* {
       final drain = ctx.read(logDrain);
       final own = ctx.read(ownKey);
       if (drain == null || own == null || !ctx.read(active)) {
@@ -103,16 +104,16 @@ final logShipping = Store<String?>.accum((ctx) {
           if (ctx.current != null) {
             note(ctx, "follow", "logs reach home");
           }
-          yield null;
+          yield (_) => null;
         } on Object catch (error) {
           failed();
           final reason = described(error);
           if (reason != ctx.current) {
             note(ctx, "follow", "logs could not be sent: $reason", error: true);
           }
-          yield reason;
+          yield (_) => reason;
         }
       }
-    }, concurrency: Concurrency.drop);
+    });
   return "not yet sent";
-}, debugLabel: "logShipping");
+});

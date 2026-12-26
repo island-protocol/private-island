@@ -10,7 +10,7 @@ import "package:island/ssh/model/termux.dart";
 import "package:island/ssh/ssh_access.dart";
 import "package:island/ssh/termux_access.dart";
 
-const sshAsked = Event<void>(debugLabel: "sshAsked");
+final sshAsked = Event<void>();
 
 final sshAccess = Store<TermuxMissing?>.accum((ctx) {
   Timer? backstop;
@@ -24,27 +24,17 @@ final sshAccess = Store<TermuxMissing?>.accum((ctx) {
   }
 
   ctx
-    ..on(ctx.dispose, (_) async* {
-      backstop?.cancel();
-    })
-    ..on(trusted, (_) async* {
-      sshAsked(ctx);
-    })
-    ..on(tunnelStarted, (_) async* {
-      sshAsked(ctx);
-    })
-    ..on(networkChanged, (_) async* {
-      sshAsked(ctx);
-    })
-    ..on(deviceWoke, (_) async* {
-      sshAsked(ctx);
-    })
-    ..on(approved, (yes) async* {
+    ..on(ctx.dispose).run((_) => backstop?.cancel())
+    ..on(trusted).run((_) => sshAsked(ctx))
+    ..on(tunnelStarted).run((_) => sshAsked(ctx))
+    ..on(networkChanged).run((_) => sshAsked(ctx))
+    ..on(deviceWoke).run((_) => sshAsked(ctx))
+    ..on(approved).run((yes) {
       if (yes) {
         sshAsked(ctx);
       }
     })
-    ..on(sshAsked, (_) async* {
+    ..on(sshAsked).drop((_) async* {
       renewed();
       final at = ctx.read(deployment);
       if (at == null || !ctx.read(approved)) {
@@ -59,7 +49,7 @@ final sshAccess = Store<TermuxMissing?>.accum((ctx) {
           if (kept.line case final String line) {
             note(ctx, "ssh", line);
           }
-          yield kept.missing;
+          yield (_) => kept.missing;
         } else if (Platform.isMacOS && ctx.read(active)) {
           if (Platform.environment["HOME"] case final String home) {
             for (final line in await SshAccess(
@@ -77,7 +67,7 @@ final sshAccess = Store<TermuxMissing?>.accum((ctx) {
           error: true,
         );
       }
-    }, concurrency: Concurrency.drop);
+    });
   sshAsked(ctx);
   return null;
-}, debugLabel: "sshAccess");
+});
